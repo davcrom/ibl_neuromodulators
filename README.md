@@ -215,6 +215,7 @@ reaches `min_sessions` sessions. Grouping only labels the sessions —
 | `video.py` | Video QC pipeline (timestamps, dropped frames, pin state) |
 | `session_viewer.py` | Interactive single-session viewer (raw + preprocessed + PSTHs) |
 | `example_session.py` | Annotated example of loading and plotting a session |
+| `iblnm_h5.py` | WIP standalone reader: one `load_*(eid)` per stored product, numpy/pandas/xarray/h5py only, for analysing the H5s without the IBL suite or `iblnm`. Set `DATA_DIR` at its top |
 
 ---
 
