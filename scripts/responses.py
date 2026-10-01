@@ -28,6 +28,7 @@ Usage:
     python scripts/responses.py stimulus              # plot from existing parquet files
     python scripts/responses.py stimulus --reprocess  # re-extract + re-fit, then plot
     python scripts/responses.py baseline --reprocess  # the pre-stimulus window
+    python scripts/responses.py stimulus --normalize-eta  # traces scaled per cohort
 """
 import argparse
 import json
@@ -112,6 +113,11 @@ TRACE_CELL_FACTORS = ['side', 'feedbackType', 'contrast', 'probabilityLeft',
 # A `<column>_bin` trials column is that column cut into within-session
 # terciles, labelled low to high.
 TERCILE_LABELS = ('low', 'mid', 'high')
+
+# The trace panels' y-axis once each cohort is divided by its own peak: every
+# mean lies within ±1, and the margin leaves room for the SEM band around it.
+NORMALIZED_TRACE_YLIM = (-1.1, 1.1)
+NORMALIZED_TRACE_YLABEL = r'Normalized $\Delta F/F$'
 
 
 def _recording_cells(rec: pd.Series, ps, trials: pd.DataFrame,
@@ -251,7 +257,8 @@ def _cohort_recordings(group, cohort: pd.DataFrame):
 
 
 def plot_trace_figures(group, trials, masking_events, figures_dir,
-                       mode='subject_centered', correct=True):
+                       mode='subject_centered', correct=True,
+                       normalize=False):
     """Save one event-triggered average figure per cohort, from the store.
 
     The plotting pass: one cohort at a time, each recording's stored peri-event
@@ -276,16 +283,36 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
     correct : bool
         Mask each trace past ``masking_events`` and subtract its baseline.
         False plots the uncorrected average.
+    normalize : bool
+        Divide each cohort's means and SEMs by that cohort's peak absolute
+        mean, taken across all its panels, so every cohort's figure spans the
+        same y-range and their time courses can be read side by side. One
+        factor per cohort: the traces keep their shape and their error bars
+        their relative size, and amplitude is no longer comparable between
+        cohorts. The files are named ``{target_NM}_traces_normalized.svg``,
+        beside the unscaled ones, and carry no inset, since no cohort is small
+        on this scale.
     """
+    suffix, scale_kwargs = '', {}
+    if normalize:
+        suffix = '_normalized'
+        scale_kwargs = {'ylim': NORMALIZED_TRACE_YLIM,
+                        'ylabel': NORMALIZED_TRACE_YLABEL}
     for target_nm, cohort in group.recordings.groupby('target_NM'):
         cells = condition_traces(_cohort_recordings(group, cohort), trials,
                                  masking_events, mode=mode, correct=correct)
+        if normalize:
+            peak = cells['mean'].abs().max()
+            cells = cells.assign(mean=cells['mean'] / peak,
+                                 sem=cells['sem'] / peak)
         fig = plot_mean_response_traces(
-            cells, target_nm, inset=target_nm in TRACE_INSET_TARGETNMS,
+            cells, target_nm,
+            inset=target_nm in TRACE_INSET_TARGETNMS and not normalize,
             count_label=f"{cohort['eid'].nunique()} sessions, "
-                        f"{cohort['subject'].nunique()} mice")
-        fig.savefig(figures_dir / f'{target_nm}_traces.svg', dpi=FIGURE_DPI,
-                    bbox_inches='tight')
+                        f"{cohort['subject'].nunique()} mice",
+            **scale_kwargs)
+        fig.savefig(figures_dir / f'{target_nm}_traces{suffix}.svg',
+                    dpi=FIGURE_DPI, bbox_inches='tight')
         plt.close(fig)
 
 
@@ -882,6 +909,12 @@ def parse_args(argv=None) -> argparse.Namespace:
                              'per-target violin (target), or every recording a '
                              'dot under its target-NM median bar, colored by '
                              'the per-target permutation test (pooled)')
+    parser.add_argument('--normalize-eta', action='store_true',
+                        help='divide each target-NM cohort\'s event-triggered '
+                             'averages by that cohort\'s peak absolute mean, '
+                             'so the cohorts share a y-range; figures only, '
+                             'written beside the unscaled ones as '
+                             '{target_NM}_traces_normalized.svg')
     return parser.parse_args(argv)
 
 
@@ -1011,7 +1044,8 @@ if __name__ == '__main__':
     # =====================================================================
     print("\nGenerating event-triggered averages (reading the store)...")
     plot_trace_figures(group, magnitudes, entry['masking_events'],
-                       fig_dirs['event_triggered_averages'])
+                       fig_dirs['event_triggered_averages'],
+                       normalize=args.normalize_eta)
     print("Event-triggered averages saved to "
           f"{fig_dirs['event_triggered_averages']}")
 

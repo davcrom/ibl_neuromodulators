@@ -720,6 +720,35 @@ class TestPlotTraceFigures:
         assert insets == {'VTA-DA': False,
                           'DR-5HT': 'DR-5HT' in TRACE_INSET_TARGETNMS}
 
+    def test_normalize_scales_each_cohort_by_its_peak_absolute_mean(
+            self, tmp_path):
+        """One factor per cohort, the largest absolute mean across its panels,
+        divides the means and the SEMs alike: the trough that sets the peak
+        lands on -1 and the error bars keep their size relative to it. The
+        drawer is told the scale changed, and no inset is drawn on it."""
+        from scripts import responses
+        aggregate = self._aggregate().assign(mean=[0.5, -2.0, 1.0])
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(responses, 'condition_traces',
+                                             return_value=aggregate))
+            drawer = stack.enter_context(
+                patch.object(responses, 'plot_mean_response_traces'))
+            responses.plot_trace_figures(
+                self._group(), pd.DataFrame(), ['feedback_times'], tmp_path,
+                normalize=True)
+
+        for call in drawer.call_args_list:
+            drawn = call.args[0]
+            assert drawn['mean'].tolist() == [0.25, -1.0, 0.5]
+            assert drawn['sem'].tolist() == [0.05, 0.05, 0.05]
+            assert call.kwargs['ylim'] == responses.NORMALIZED_TRACE_YLIM
+            assert call.kwargs['ylabel'] == responses.NORMALIZED_TRACE_YLABEL
+            assert call.kwargs['inset'] is False
+        saved = {call.args[0].name
+                 for call in drawer.return_value.savefig.call_args_list}
+        assert saved == {'VTA-DA_traces_normalized.svg',
+                         'DR-5HT_traces_normalized.svg'}
+
 
 class TestPlotResponseFigures:
     """The contrast curves: aggregated in the script, drawn by ``vis``."""
@@ -1104,6 +1133,12 @@ class TestParseArgs:
         args = parse_args(['feedback', '--persession-display', 'pooled'])
 
         assert args.persession_display == 'pooled'
+
+    def test_normalize_eta_is_off_unless_named(self):
+        from scripts.responses import parse_args
+
+        assert parse_args(['feedback']).normalize_eta is False
+        assert parse_args(['feedback', '--normalize-eta']).normalize_eta is True
 
 
 class TestReadResultFrames:

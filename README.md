@@ -564,7 +564,14 @@ types are present, rather than re-validating.
 ```bash
 python scripts/responses.py stimulus --reprocess  # re-extract + re-fit, then plot
 python scripts/responses.py stimulus              # re-plot from what that wrote
+python scripts/responses.py stimulus --normalize-eta  # traces scaled per cohort
 ```
+
+`--normalize-eta` divides each target-NM cohort's event-triggered averages by
+that cohort's peak absolute mean, so the cohorts' figures share a y-range and
+their time courses compare side by side. It changes figures only, written as
+`{target_NM}_traces_normalized.svg` beside the unscaled ones; amplitude is not
+comparable between cohorts on that scale.
 
 The entry supplies the event, the measured window, whether the pre-event
 baseline is subtracted, the events past which samples are masked, and the

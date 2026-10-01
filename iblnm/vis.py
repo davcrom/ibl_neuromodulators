@@ -4057,7 +4057,8 @@ def _draw_traces(ax, df_cell, contrasts, shade_map):
 
 
 def plot_mean_response_traces(agg_df, target_nm, count_label=None,
-                              inset=False, ax_size=AXES_SIZES['small']):
+                              inset=False, ax_size=AXES_SIZES['small'],
+                              ylim=(-1.5, 3), ylabel=r'$\Delta F/F$ (z)'):
     """Aggregated peri-event response traces for one target-NM.
 
     A pure drawer: the means and SEMs are drawn exactly as given, with no
@@ -4089,6 +4090,11 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
     ax_size : tuple of float
         (width, height) of each panel in cm; the figure is sized around the
         grid. Save with ``bbox_inches='tight'`` to trim the margins.
+    ylim : tuple of float
+        Y-limits shared by every panel, in the units of ``mean``.
+    ylabel : str
+        Y-axis label of the first column. The caller names the units, since
+        it is the one that knows whether the traces were rescaled.
 
     Returns
     -------
@@ -4125,7 +4131,7 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
             _draw_traces(ax, df_cell, contrasts, shade_map)
 
             ax.axvline(0, color='gray', linewidth=0.5, linestyle='--')
-            ax.set_ylim(-1.5, 3)
+            ax.set_ylim(*ylim)
 
             # Shaded response window
             ax.axvspan(*RESPONSE_MAGNITUDE_WINDOW, alpha=0.12, color='gray',
@@ -4133,7 +4139,7 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
 
             ax.set_xlabel('Time (s)')
             if col == 0:
-                ax.set_ylabel(r'$\Delta F/F$ (z)')
+                ax.set_ylabel(ylabel)
             ax.set_title(f"{event.replace('_times', '')}, {fb_labels[fb]}")
 
     # Each inset redraws its panel's traces and autoscales, leaving the shared
