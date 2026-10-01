@@ -725,23 +725,30 @@ class TestPlotTraceFigures:
         """One factor per cohort, the largest absolute mean across its panels,
         divides the means and the SEMs alike: the trough that sets the peak
         lands on -1 and the error bars keep their size relative to it. The
-        drawer is told the scale changed, and no inset is drawn on it."""
+        y-limits are one range for every cohort, spanning the lowest and
+        highest SEM band among them plus a margin, so no trace is clipped and
+        the figures still read side by side. The drawer is told the scale
+        changed, and no inset is drawn on it."""
         from scripts import responses
-        aggregate = self._aggregate().assign(mean=[0.5, -2.0, 1.0])
+        # Cohorts come up in sorted order: DR-5HT, then VTA-DA.
+        aggregates = [self._aggregate().assign(mean=[0.5, -2.0, 1.0]),
+                      self._aggregate().assign(mean=[-0.5, 1.0, 2.0])]
         with ExitStack() as stack:
             stack.enter_context(patch.object(responses, 'condition_traces',
-                                             return_value=aggregate))
+                                             side_effect=aggregates))
             drawer = stack.enter_context(
                 patch.object(responses, 'plot_mean_response_traces'))
             responses.plot_trace_figures(
                 self._group(), pd.DataFrame(), ['feedback_times'], tmp_path,
                 normalize=True)
 
+        drawn = {call.args[1]: call.args[0] for call in drawer.call_args_list}
+        assert drawn['DR-5HT']['mean'].tolist() == [0.25, -1.0, 0.5]
+        assert drawn['VTA-DA']['mean'].tolist() == [-0.25, 0.5, 1.0]
         for call in drawer.call_args_list:
-            drawn = call.args[0]
-            assert drawn['mean'].tolist() == [0.25, -1.0, 0.5]
-            assert drawn['sem'].tolist() == [0.05, 0.05, 0.05]
-            assert call.kwargs['ylim'] == responses.NORMALIZED_TRACE_YLIM
+            assert call.args[0]['sem'].tolist() == [0.05, 0.05, 0.05]
+            # Bands run from -1.05 to 1.05; the margin is 5% of that span.
+            assert call.kwargs['ylim'] == pytest.approx((-1.155, 1.155))
             assert call.kwargs['ylabel'] == responses.NORMALIZED_TRACE_YLABEL
             assert call.kwargs['inset'] is False
         saved = {call.args[0].name

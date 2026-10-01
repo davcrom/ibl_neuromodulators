@@ -114,11 +114,7 @@ TRACE_CELL_FACTORS = ['side', 'feedbackType', 'contrast', 'probabilityLeft',
 # terciles, labelled low to high.
 TERCILE_LABELS = ('low', 'mid', 'high')
 
-# The trace panels' y-axis once each cohort is divided by its own peak. The
-# peaks are positive-going, so the upper limit sits just above 1 and the lower
-# one keeps the unscaled panels' 1:2 proportion below zero rather than
-# mirroring the top and leaving half of every panel empty.
-NORMALIZED_TRACE_YLIM = (-0.55, 1.1)
+# The trace panels' y-axis label once each cohort is divided by its own peak.
 NORMALIZED_TRACE_YLABEL = r'Normalized $\Delta F/F$'
 
 
@@ -258,6 +254,28 @@ def _cohort_recordings(group, cohort: pd.DataFrame):
         group._sessions.pop(eid, None)
 
 
+def band_ylim(traces: pd.DataFrame,
+              margin: float = 0.05) -> tuple[float, float]:
+    """Y-limits spanning every trace's SEM band, padded by ``margin``.
+
+    Taken from the bands rather than the means, so the shading is not clipped
+    either. A cell averaged over a single unit has no SEM and counts as its
+    mean alone.
+
+    Parameters
+    ----------
+    traces : pandas.DataFrame
+        Aggregated traces with ``mean`` and ``sem``, every cohort that is to
+        share the limits stacked together.
+    margin : float
+        Padding at each end, as a fraction of the bands' span.
+    """
+    sem = traces['sem'].fillna(0)
+    low, high = (traces['mean'] - sem).min(), (traces['mean'] + sem).max()
+    pad = margin * (high - low)
+    return low - pad, high + pad
+
+
 def plot_trace_figures(group, trials, masking_events, figures_dir,
                        mode='subject_centered', correct=True,
                        normalize=False):
@@ -291,15 +309,13 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
         same y-range and their time courses can be read side by side. One
         factor per cohort: the traces keep their shape and their error bars
         their relative size, and amplitude is no longer comparable between
-        cohorts. The files are named ``{target_NM}_traces_normalized.svg``,
-        beside the unscaled ones, and carry no inset, since no cohort is small
-        on this scale.
+        cohorts. The y-limits are then one range for every cohort
+        (:func:`band_ylim`), which is why the cohorts' averages are all
+        computed before the first figure is drawn. The files are named
+        ``{target_NM}_traces_normalized.svg``, beside the unscaled ones, and
+        carry no inset, since no cohort is small on this scale.
     """
-    suffix, scale_kwargs = '', {}
-    if normalize:
-        suffix = '_normalized'
-        scale_kwargs = {'ylim': NORMALIZED_TRACE_YLIM,
-                        'ylabel': NORMALIZED_TRACE_YLABEL}
+    cohorts = []
     for target_nm, cohort in group.recordings.groupby('target_NM'):
         cells = condition_traces(_cohort_recordings(group, cohort), trials,
                                  masking_events, mode=mode, correct=correct)
@@ -307,6 +323,15 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
             peak = cells['mean'].abs().max()
             cells = cells.assign(mean=cells['mean'] / peak,
                                  sem=cells['sem'] / peak)
+        cohorts.append((target_nm, cohort, cells))
+
+    suffix, scale_kwargs = '', {}
+    if normalize:
+        suffix = '_normalized'
+        scale_kwargs = {
+            'ylim': band_ylim(pd.concat([cells for *_, cells in cohorts])),
+            'ylabel': NORMALIZED_TRACE_YLABEL}
+    for target_nm, cohort, cells in cohorts:
         fig = plot_mean_response_traces(
             cells, target_nm,
             inset=target_nm in TRACE_INSET_TARGETNMS and not normalize,
