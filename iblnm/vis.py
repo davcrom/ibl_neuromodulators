@@ -4080,7 +4080,7 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
     target_nm : str
         Target-NM label; used for the title and the colormap.
     count_label : str or None
-        Text annotated on the top-right panel describing the data the
+        Text annotated on the top-left panel describing the data the
         aggregate was taken over (e.g. '120 trials\\n8 sessions\\n4 mice');
         the caller holds those counts.
     inset : bool
@@ -4157,10 +4157,11 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
                       title_fontsize=TICKFONTSIZE, loc='upper left')
 
     if count_label is not None:
-        axes[0, -1].annotate(
+        # Bottom left of the first panel: its top left holds the legend
+        axes[0, 0].annotate(
             count_label,
-            xy=(0.95, 0.92), xycoords='axes fraction',
-            fontsize=TICKFONTSIZE, ha='right', va='top', color='k',
+            xy=(0.05, 0.08), xycoords='axes fraction',
+            fontsize=TICKFONTSIZE, ha='left', va='bottom', color='k',
         )
 
     fig.suptitle(target_nm, fontsize=LABELFONTSIZE)

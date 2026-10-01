@@ -2185,7 +2185,7 @@ class TestPlotMeanResponseTraces:
         plt.close(fig)
 
     def test_count_label_annotated(self):
-        """The caller's count line is annotated on the top-right panel."""
+        """The caller's count line is annotated on the top-left panel."""
         from iblnm.vis import plot_mean_response_traces
         traces = _make_traces_df(events=['stimOnTrigger_times'])
         fig = plot_mean_response_traces(traces, 'VTA-DA',
