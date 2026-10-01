@@ -114,9 +114,11 @@ TRACE_CELL_FACTORS = ['side', 'feedbackType', 'contrast', 'probabilityLeft',
 # terciles, labelled low to high.
 TERCILE_LABELS = ('low', 'mid', 'high')
 
-# The trace panels' y-axis once each cohort is divided by its own peak: every
-# mean lies within ±1, and the margin leaves room for the SEM band around it.
-NORMALIZED_TRACE_YLIM = (-1.1, 1.1)
+# The trace panels' y-axis once each cohort is divided by its own peak. The
+# peaks are positive-going, so the upper limit sits just above 1 and the lower
+# one keeps the unscaled panels' 1:2 proportion below zero rather than
+# mirroring the top and leaving half of every panel empty.
+NORMALIZED_TRACE_YLIM = (-0.55, 1.1)
 NORMALIZED_TRACE_YLABEL = r'Normalized $\Delta F/F$'
 
 
