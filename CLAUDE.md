@@ -620,21 +620,24 @@ group.deduplicate()
   filter-and-dedup-masked rows on the parallel list columns, then filtered to
   `_recordings_targetnms` and `_recordings_photometry_qc` (both set by
   `filter_sessions`). Always reflects the current filter and dedup state.
-- `group.sessions` — property: the same masked rows, one per session, with the
-  `brain_region`, `hemisphere` and `target_NM` lists rebuilt from the
-  recordings that survived. Derived from `recordings`, not the reverse, so a
-  fiber either recording-level filter dropped is absent from the row
-  `process` hands `PhotometrySession` and no per-session pass can load,
-  measure or fit it. A session left with no fiber keeps its row and carries
-  empty lists, as does one the catalog never gave a region.
+- `group.sessions` — property: the sessions of `recordings`, one row each,
+  with the `brain_region`, `hemisphere` and `target_NM` lists rebuilt from the
+  recordings that survived. A regrouping of `recordings` with no mask of its
+  own: a session is in it only if one of its recordings passed every filter,
+  and a fiber a filter dropped is absent from the row `process` hands
+  `PhotometrySession`, so no per-session pass can load, measure or fit it. A
+  session the catalog never gave a region is one recording with a blank
+  fiber. It is listed, with empty lists, while the target-NM and photometry-QC
+  filters are off, which is how the build passes reach it.
 
 `from_catalog` applies `enforce_schema` and `validate_parallel_lists` before
 constructing the object. `filter_sessions(targetnms=TARGETNMS_TO_ANALYZE)` is
 the explicit default — pass `targetnms=False` to skip the target filter.
 
-Two filters cut recordings rather than sessions, so they leave no entry in
-`_filter_mask` and their removal counts print over recordings: the target-NM
-filter and `filter_sessions(photometry_qc=PHOTOMETRY_QC_THRESHOLDS)`. The
+Two filters judge a fiber rather than a session, so their removal counts
+print over recordings: the target-NM filter and
+`filter_sessions(photometry_qc=PHOTOMETRY_QC_THRESHOLDS)`. A session whose
+every fiber they remove leaves `sessions` with them. The
 latter compares each recording's stored raw QC — `collect_qc` columns, a metric
 with the band suffixed on — against the `(comparison, cutoff)` pairs in
 `config.PHOTOMETRY_QC_THRESHOLDS`, and keeps only recordings clearing every

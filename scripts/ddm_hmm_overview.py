@@ -165,11 +165,9 @@ def load_session_measures(ps: PhotometrySession, k: int) -> dict:
     KeyError
         The session holds no fit for ``k`` (from ``load_hmm``).
     ValueError
-        Nothing was measured. The photometry-QC filter cuts recordings rather
-        than sessions, so a session whose every fiber fails it keeps its row
-        with an empty ``brain_region`` and measures nothing; the session
-        contributes no neural figure and is skipped rather than carried as an
-        empty frame.
+        Nothing was measured: the response cut holds none of the session's
+        recordings, or none of the fit's trials. The session contributes no
+        neural figure and is skipped rather than carried as an empty frame.
     """
     fit = load_session_states(ps, k)
     ps.load_responses('photometry')

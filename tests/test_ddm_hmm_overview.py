@@ -516,12 +516,10 @@ def test_load_session_measures_measure_wins_a_name_shared_with_the_fit():
 
 
 def test_load_session_measures_raises_when_nothing_was_measured():
-    """A session whose every recording is gone fails loud rather than empty.
+    """A session with nothing measured fails loud rather than empty.
 
-    The photometry-QC filter cuts recordings, not sessions, so a session whose
-    only fiber fails it keeps its row with an empty ``brain_region`` and
-    measures nothing. Returning that empty frame would put a mouse with no
-    measured trial into the per-mouse loop.
+    Returning the empty frame would put a mouse with no measured trial into
+    the per-mouse loop.
     """
     trials = pd.DataFrame({'trial': [0, 1]})
     fit_trials = pd.DataFrame({'trial': [0, 1], 'viterbi_state': [1, 2]})

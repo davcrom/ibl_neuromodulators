@@ -4560,23 +4560,29 @@ class PhotometrySessionGroup:
 
     @property
     def sessions(self):
-        """Session-level view: one row per session, naming its kept fibers only.
+        """Session-level view: the sessions of `recordings`, one row each.
 
-        Derived from `recordings`, not from a mask of its own: the
-        `PARALLEL_COLS` lists are rebuilt from the recordings that survived,
-        so a fiber the target-NM or photometry-QC filter dropped is absent
-        from the row a `PhotometrySession` is built from and cannot be loaded,
-        measured or fitted by a per-session pass. Every other column, the row
-        order and the dtypes are the masked catalog's.
+        `recordings` is the table of record and this is a regrouping of it,
+        with no mask of its own. A session is here only if a recording of its
+        own survived every filter, and the `PARALLEL_COLS` lists are rebuilt
+        from those recordings, so a fiber the target-NM or photometry-QC
+        filter dropped is absent from the row a `PhotometrySession` is built
+        from and cannot be loaded, measured or fitted by a per-session pass.
+        Every other column, the row order and the dtypes are the masked
+        catalog's.
 
-        A session left with no fiber keeps its row and carries empty lists, as
-        does one the catalog never gave a region — the two are the same thing
-        to a caller, and `process` has nothing to iterate onto in either case.
+        A session the catalog never gave a region is one recording with a
+        blank fiber. It is here with empty lists while the target-NM and
+        photometry-QC filters are off, which is how the build passes reach it,
+        and gone once either is on.
         """
-        rows = self._masked_catalog.copy().reset_index(drop=True)
+        recordings = self.recordings
+        catalog = self._masked_catalog
+        rows = (catalog[catalog['eid'].isin(recordings['eid'])]
+                .copy().reset_index(drop=True))
         # Region-less catalog rows explode to a NaN fiber; dropping those here
         # is what lets their empty lists round-trip as empty rather than [nan].
-        kept = (self.recordings.dropna(subset=['brain_region'])
+        kept = (recordings.dropna(subset=['brain_region'])
                 .groupby('eid')[PARALLEL_COLS].agg(list))
         for column in PARALLEL_COLS:
             fibers = rows['eid'].map(kept[column])

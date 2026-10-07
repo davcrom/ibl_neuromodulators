@@ -4475,7 +4475,8 @@ class TestFromCatalog:
             catalog, one=MagicMock(), h5_dir=tmp_path)
         group.filter_sessions(session_types=False, targetnms=False,
                               qc_blockers={'MissingRawData'},
-                              min_performance=False, required_contrasts=False)
+                              min_performance=False, required_contrasts=False,
+                              photometry_qc=False)
         assert set(group.sessions['eid']) == {'eid-2'}
 
     def test_scan_reads_the_h5_afresh(self, tmp_path):
@@ -4563,7 +4564,7 @@ class TestGroupCollectErrors:
         group = self._group(tmp_path, {'eid-in': 'biased', 'eid-out': 'training'})
         group.filter_sessions(session_types=('biased',), targetnms=False,
                               qc_blockers=set(), min_performance=False,
-                              required_contrasts=False)
+                              required_contrasts=False, photometry_qc=False)
 
         df = group.collect_errors()
 
@@ -4769,7 +4770,8 @@ class TestGroupCollectSessionErrors:
         group.collect_session_errors()
         group.filter_sessions(session_types=False, targetnms=False,
                               qc_blockers={'MissingRawData'},
-                              min_performance=False, required_contrasts=False)
+                              min_performance=False, required_contrasts=False,
+                              photometry_qc=False)
 
         assert set(group.sessions['eid']) == {'eid-2'}
 
@@ -4852,7 +4854,7 @@ THRESHOLDS = {'n_unique_samples_GCaMP': ('>=', 0.005),
 
 
 class TestFilterPhotometryQc:
-    """filter_sessions(photometry_qc=...) drops recordings, not sessions."""
+    """filter_sessions(photometry_qc=...) drops the recordings that fail."""
 
     @staticmethod
     def _filter(group, photometry_qc=THRESHOLDS):
@@ -4890,6 +4892,21 @@ class TestFilterPhotometryQc:
         assert session['brain_region'] == ['VTA']
         assert session['hemisphere'] == ['l']
         assert session['target_NM'] == ['VTA-DA']
+
+    def test_session_with_no_passing_region_is_dropped(self, tmp_path):
+        """`sessions` is the sessions of `recordings`, so it loses the session
+        whose only fiber failed along with the fiber."""
+        store_photometry_qc(tmp_path, 'eid-1', {
+            'VTA': {'n_unique_samples_GCaMP': 0.5,
+                    'n_unique_samples_Isosbestic': 0.4}})
+        store_photometry_qc(tmp_path, 'eid-2', {
+            'DR': {'n_unique_samples_GCaMP': 0.002,
+                   'n_unique_samples_Isosbestic': 0.3}})
+        group = qc_group(tmp_path, {'eid-1': ['VTA'], 'eid-2': ['DR']})
+
+        self._filter(group)
+
+        assert list(group.sessions['eid']) == ['eid-1']
 
     def test_one_failing_band_fails_the_recording(self, tmp_path):
         store_photometry_qc(tmp_path, 'eid-1', {
@@ -5084,7 +5101,7 @@ class TestGroupCollectPose:
         group = self._group(tmp_path, {'eid-in': 'biased', 'eid-out': 'training'})
         group.filter_sessions(session_types=('biased',), targetnms=False,
                               qc_blockers=set(), min_performance=False,
-                              required_contrasts=False)
+                              required_contrasts=False, photometry_qc=False)
 
         assert list(group.collect_pose()['eid']) == ['eid-in']
 
@@ -5428,7 +5445,7 @@ class TestCatalogScan:
         """min_performance and required_contrasts both bite, and say so."""
         group = _performance_group(tmp_path)
         group.filter_sessions(session_types=False, targetnms=False,
-                              qc_blockers=set())
+                              qc_blockers=set(), photometry_qc=False)
         assert set(group.sessions['eid']) == {'eid-pass'}
         printed = capsys.readouterr().out
         assert '-   1 performance' in printed
@@ -6223,6 +6240,7 @@ class TestFilterSessions:
         group.filter_sessions(
             qc_blockers=set(), targetnms=False,
             min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert EIDS_TO_DROP[0] not in group.sessions['eid'].values
         assert 'eid-1' in group.sessions['eid'].values
@@ -6236,6 +6254,7 @@ class TestFilterSessions:
         group.filter_sessions(
             exclude_eids=False, qc_blockers=set(), targetnms=False,
             min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert EIDS_TO_DROP[0] in group.sessions['eid'].values
 
@@ -6259,6 +6278,7 @@ class TestFilterSessions:
             qc_blockers=set(),
             targetnms=['target-0'],
             min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         # Both sessions have target-0, so both survive
         assert len(group.sessions) == 2
@@ -6316,6 +6336,7 @@ class TestFilterSessions:
             qc_blockers=set(),
             targetnms=['target-0'],
             min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert 'eid-1' not in group.sessions['eid'].values
         assert 'eid-0' in group.sessions['eid'].values
@@ -6356,6 +6377,7 @@ class TestFilterSessions:
             targetnms=False,
             min_performance=0.7,
             required_contrasts=False,
+            photometry_qc=False,
         )
 
         remaining = set(group.sessions['eid'].values)
@@ -6377,6 +6399,7 @@ class TestFilterSessions:
             targetnms=False,
             min_performance={'training': 0.5, 'biased': 0.8},
             required_contrasts=False,
+            photometry_qc=False,
         )
 
         remaining = set(group.sessions['eid'].values)
@@ -6400,6 +6423,7 @@ class TestFilterSessions:
             targetnms=False,
             min_performance=False,
             required_contrasts={0, 6.25, 12.5, 25, 100},
+            photometry_qc=False,
         )
 
         remaining = set(group.sessions['eid'].values)
@@ -6422,6 +6446,7 @@ class TestFilterSessions:
             targetnms=False,
             min_performance=False,
             required_contrasts={0, 6.25, 12.5, 25, 100},
+            photometry_qc=False,
         )
 
         remaining = set(group.sessions['eid'].values)
@@ -6448,11 +6473,13 @@ class TestFilterSessions:
         group.filter_sessions(
             session_types=('biased',), qc_blockers=set(),
             targetnms=False, min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert len(group.sessions) == 2
         group.filter_sessions(
             session_types=('ephys',), qc_blockers=set(),
             targetnms=False, min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert len(group.sessions) == 2
         assert set(group.sessions['session_type']) == {'ephys'}
@@ -6466,11 +6493,13 @@ class TestFilterSessions:
         group.filter_sessions(
             session_types=('biased',), qc_blockers=set(),
             targetnms=False, min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         snapshot = group.sessions
         group.filter_sessions(
             session_types=('ephys',), qc_blockers=set(),
             targetnms=False, min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert set(snapshot['session_type']) == {'biased'}
 
@@ -6484,6 +6513,7 @@ class TestFilterSessions:
             lab='mainenlab', qc_blockers=set(),
             session_types=False, targetnms=False,
             min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert set(group.sessions['lab']) == {'mainenlab'}
         assert len(group.sessions) == 2
@@ -6500,6 +6530,7 @@ class TestFilterSessions:
             start_time_min='2024-01-01', qc_blockers=set(),
             session_types=False, targetnms=False,
             min_performance=False, required_contrasts=False,
+            photometry_qc=False,
         )
         assert 'subj-0' not in group.sessions['subject'].values
         assert 'subj-1' in group.sessions['subject'].values
