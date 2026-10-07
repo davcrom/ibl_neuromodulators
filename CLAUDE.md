@@ -616,10 +616,11 @@ group.deduplicate()
 ```
 
 - `group.recordings` — property, and the table of record: one row per region,
-  scalar columns, plus `fiber_idx`. Derived by exploding `_catalog`'s
-  filter-and-dedup-masked rows on the parallel list columns, then filtered to
-  `_recordings_targetnms` and `_recordings_photometry_qc` (both set by
-  `filter_sessions`). Always reflects the current filter and dedup state.
+  scalar columns, plus `fiber_idx`. `_catalog` exploded on the parallel list
+  columns, then narrowed to the rows `filter_sessions` kept and the sessions
+  `deduplicate` kept. Every filter is a test of one of these rows and there is
+  one mask over them, so nothing else decides what is in scope. Always
+  reflects the current filter and dedup state.
 - `group.sessions` — property: the sessions of `recordings`, one row each,
   with the `brain_region`, `hemisphere` and `target_NM` lists rebuilt from the
   recordings that survived. A regrouping of `recordings` with no mask of its
@@ -634,10 +635,13 @@ group.deduplicate()
 constructing the object. `filter_sessions(targetnms=TARGETNMS_TO_ANALYZE)` is
 the explicit default — pass `targetnms=False` to skip the target filter.
 
-Two filters judge a fiber rather than a session, so their removal counts
-print over recordings: the target-NM filter and
+`filter_sessions` prints its removal counts over recordings, for every filter.
+Two filters judge a fiber rather than a session and can keep one of a
+session's fibers while dropping another: the target-NM filter and
 `filter_sessions(photometry_qc=PHOTOMETRY_QC_THRESHOLDS)`. A session whose
-every fiber they remove leaves `sessions` with them. The
+every fiber they remove leaves `sessions` with them. `group.fix_catalog()`
+changes which fibers a session has, so it discards the filter: repair first,
+then filter. The
 latter compares each recording's stored raw QC — `collect_qc` columns, a metric
 with the band suffixed on — against the `(comparison, cutoff)` pairs in
 `config.PHOTOMETRY_QC_THRESHOLDS`, and keeps only recordings clearing every

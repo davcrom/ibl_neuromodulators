@@ -4908,6 +4908,55 @@ class TestFilterPhotometryQc:
 
         assert list(group.sessions['eid']) == ['eid-1']
 
+    @pytest.mark.parametrize('photometry_qc', [THRESHOLDS, False])
+    @pytest.mark.parametrize('targetnms', [['VTA-DA', 'DR-DA'], False])
+    @pytest.mark.parametrize('session_types', [('biased',), False])
+    def test_sessions_are_the_sessions_of_recordings(
+            self, tmp_path, photometry_qc, targetnms, session_types):
+        """Whatever the filters, `sessions` regroups `recordings` exactly.
+
+        The catalog holds a session with one fiber passing and one failing, a
+        session whose only fiber fails, a session the catalog gave no region,
+        and a session of another type.
+        """
+        passing = {'n_unique_samples_GCaMP': 0.5,
+                   'n_unique_samples_Isosbestic': 0.4}
+        failing = {'n_unique_samples_GCaMP': 0.002,
+                   'n_unique_samples_Isosbestic': 0.3}
+        store_photometry_qc(tmp_path, 'eid-1', {'VTA': passing, 'SNc': failing})
+        store_photometry_qc(tmp_path, 'eid-2', {'DR': failing})
+        store_photometry_qc(tmp_path, 'eid-4', {'DR': passing})
+        group = qc_group(tmp_path, {'eid-1': ['VTA', 'SNc'], 'eid-2': ['DR'],
+                                    'eid-3': [], 'eid-4': ['DR']})
+        group._catalog.loc[group._catalog['eid'] == 'eid-4',
+                           'session_type'] = 'training'
+
+        group.filter_sessions(
+            session_types=session_types, targetnms=targetnms,
+            photometry_qc=photometry_qc, qc_blockers=set(),
+            min_performance=False, required_contrasts=False)
+
+        regions = (group.recordings.dropna(subset=['brain_region'])
+                   .groupby('eid')['brain_region'].agg(list).to_dict())
+        sessions = group.sessions.set_index('eid')['brain_region'].to_dict()
+        assert set(sessions) == set(group.recordings['eid'])
+        assert sessions == {eid: regions.get(eid, []) for eid in sessions}
+
+    def test_every_removal_is_counted_in_recordings(self, tmp_path, capsys):
+        """One table is filtered, so one unit is counted: a two-fiber session
+        of the wrong type is two recordings removed."""
+        group = qc_group(tmp_path, {'eid-1': ['VTA', 'SNc'], 'eid-2': ['DR']})
+        group._catalog.loc[group._catalog['eid'] == 'eid-1',
+                           'session_type'] = 'training'
+
+        group.filter_sessions(
+            session_types=('biased',), targetnms=False, photometry_qc=False,
+            qc_blockers=set(), min_performance=False, required_contrasts=False)
+
+        printed = capsys.readouterr().out
+        assert 'filter_sessions: 3 -> 1 recordings' in printed
+        assert '-   2 session_type' in printed
+
     def test_one_failing_band_fails_the_recording(self, tmp_path):
         store_photometry_qc(tmp_path, 'eid-1', {
             'VTA': {'n_unique_samples_GCaMP': 0.5,
@@ -4953,7 +5002,7 @@ class TestFilterPhotometryQc:
         self._filter(group)
 
         printed = capsys.readouterr().out
-        assert '-   1 photometry_qc (recordings)' in printed
+        assert '-   1 photometry_qc' in printed
 
 
 # Level written into every (label, event, window) cell the pose rollup must not

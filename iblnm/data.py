@@ -4412,10 +4412,9 @@ class PhotometrySessionGroup:
 
     def __init__(self, sessions, one=None, h5_dir=None):
         self._catalog = sessions.reset_index(drop=True)
-        self._filter_mask = pd.Series(True, index=self._catalog.index)
+        # Over the rows of `_catalog_recordings`; None until a filter has run.
+        self._filter_mask = None
         self._dedup_mask = pd.Series(True, index=self._catalog.index)
-        self._recordings_targetnms = False
-        self._recordings_photometry_qc = False
         self.one = one
         self.h5_dir = h5_dir if h5_dir is not None else SESSIONS_H5_DIR
         self._sessions = {}  # eid → PhotometrySession cache
@@ -4548,15 +4547,23 @@ class PhotometrySessionGroup:
         `process` iterates over.
 
         The frame is replaced rather than mutated: `util.fix_catalog` returns a
-        new one, and it keeps its index through the fixups, which the positional
-        `_filter_mask` and `_dedup_mask` need.
+        new one, and it keeps its index through the fixups, which the
+        positional `_dedup_mask` needs. The repairs change which fibers a
+        session has and so the rows of `_catalog_recordings`, which makes any
+        filter already computed over them meaningless: it is discarded, and
+        `filter_sessions` runs after this, never before.
         """
         self._catalog = fix_catalog(self._catalog)
+        self._filter_mask = None
 
     @property
-    def _masked_catalog(self):
-        """_catalog rows passing both the dedup and the filter mask."""
-        return self._catalog[self._dedup_mask & self._filter_mask]
+    def _catalog_recordings(self):
+        """Every catalogued recording, unfiltered: `_catalog` at one row per fiber.
+
+        The table every filter is computed over. A session the catalog gave no
+        region is one row here with a blank fiber.
+        """
+        return _explode_recordings(self._catalog)
 
     @property
     def sessions(self):
@@ -4568,8 +4575,7 @@ class PhotometrySessionGroup:
         from those recordings, so a fiber the target-NM or photometry-QC
         filter dropped is absent from the row a `PhotometrySession` is built
         from and cannot be loaded, measured or fitted by a per-session pass.
-        Every other column, the row order and the dtypes are the masked
-        catalog's.
+        Every other column, the row order and the dtypes are the catalog's.
 
         A session the catalog never gave a region is one recording with a
         blank fiber. It is here with empty lists while the target-NM and
@@ -4577,8 +4583,7 @@ class PhotometrySessionGroup:
         and gone once either is on.
         """
         recordings = self.recordings
-        catalog = self._masked_catalog
-        rows = (catalog[catalog['eid'].isin(recordings['eid'])]
+        rows = (self._catalog[self._catalog['eid'].isin(recordings['eid'])]
                 .copy().reset_index(drop=True))
         # Region-less catalog rows explode to a NaN fiber; dropping those here
         # is what lets their empty lists round-trip as empty rather than [nan].
@@ -4592,21 +4597,17 @@ class PhotometrySessionGroup:
 
     @property
     def recordings(self):
-        """Recording-level view: the masked catalog exploded to one row per region.
+        """Recording-level view, and the table of record: one row per fiber.
 
-        Reflects the current filter and dedup masks. Filters to
-        _recordings_targetnms and to _recordings_photometry_qc, the
-        (eid, brain_region) pairs clearing the QC thresholds, both set by
-        filter_sessions and both skipped when False.
+        `_catalog_recordings` narrowed to the rows the last `filter_sessions`
+        kept and to the sessions `deduplicate` kept. Nothing else decides what
+        is in scope; `sessions` is this table regrouped.
         """
-        df = _explode_recordings(self._masked_catalog)
-        if self._recordings_targetnms is not False:
-            df = df[df['target_NM'].isin(self._recordings_targetnms)]
-        if self._recordings_photometry_qc is not False:
-            keys = pd.Series(list(zip(df['eid'], df['brain_region'])),
-                             index=df.index, dtype=object)
-            df = df[keys.isin(self._recordings_photometry_qc)]
-        return df.reset_index(drop=True)
+        df = self._catalog_recordings
+        keep = df['eid'].isin(self._catalog.loc[self._dedup_mask, 'eid'])
+        if self._filter_mask is not None:
+            keep &= self._filter_mask
+        return df[keep].reset_index(drop=True)
 
     def _passing_recordings(self, thresholds: dict) -> set:
         """(eid, brain_region) pairs whose stored raw QC clears `thresholds`.
@@ -4644,13 +4645,20 @@ class PhotometrySessionGroup:
                         min_performance=MIN_PERFORMANCE,
                         required_contrasts=REQUIRED_CONTRASTS,
                         lab=False, start_time_min=False):
-        """Compute a boolean filter mask over _catalog. Non-destructive.
+        """Choose which recordings are in scope. Non-destructive.
 
-        Stores a new _filter_mask on each call. Access filtered data via the
-        ``sessions`` and ``recordings`` properties. Call multiple times to get
-        different filtered views.
+        Every filter is a test of one recording, a row of
+        `_catalog_recordings`, and a recording is kept if it passes them all.
+        A filter on a property of the session (its type, its performance)
+        gives the same answer for each of that session's fibers; a filter on a
+        property of the fiber (its target, its signal quality) can keep one
+        and drop another. Either way there is one table and one mask, stored
+        as `_filter_mask` on each call. Read the result through ``recordings``,
+        or through ``sessions``, the sessions those recordings belong to. Call
+        again for a different view.
 
-        All filter parameters accept ``False`` to skip that filter.
+        All filter parameters accept ``False`` to skip that filter. The
+        summary printed counts recordings throughout.
 
         Parameters
         ----------
@@ -4666,15 +4674,14 @@ class PhotometrySessionGroup:
             config.ANALYSIS_QC_BLOCKERS. Silently skipped if
             ``logged_errors`` is not present on the catalog.
         targetnms : list of str or False
-            Target-NM values to retain in sessions and recordings.
-            Defaults to config.TARGETNMS_TO_ANALYZE.
+            Target-NM values to retain. Defaults to
+            config.TARGETNMS_TO_ANALYZE.
         photometry_qc : dict or False
             Raw-photometry QC thresholds, `collect_qc` column ->
             (comparison, cutoff). Defaults to
-            config.PHOTOMETRY_QC_THRESHOLDS. Applies to ``recordings`` and not
-            to ``sessions``, as the target-NM filter does: a recording failing
-            any threshold is dropped and the rest of its session stays in
-            scope. Reads the QC ``complete_catalog`` scanned.
+            config.PHOTOMETRY_QC_THRESHOLDS. A recording failing any threshold
+            is dropped and the rest of its session stays in scope. Reads the QC
+            ``complete_catalog`` scanned.
         min_performance : float, dict, or False
             Minimum fraction_correct. Defaults to config.MIN_PERFORMANCE. A
             session with no stored performance scores NaN and is dropped.
@@ -4690,10 +4697,10 @@ class PhotometrySessionGroup:
         -------
         None
         """
-        df = self._catalog
+        df = self._catalog_recordings
         true = pd.Series(True, index=df.index)
 
-        # Build individual masks — False skips any filter
+        # One mask per filter, each over recordings — False skips any filter
         type_mask = df['session_type'].isin(session_types) if session_types is not False else true
         subject_mask = ~df['subject'].isin(exclude_subjects) if exclude_subjects is not False else true
         eid_mask = ~df['eid'].isin(exclude_eids) if exclude_eids is not False else true
@@ -4714,13 +4721,16 @@ class PhotometrySessionGroup:
             qc_mask = true
 
         if targetnms is not False and 'target_NM' in df.columns:
-            targetnms_set = set(targetnms)
-            target_mask = df['target_NM'].apply(
-                lambda ts: any(t in targetnms_set for t in ts)
-                if isinstance(ts, (list, np.ndarray)) else ts in targetnms_set
-            )
+            target_mask = df['target_NM'].isin(targetnms)
         else:
             target_mask = true
+
+        if photometry_qc is not False:
+            keys = pd.Series(list(zip(df['eid'], df['brain_region'])),
+                             index=df.index, dtype=object)
+            photometry_mask = keys.isin(self._passing_recordings(photometry_qc))
+        else:
+            photometry_mask = true
 
         if min_performance is not False:
             if isinstance(min_performance, dict):
@@ -4743,34 +4753,20 @@ class PhotometrySessionGroup:
         else:
             contrast_mask = true
 
-        mask = type_mask & subject_mask & eid_mask & lab_mask & start_mask & qc_mask & target_mask & perf_mask & contrast_mask
-
-        self._filter_mask = mask
-        self._recordings_targetnms = targetnms
-        # Set False first so `recordings` counts what is in scope for the QC
-        # filter, before that filter is the one applied.
-        self._recordings_photometry_qc = False
-        n_recordings = len(self.recordings)
-        if photometry_qc is not False:
-            self._recordings_photometry_qc = self._passing_recordings(photometry_qc)
+        masks = {
+            'session_type': type_mask, 'excluded_subjects': subject_mask,
+            'excluded_eids': eid_mask, 'lab': lab_mask,
+            'start_time': start_mask, 'qc_errors': qc_mask,
+            'target_NM': target_mask, 'photometry_qc': photometry_mask,
+            'performance': perf_mask, 'contrasts': contrast_mask,
+        }
+        self._filter_mask = pd.concat(masks, axis=1).all(axis=1)
 
         n = len(df)
-        lines = [f"filter_sessions: {n} -> {int(mask.sum())}"]
-        for label, m in [
-            ('session_type', type_mask), ('excluded_subjects', subject_mask),
-            ('excluded_eids', eid_mask),
-            ('lab', lab_mask), ('start_time', start_mask),
-            ('qc_errors', qc_mask), ('target_NM', target_mask),
-            ('performance', perf_mask), ('contrasts', contrast_mask),
-        ]:
-            removed = n - int(m.sum())
-            if removed:
-                lines.append(f"  -{removed:4d} {label}")
-        # The QC filter drops recordings rather than sessions, so its count is
-        # over recordings and carries no entry in the session mask.
-        qc_removed = n_recordings - len(self.recordings)
-        if qc_removed:
-            lines.append(f"  -{qc_removed:4d} photometry_qc (recordings)")
+        lines = [f"filter_sessions: {n} -> {int(self._filter_mask.sum())} "
+                 f"recordings"]
+        lines += [f"  -{n - int(m.sum()):4d} {label}"
+                  for label, m in masks.items() if not m.all()]
         print('\n'.join(lines))
         return None
 
