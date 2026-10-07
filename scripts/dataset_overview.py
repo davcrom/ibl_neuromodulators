@@ -124,14 +124,16 @@ print("\nGenerating session matrices...")
 # The catalog for each matrix is derived from structural filters only (no QC).
 # QC filters are then applied to determine which sessions are shown at 100% opacity.
 print("\n[Matrix universe: structural filters, no QC]")
-group.filter_sessions(**_base, qc_blockers=set(), targetnms=VALID_TARGETNMS)
+group.filter_sessions(**_base, qc_blockers=set(), targetnms=VALID_TARGETNMS,
+                      photometry_qc=False)
 df_all = group.sessions.copy()
 # Reuse the logged_errors already scanned into `group`; re-scanning is slow.
 grp = PhotometrySessionGroup.from_catalog(df_all, one=None, scan_h5=False)
 
 print("\n[Plot 1: All sessions]")
 grp.filter_sessions(session_types=False, qc_blockers=set(), targetnms=False,
-                    min_performance=False, required_contrasts=False)
+                    min_performance=False, required_contrasts=False,
+                    photometry_qc=False)
 ax = session_overview_matrix(grp, columns=xcol)
 ax.set_title(f'All sessions (n={len(grp.sessions)})')
 set_plotsize(w=48, h=32, ax=ax)
@@ -140,7 +142,8 @@ plt.close('all')
 
 print("\n[Plot 2: Raw data]")
 grp.filter_sessions(session_types=False, qc_blockers=RAW_DATA_BLOCKERS, targetnms=False,
-                    min_performance=False, required_contrasts=False)
+                    min_performance=False, required_contrasts=False,
+                    photometry_qc=False)
 ax = session_overview_matrix(grp, columns=xcol)
 ax.set_title(f'Raw data (n={len(grp.sessions)})')
 set_plotsize(w=48, h=32, ax=ax)
@@ -149,7 +152,8 @@ plt.close('all')
 
 print("\n[Plot 3: Complete data]")
 grp.filter_sessions(session_types=False, qc_blockers=COMPLETE_DATA_BLOCKERS, targetnms=False,
-                    min_performance=False, required_contrasts=False)
+                    min_performance=False, required_contrasts=False,
+                    photometry_qc=False)
 ax = session_overview_matrix(grp, columns=xcol)
 ax.set_title(f'Complete data (n={len(grp.sessions)})')
 set_plotsize(w=48, h=32, ax=ax)
@@ -158,7 +162,8 @@ plt.close('all')
 
 print("\n[Plot 4: QC-passing]")
 grp.filter_sessions(session_types=False, qc_blockers=QC_BLOCKERS, targetnms=False,
-                    min_performance=False, required_contrasts=False)
+                    min_performance=False, required_contrasts=False,
+                    photometry_qc=False)
 ax = session_overview_matrix(grp, columns=xcol)
 ax.set_title(f'QC-passing (n={len(grp.sessions)})')
 set_plotsize(w=48, h=32, ax=ax)
@@ -168,7 +173,8 @@ plt.close('all')
 if POSE_FPATH.exists():
     print("\n[Plot 5: Video-ready]")
     grp.filter_sessions(session_types=False, qc_blockers=VIDEO_QC_BLOCKERS, targetnms=False,
-                        min_performance=False, required_contrasts=False)
+                        min_performance=False, required_contrasts=False,
+                        photometry_qc=False)
     ax = session_overview_matrix(grp, columns=xcol)
     ax.set_title(f'Video-ready (n={len(grp.sessions)})')
     set_plotsize(w=48, h=32, ax=ax)
