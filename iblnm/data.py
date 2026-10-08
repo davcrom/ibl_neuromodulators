@@ -1403,19 +1403,35 @@ def _add_trace_deltas(row: dict, movement_responses: dict) -> None:
         )
 
 
+# The scalars the paw-wheel cross-correlation is reduced to, per session.
+_XCORR_SCALARS = ('drift', 'peak_lag_early', 'peak_lag_mid', 'peak_lag_late',
+                  'peak_val_early', 'peak_val_mid', 'peak_val_late',
+                  'min_peak_val', 'abs_lag', 'abs_drift')
+
+
 def _add_xcorr_scalars(row: dict, xcorr) -> None:
-    """Add drift and per-third peak lag/value; all NaN when no cross-correlation."""
+    """Add the `_XCORR_SCALARS` to `row`; all NaN when no cross-correlation.
+
+    Per third of the session (`early`, `mid`, `late`): `peak_val_*`, the peak
+    of the cross-correlation function, and `peak_lag_*`, the signed lag of
+    that peak in seconds. `drift` is the signed change in lag across the
+    session. Three summaries serve as thresholds, since a signed value cannot
+    be bounded on both sides by one cutoff: `min_peak_val` is the weakest
+    third's peak, `abs_lag` the largest lag magnitude of the three, and
+    `abs_drift` the drift magnitude.
+    """
     if xcorr is None:
-        for col in ('drift', 'peak_lag_early', 'peak_lag_mid', 'peak_lag_late',
-                    'peak_val_early', 'peak_val_mid', 'peak_val_late'):
-            row[col] = np.nan
+        row.update(dict.fromkeys(_XCORR_SCALARS, np.nan))
         return
+    peak_values = np.nanmax(xcorr['functions'], axis=1)
     row['drift'] = xcorr['drift']
     row['peak_lag_early'], row['peak_lag_mid'], row['peak_lag_late'] = \
         xcorr['peak_lags']
-    # Peak value of each third's cross-correlation function (alignment strength)
     row['peak_val_early'], row['peak_val_mid'], row['peak_val_late'] = \
-        np.nanmax(xcorr['functions'], axis=1)
+        peak_values
+    row['min_peak_val'] = peak_values.min()
+    row['abs_lag'] = np.abs(xcorr['peak_lags']).max()
+    row['abs_drift'] = abs(xcorr['drift'])
 
 
 def _read_mean_rt(h5_file) -> float:
@@ -4435,7 +4451,6 @@ class PhotometrySessionGroup:
         self.performance = None
         # Per-recording raw photometry QC, scanned by complete_catalog.
         self.photometry_qc = None
-        self.pose_qc = None
         self.psychometric_features = None
         self.similarity_matrix = None
         self.decoder = None
@@ -4705,15 +4720,16 @@ class PhotometrySessionGroup:
         start_time_min : str, date, or False
             Keep only subjects whose first session is >= this date.
         pose_qc : dict or False
-            Thresholds on the paw-wheel timing check, `group.pose_qc` column
-            -> (comparison, cutoff): `peak_val_early`, `peak_val_mid` and
-            `peak_val_late` are the peak of the paw-speed against wheel-speed
-            cross-correlation in each third of the session, `peak_lag_*` the
-            signed lag of that peak in seconds, and `drift` the change in lag
-            across the session. Off by default, because most sessions hold no
-            LightningPose and so no check: a session without one has nothing
-            to compare and is dropped. Reads the check ``complete_catalog``
-            scanned.
+            Thresholds on the paw-wheel timing check, column ->
+            (comparison, cutoff), over the columns ``complete_catalog`` joins
+            on from each session's ``video/pose/qc`` (`_XCORR_SCALARS`, as
+            `_add_xcorr_scalars` describes them): `min_peak_val`, `abs_lag`
+            and `abs_drift` summarise the session, and `peak_val_*`,
+            `peak_lag_*` and `drift` are the signed values per third. Off by
+            default, because most sessions hold no LightningPose and so no
+            check: a session without one has nothing to compare and is
+            dropped. A group built without the scan has no such columns, and
+            naming one raises ``KeyError``.
 
         Returns
         -------
@@ -4754,13 +4770,8 @@ class PhotometrySessionGroup:
         else:
             photometry_mask = true
 
-        if pose_qc is not False:
-            if self.pose_qc is None:
-                self.complete_catalog()
-            passing = _clears_thresholds(self.pose_qc, pose_qc)
-            pose_mask = df['eid'].isin(self.pose_qc.loc[passing, 'eid'])
-        else:
-            pose_mask = true
+        pose_mask = (_clears_thresholds(df, pose_qc)
+                     if pose_qc is not False else true)
 
         if min_performance is not False:
             if isinstance(min_performance, dict):
@@ -4914,8 +4925,9 @@ class PhotometrySessionGroup:
         `logged_errors`, `fraction_correct` and `contrasts` are joined onto
         `_catalog`; the QC is per recording rather than per session, so it
         lands on `self.photometry_qc` instead, where `_passing_recordings`
-        reads it. The paw-wheel check lands on `self.pose_qc`, one row per
-        session, as the scalars `_add_xcorr_scalars` reduces it to. Duplicate (eid, error_type, error_message) entries are
+        reads it. The paw-wheel check is per session, so the scalars
+        `_add_xcorr_scalars` reduces it to are joined onto `_catalog` and are
+        columns of every recording of the session. Duplicate (eid, error_type, error_message) entries are
         dropped, so an error logged by two build attempts counts once.
 
         A session with no file, or without one of the products, gets an empty
@@ -4945,17 +4957,19 @@ class PhotometrySessionGroup:
 
         self.photometry_qc = (pd.DataFrame(qc) if qc else
                               pd.DataFrame(columns=['eid', 'brain_region']))
-        self.pose_qc = pd.DataFrame(pose_qc)
         error_types = (deduplicate_log(pd.DataFrame(errors, columns=LOG_COLUMNS))
                        .groupby('eid')['error_type'].apply(list).to_dict())
         scanned = pd.DataFrame(performance,
                                columns=['eid', 'fraction_correct', 'contrasts'])
         catalog = self._catalog.drop(
-            columns=['logged_errors', 'fraction_correct', 'contrasts'],
+            columns=['logged_errors', 'fraction_correct', 'contrasts',
+                     *_XCORR_SCALARS],
             errors='ignore')
         catalog['logged_errors'] = [error_types.get(eid, [])
                                     for eid in catalog['eid']]
         catalog = catalog.merge(scanned, on='eid', how='left')
+        if pose_qc:
+            catalog = catalog.merge(pd.DataFrame(pose_qc), on='eid', how='left')
         catalog['contrasts'] = [contrasts if isinstance(contrasts, list) else []
                                 for contrasts in catalog['contrasts']]
         self._catalog = catalog

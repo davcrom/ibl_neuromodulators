@@ -4788,7 +4788,7 @@ def store_photometry_qc(h5_dir, eid, qc_by_region):
     ps.save_h5(groups=['photometry'])
 
 
-def qc_group(h5_dir, regions_by_eid):
+def qc_group(h5_dir, regions_by_eid, scan_h5=False):
     """Group over a catalog of `eid -> [brain_region, ...]`, reading `h5_dir`."""
     from iblnm.data import PhotometrySessionGroup
     catalog = pd.DataFrame([
@@ -4799,7 +4799,7 @@ def qc_group(h5_dir, regions_by_eid):
         for eid, regions in regions_by_eid.items()
     ])
     return PhotometrySessionGroup.from_catalog(
-        catalog, one=None, h5_dir=h5_dir, scan_h5=False)
+        catalog, one=None, h5_dir=h5_dir, scan_h5=scan_h5)
 
 
 class TestGroupCollectQc:
@@ -5041,12 +5041,31 @@ class TestFilterPoseQc:
         store_pose_qc(tmp_path, 'eid-1', peak_values=[0.6, 0.7, 0.65])
         store_pose_qc(tmp_path, 'eid-2', peak_values=[0.6, 0.05, 0.6])
         group = qc_group(tmp_path, {'eid-1': ['VTA', 'SNc'], 'eid-2': ['DR'],
-                                    'eid-3': ['DR']})
+                                    'eid-3': ['DR']}, scan_h5=True)
 
         self._filter(group, self.PEAKS)
 
         assert list(group.sessions['eid']) == ['eid-1']
         assert list(group.recordings['brain_region']) == ['VTA', 'SNc']
+
+    def test_thresholds_read_columns_of_the_recordings_table(self, tmp_path):
+        """The check is on every recording row of its session, summarised
+        across the thirds: weakest peak, largest lag of either sign."""
+        store_pose_qc(tmp_path, 'eid-1', peak_values=[0.6, 0.7, 0.65],
+                      peak_lags=(0.01, -0.02, 0.0), drift=-0.03)
+        store_pose_qc(tmp_path, 'eid-2', peak_values=[0.6, 0.7, 0.65],
+                      peak_lags=(0.0, -0.9, 0.0))
+        group = qc_group(tmp_path, {'eid-1': ['VTA', 'SNc'], 'eid-2': ['DR']},
+                         scan_h5=True)
+
+        self._filter(group, {'min_peak_val': ('>=', 0.5),
+                             'abs_lag': ('<=', 0.055)})
+
+        recordings = group.recordings
+        assert list(recordings['eid']) == ['eid-1', 'eid-1']
+        assert list(recordings['min_peak_val']) == [0.6, 0.6]
+        assert list(recordings['abs_lag']) == [0.02, 0.02]
+        assert list(recordings['abs_drift']) == [0.03, 0.03]
 
 
 

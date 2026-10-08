@@ -519,11 +519,11 @@ group.filter_sessions(
     # A recording with no stored QC has nothing to compare and fails.
     photometry_qc={'n_unique_samples_GCaMP': ('>=', 0.005),
                    'n_unique_samples_Isosbestic': ('>=', 0.005)},
-    # Session-level, off by default: thresholds on the paw-wheel timing check
-    # (`group.pose_qc`: drift, peak_lag_* and peak_val_* per third of the
-    # session). A session with no stored check fails.
-    pose_qc={'peak_val_early': ('>=', 0.3), 'peak_val_mid': ('>=', 0.3),
-             'peak_val_late': ('>=', 0.3)},
+    # Session-level, off by default: thresholds on the paw-wheel timing check,
+    # columns of `group.recordings`. `min_peak_val` is the weakest third's
+    # peak correlation and `abs_lag` the largest lag of the three, in seconds.
+    # A session with no stored check fails.
+    pose_qc={'min_peak_val': ('>=', 0.5), 'abs_lag': ('<=', 0.055)},
 )
 
 # Boolean mask

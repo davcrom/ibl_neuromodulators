@@ -672,12 +672,17 @@ compare and fails. Pass `photometry_qc=False` to skip it — which any group ove
 sessions whose QC has not been built must do, or it keeps nothing.
 
 `filter_sessions(pose_qc=...)` takes thresholds of the same shape over the
-paw-wheel timing check, and is off by default. `complete_catalog` scans each
-file's `video/pose/qc` into `group.pose_qc`, one row per session, reduced by
-`_add_xcorr_scalars` to `drift` and a `peak_lag_*` and `peak_val_*` for each
-third of the session (`early`, `mid`, `late`). It judges the session, so every
-fiber of a failing session goes. A session with no stored check fails, and
-most sessions hold no LightningPose, which is why the filter ships off.
+paw-wheel timing check, and is off by default. `complete_catalog` reads each
+file's `video/pose/qc`, reduces it with `_add_xcorr_scalars` and joins the
+result onto `_catalog` by session, as it does `fraction_correct`, so the
+values are columns of `group.recordings` and the filter tests the row. The
+columns are `data._XCORR_SCALARS`: the signed `drift`, a `peak_lag_*` and a
+`peak_val_*` for each third of the session (`early`, `mid`, `late`), and
+three summaries to threshold on, `min_peak_val`, `abs_lag` and `abs_drift`,
+since one cutoff cannot bound a signed value on both sides. It judges the
+session, so every fiber of a failing session goes. A session with no stored
+check holds NaN and fails, and most sessions hold no LightningPose, which is
+why the filter ships off.
 
 ### 4. Parallel List Columns
 
