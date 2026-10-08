@@ -205,9 +205,10 @@ Three rules keep the stored log honest, all of them in `PhotometrySession`:
 
 `PhotometrySessionGroup.from_catalog(catalog, one, h5_dir=SESSIONS_H5_DIR)`
 opens each catalogued session's file once and reads out everything the filters
-need: the `/errors` tree, `trials/performance` and `photometry/{region}/raw/qc`.
-That scan is `complete_catalog`, and it leaves `logged_errors` (list of
-error_type strings per eid), `fraction_correct` and `contrasts` on `_catalog`
+need: the `/errors` tree, `trials/performance`, `photometry/{region}/raw/qc`
+and `video/pose/qc`. That scan is `complete_catalog`, and it leaves
+`logged_errors` (list of error_type strings per eid), `fraction_correct`,
+`contrasts` and the paw-wheel scalars (`data._XCORR_SCALARS`) on `_catalog`,
 and the per-recording QC on `group.photometry_qc`.
 `filter_sessions(qc_blockers=...)` then drops sessions carrying a blocking
 error type. Pass `h5_dir=None` (the default, e.g. in tests), or
