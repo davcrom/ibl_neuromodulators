@@ -5,6 +5,10 @@ that choose the sessions and the H5 paths to copy out of each one. Start from
 the generated template, which lists every filter at its default and every
 product path, and delete or edit what the export should not carry.
 
+A session lacking a listed path is exported without it. Set
+`drop_incomplete: true` to leave such a session out instead, which suits a
+short path list: few sessions hold every product the template names.
+
 The archive is `exports/{stem}.zip`, named for the config, and unzips to one
 folder holding the session files, `recordings.csv`, the standalone reader
 `h5_loaders.py` and the config itself.
@@ -99,12 +103,15 @@ def write_template(path: Path) -> None:
 
     The filters are the keyword arguments of
     `PhotometrySessionGroup.filter_sessions` at their defaults.
+    `drop_incomplete` is written off, so a session lacking a listed path is
+    exported without it.
     """
     filters = {name: _to_yaml_native(default)
                for name, default in _filter_defaults().items()}
+    template = {'filters': filters, 'paths': PRODUCT_PATHS,
+                'drop_incomplete': False}
     with open(path, 'w') as file:
-        yaml.dump({'filters': filters, 'paths': PRODUCT_PATHS}, file,
-                  Dumper=_TemplateDumper, sort_keys=False)
+        yaml.dump(template, file, Dumper=_TemplateDumper, sort_keys=False)
 
 
 def _from_yaml_native(value, default):
@@ -126,13 +133,13 @@ def _from_yaml_native(value, default):
     return value
 
 
-def read_config(path: Path) -> tuple[dict, list[str]]:
-    """Read an export config into `filter_sessions` arguments and H5 paths.
+def read_config(path: Path) -> tuple[dict, list[str], bool]:
+    """Read an export config: filter arguments, H5 paths, `drop_incomplete`.
 
     The returned filters name every `filter_sessions` argument, so calling
     the method with them never falls back to one of its defaults: a filter
     the config omits or leaves empty is passed as `False`, which switches it
-    off.
+    off. `drop_incomplete` is likewise off unless the config sets it.
     """
     with open(path) as file:
         loaded = yaml.safe_load(file)
@@ -144,7 +151,7 @@ def read_config(path: Path) -> tuple[dict, list[str]]:
     filters = {
         name: _from_yaml_native(loaded['filters'].get(name), default)
         for name, default in defaults.items()}
-    return filters, loaded['paths']
+    return filters, loaded['paths'], bool(loaded.get('drop_incomplete'))
 
 
 def _expand(group: h5py.Group, levels: list[str]) -> list[str]:
@@ -209,6 +216,45 @@ def copy_h5_paths(src: Path, dst: Path, paths: list[str],
             # Overlapping paths name the same member twice.
             if member not in target:
                 source.copy(member, target, name=member)
+
+
+def drop_incomplete_sessions(recordings: pd.DataFrame, paths: list[str],
+                             h5_dir: Path) -> pd.DataFrame:
+    """Narrow a recordings table to the sessions holding every path.
+
+    A path is held when it selects at least one group or dataset of the
+    session's file, as `copy_h5_paths` would copy it: under `photometry/`
+    only the session's own regions count, so `photometry/*/responses` is held
+    by a session with responses for any one of its recorded fibers. Prints,
+    per path, how many sessions lack it.
+
+    Parameters
+    ----------
+    recordings : pd.DataFrame
+        One row per fiber, with `eid` and `brain_region`.
+    paths : list of str
+        H5 paths, as `copy_h5_paths` takes them.
+    h5_dir : Path
+        Store holding one `{eid}.h5` per session. Read only.
+
+    Returns
+    -------
+    pd.DataFrame
+        The rows of the sessions lacking none of `paths`.
+    """
+    lacking = {path: set() for path in paths}
+    for eid, regions in recordings.groupby('eid')['brain_region']:
+        with h5py.File(h5_dir / f'{eid}.h5', 'r') as source:
+            for path in paths:
+                if not any(_members_to_copy(source, [path],
+                                            set(regions.dropna()))):
+                    lacking[path].add(eid)
+    n_sessions = recordings['eid'].nunique()
+    for path, eids in lacking.items():
+        if eids:
+            print(f'{len(eids)} of {n_sessions} sessions lack {path}')
+    incomplete = set().union(*lacking.values())
+    return recordings[~recordings['eid'].isin(incomplete)]
 
 
 def _plain_columns(table: pd.DataFrame) -> pd.DataFrame:
@@ -286,12 +332,15 @@ def main(argv=None) -> None:
     if args.write_template is not None:
         write_template(args.write_template)
         return
-    filters, paths = read_config(args.config)
+    filters, paths, drop_incomplete = read_config(args.config)
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), h5_dir=SESSIONS_H5_DIR)
     group.filter_sessions(**filters)
     group.deduplicate()
     recordings = group.recordings
+    if drop_incomplete:
+        recordings = drop_incomplete_sessions(
+            recordings, paths, SESSIONS_H5_DIR)
     archive = build_archive(
         args.config, recordings, paths, SESSIONS_H5_DIR, EXPORTS_DIR)
     print(f'Exported {recordings["eid"].nunique()} sessions, '

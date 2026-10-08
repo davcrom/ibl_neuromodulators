@@ -191,6 +191,14 @@ level: a brain region under `photometry/`, a movement channel under `video/`.
 `filter_sessions` would use, so deleting `qc_blockers` from the config exports
 sessions carrying blocking errors. The template is the record of the defaults.
 
+**A session lacking a listed path is exported without it.** To leave such
+sessions out, set `drop_incomplete: true`, the config's third key. A session
+is then exported only if every listed path finds something in its file, and
+the script prints how many sessions each path cost. Use it with a short path
+list: few sessions hold every product the template names. It is the one
+selection made outside `filter_sessions`, and `recordings.csv` is narrowed to
+match.
+
 The archive takes its name from the config and unzips to a single folder:
 
 ```

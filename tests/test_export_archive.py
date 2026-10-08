@@ -82,7 +82,7 @@ def test_read_config_switches_off_every_filter_the_config_omits(tmp_path):
     fpath = write_config(
         tmp_path, 'filters:\n  session_types: [biased]\npaths: [errors]\n')
 
-    filters, paths = export.read_config(fpath)
+    filters, paths, _ = export.read_config(fpath)
 
     assert filters.pop('session_types') == ('biased',)
     assert set(filters) == set(export._filter_defaults()) - {'session_types'}
@@ -93,7 +93,7 @@ def test_read_config_switches_off_every_filter_the_config_omits(tmp_path):
 def test_read_config_switches_off_a_filter_left_empty(tmp_path):
     fpath = write_config(tmp_path, 'filters:\n  targetnms:\npaths: []\n')
 
-    filters, _ = export.read_config(fpath)
+    filters, _, _ = export.read_config(fpath)
 
     assert filters['targetnms'] is False
 
@@ -109,13 +109,26 @@ def test_read_config_rejects_a_filter_that_is_not_an_argument(tmp_path):
 def test_read_config_passes_a_value_set_on_a_default_off_filter(tmp_path):
     fpath = write_config(tmp_path, 'filters:\n  lab: cortexlab\npaths: []\n')
 
-    filters, _ = export.read_config(fpath)
+    filters, _, _ = export.read_config(fpath)
 
     assert filters['lab'] == 'cortexlab'
 
 
+def test_read_config_reads_drop_incomplete_and_defaults_it_off(tmp_path):
+    asked = write_config(
+        tmp_path, 'filters: {}\npaths: [errors]\ndrop_incomplete: true\n')
+    assert export.read_config(asked)[2] is True
+
+    silent = write_config(tmp_path, 'filters: {}\npaths: [errors]\n')
+    assert export.read_config(silent)[2] is False
+
+
+def test_template_leaves_incomplete_sessions_in(template):
+    assert yaml.safe_load(template.read_text())['drop_incomplete'] is False
+
+
 def test_read_config_restores_the_defaults_the_template_wrote(template):
-    filters, paths = export.read_config(template)
+    filters, paths, _ = export.read_config(template)
 
     parameters = inspect.signature(
         PhotometrySessionGroup.filter_sessions).parameters
@@ -294,6 +307,21 @@ def test_empty_recordings_raise_before_anything_is_written(
         build(export_config, store, dr_recordings().iloc[:0])
 
     assert not list(export_config.parent.glob('exports/*.zip'))
+
+
+def test_incomplete_sessions_are_dropped_with_their_recordings(store, capsys):
+    """A session stays only if every path finds something in its file."""
+    with h5py.File(store / 'e1.h5', 'a') as h5:
+        h5.create_dataset('hmm/ddm-k4/trial', data=[0, 1])
+    recordings = pd.DataFrame({'eid': ['e1', 'e1', 'e2'],
+                               'brain_region': ['DR', 'MR', 'DR']})
+
+    kept = export.drop_incomplete_sessions(
+        recordings, ['trials/table', 'hmm/ddm-k4'], store)
+
+    assert list(kept['eid']) == ['e1', 'e1']
+    assert list(kept['brain_region']) == ['DR', 'MR']
+    assert '1 of 2 sessions lack hmm/ddm-k4' in capsys.readouterr().out
 
 
 def test_main_rejects_a_call_naming_neither_mode():
