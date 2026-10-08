@@ -394,6 +394,23 @@ class TestMissingVideoStopsItsBlock:
         assert calls[MOTION_ENERGY] == 0
         assert not hasattr(session, 'video_times_qc')
 
+    def test_a_missing_wheel_skips_the_paw_wheel_check_only(self, session,
+                                                            monkeypatch):
+        """The camera clock needs no wheel, so it is still scored."""
+        from iblnm.data import PhotometrySession
+        from iblnm.validation import MissingRawData
+
+        monkeypatch.setattr(
+            PhotometrySession, 'fetch_wheel',
+            MagicMock(side_effect=MissingRawData('_ibl_wheel.position.npy')))
+
+        download.build_session(session)
+
+        assert [(e['product'], e['error_type']) for e in session.errors] == [
+            ('wheel', 'MissingRawData')]
+        assert session.video_times_qc
+        assert not hasattr(session, 'pose_xcorr')
+
 
 def _write_metadata(h5_dir, eid, regions, one, **fields):
     """Write one session's `metadata` group, as the Alyx query pass does.
