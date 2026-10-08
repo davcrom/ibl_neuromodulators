@@ -127,6 +127,69 @@ def test_read_config_restores_the_defaults_the_template_wrote(template):
     assert paths == export.PRODUCT_PATHS
 
 
+@pytest.fixture
+def store_file(tmp_path):
+    fpath = tmp_path / 'source.h5'
+    with h5py.File(fpath, 'w') as h5:
+        h5.create_group('metadata').attrs['subject'] = 'm1'
+        for dataset in ('trials/table/choice',
+                        'photometry/DR/responses/times',
+                        'photometry/MR/responses/times',
+                        'wheel/velocity/preprocessed/signal',
+                        'wheel/velocity/responses/times'):
+            h5.create_dataset(dataset, data=[0.0, 1.0])
+        h5.create_group('photometry/DR/raw/qc').attrs['m'] = 0.5
+        h5.create_group('photometry/neurophotometrics/qc').attrs['n'] = 1
+    return fpath
+
+
+def copy_paths(store_file, paths, regions=frozenset({'DR'})):
+    """Export `store_file` and return the open copy with its member names."""
+    dst = store_file.with_name('export.h5')
+    export.copy_h5_paths(store_file, dst, paths, set(regions))
+    h5 = h5py.File(dst, 'r')
+    names = []
+    h5.visit(names.append)
+    return h5, set(names)
+
+
+def test_copy_always_carries_metadata(store_file):
+    h5, names = copy_paths(store_file, [])
+
+    assert names == {'metadata'}
+    assert h5['metadata'].attrs['subject'] == 'm1'
+
+
+def test_copy_expands_wildcards_and_skips_unmatched_paths(store_file):
+    h5, names = copy_paths(
+        store_file,
+        ['photometry/*/responses', 'photometry/neurophotometrics/qc',
+         'wheel/velocity/responses', 'hmm'])
+
+    assert names == {
+        'metadata', 'photometry', 'photometry/DR', 'photometry/DR/responses',
+        'photometry/DR/responses/times', 'photometry/neurophotometrics',
+        'photometry/neurophotometrics/qc', 'wheel', 'wheel/velocity',
+        'wheel/velocity/responses', 'wheel/velocity/responses/times'}
+    assert h5['photometry/neurophotometrics/qc'].attrs['n'] == 1
+
+
+def test_copy_restricts_a_bare_photometry_path_to_the_named_regions(
+        store_file):
+    h5, names = copy_paths(store_file, ['photometry'])
+
+    assert 'photometry/MR' not in names
+    assert 'photometry/neurophotometrics/qc' in names
+    assert h5['photometry/DR/raw/qc'].attrs['m'] == 0.5
+
+
+def test_copy_accepts_paths_that_overlap(store_file):
+    h5, _ = copy_paths(
+        store_file, ['photometry/*/raw', 'photometry/*/raw/qc'])
+
+    assert h5['photometry/DR/raw/qc'].attrs['m'] == 0.5
+
+
 def test_main_rejects_a_call_naming_neither_mode():
     with pytest.raises(SystemExit):
         export.main([])

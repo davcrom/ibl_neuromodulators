@@ -10,8 +10,10 @@ Usage:
 """
 import argparse
 import inspect
+from collections.abc import Iterator
 from pathlib import Path
 
+import h5py
 import yaml
 
 from iblnm.data import PhotometrySessionGroup
@@ -132,6 +134,70 @@ def read_config(path: Path) -> tuple[dict, list[str]]:
         name: _from_yaml_native(loaded['filters'].get(name), default)
         for name, default in defaults.items()}
     return filters, loaded['paths']
+
+
+def _expand(group: h5py.Group, levels: list[str]) -> list[str]:
+    """Paths under `group` matching a pattern split into its levels.
+
+    `*` stands for every name present at its level. A pattern reaching past
+    a dataset, or naming something the file lacks, matches nothing.
+    """
+    if not levels:
+        return ['']
+    if not isinstance(group, h5py.Group):
+        return []
+    head, *rest = levels
+    names = list(group) if head == '*' else [head] if head in group else []
+    return [f'{name}/{tail}'.rstrip('/')
+            for name in names for tail in _expand(group[name], rest)]
+
+
+def _members_to_copy(source: h5py.File, paths: list[str],
+                     regions: set[str]) -> Iterator[str]:
+    """Every group or dataset `paths` selects, less the unnamed regions.
+
+    The `photometry` group is never yielded whole. It is taken one subgroup
+    at a time, so a bare `photometry` path is held to `regions` like any
+    other.
+    """
+    photometry_groups = regions | {'neurophotometrics'}
+    for pattern in paths:
+        for match in _expand(source, pattern.split('/')):
+            members = ([f'photometry/{name}' for name in source['photometry']]
+                       if match == 'photometry' else [match])
+            for member in members:
+                levels = member.split('/')
+                if (levels[0] != 'photometry'
+                        or levels[1] in photometry_groups):
+                    yield member
+
+
+def copy_h5_paths(src: Path, dst: Path, paths: list[str],
+                  regions: set[str]) -> None:
+    """Write a new H5 file holding part of a store file.
+
+    Parameters
+    ----------
+    src : Path
+        Store file to read.
+    dst : Path
+        File to write, replaced if it exists. It always holds the source's
+        `metadata` group, whatever `paths` names.
+    paths : list of str
+        H5 paths relative to the file root, `*` matching exactly one level.
+        Each match is copied with everything under it and its attrs. A path
+        matching nothing is skipped.
+    regions : set of str
+        Brain regions whose groups under `photometry/` may be copied. Every
+        other subgroup of `photometry/` is a region and is left out, except
+        `neurophotometrics`.
+    """
+    with h5py.File(src, 'r') as source, h5py.File(dst, 'w') as target:
+        source.copy('metadata', target)
+        for member in _members_to_copy(source, paths, regions):
+            # Overlapping paths name the same member twice.
+            if member not in target:
+                source.copy(member, target, name=member)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
