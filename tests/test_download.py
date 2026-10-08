@@ -373,11 +373,10 @@ class TestNonFatalSteps:
         assert session.performance
 
 
-class TestVideoSourcesFailSeparately:
-    """Three independent Alyx queries: one missing source suppresses no other."""
+class TestMissingVideoStopsItsBlock:
+    """A missing camera dataset is logged once and nothing below it runs."""
 
-    def test_a_missing_pose_still_fetches_the_motion_energy(self, session,
-                                                           one_calls):
+    def test_a_missing_pose_ends_the_video_block(self, session, one_calls):
         one, calls = one_calls
         served = one.load_dataset.side_effect
 
@@ -390,10 +389,10 @@ class TestVideoSourcesFailSeparately:
 
         download.build_session(session)
 
-        assert calls[MOTION_ENERGY] == 1
-        assert session.motion_energy is not None
-        assert session.video_times_qc
-        assert {e['product'] for e in session.errors} == {'video/pose', 'video'}
+        assert [(e['product'], e['error_type']) for e in session.errors] == [
+            ('video/pose', 'MissingLP')]
+        assert calls[MOTION_ENERGY] == 0
+        assert not hasattr(session, 'video_times_qc')
 
 
 def _write_metadata(h5_dir, eid, regions, one, **fields):

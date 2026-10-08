@@ -199,12 +199,12 @@ def build_wheel(ps: PhotometrySession) -> None:
 def build_video(ps: PhotometrySession) -> None:
     """Fetch the three camera datasets and score the two video QC products.
 
-    The datasets are independent Alyx queries and fail separately, so each is
-    caught on its own: a session with no LightningPose still contributes its
-    motion energy and its camera clock. The two QC steps follow in one `try`,
-    so a failure in the clock check abandons the pose check below it — which
-    correlates the paw speed against the wheel velocity the block above this
-    one left on the session.
+    The datasets are independent Alyx queries, each caught on its own so the
+    error names the dataset that was missing. The first one missing ends the
+    block: nothing below it is fetched or scored. The two QC steps follow in
+    one `try`, so a failure in the clock check abandons the pose check below it
+    — which correlates the paw speed against the wheel velocity the block above
+    this one left on the session.
     """
     for fetch, product in ((ps.fetch_camera_times, 'video/times'),
                            (ps.fetch_pose, 'video/pose'),
@@ -213,6 +213,7 @@ def build_video(ps: PhotometrySession) -> None:
             fetch()
         except Exception as error:
             ps.log_error(error, product=product)
+            return
     try:
         ps.run_video_times_qc()
         ps.run_pose_qc()
