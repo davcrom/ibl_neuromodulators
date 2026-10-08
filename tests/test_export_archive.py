@@ -70,6 +70,63 @@ def test_template_lists_every_product_path(template):
     assert yaml.safe_load(template.read_text())['paths'] == export.PRODUCT_PATHS
 
 
+def write_config(tmp_path, text):
+    fpath = tmp_path / 'export.yaml'
+    fpath.write_text(text)
+    return fpath
+
+
+def test_read_config_switches_off_every_filter_the_config_omits(tmp_path):
+    fpath = write_config(
+        tmp_path, 'filters:\n  session_types: [biased]\npaths: [errors]\n')
+
+    filters, paths = export.read_config(fpath)
+
+    assert filters.pop('session_types') == ('biased',)
+    assert len(filters) == 9
+    assert all(value is False for value in filters.values())
+    assert paths == ['errors']
+
+
+def test_read_config_switches_off_a_filter_left_empty(tmp_path):
+    fpath = write_config(tmp_path, 'filters:\n  targetnms:\npaths: []\n')
+
+    filters, _ = export.read_config(fpath)
+
+    assert filters['targetnms'] is False
+
+
+def test_read_config_rejects_a_filter_that_is_not_an_argument(tmp_path):
+    fpath = write_config(
+        tmp_path, 'filters:\n  sesion_types: [biased]\npaths: []\n')
+
+    with pytest.raises(ValueError, match='sesion_types'):
+        export.read_config(fpath)
+
+
+def test_read_config_passes_a_value_set_on_a_default_off_filter(tmp_path):
+    fpath = write_config(tmp_path, 'filters:\n  lab: cortexlab\npaths: []\n')
+
+    filters, _ = export.read_config(fpath)
+
+    assert filters['lab'] == 'cortexlab'
+
+
+def test_read_config_restores_the_defaults_the_template_wrote(template):
+    filters, paths = export.read_config(template)
+
+    parameters = inspect.signature(
+        PhotometrySessionGroup.filter_sessions).parameters
+    assert list(filters) == [p for p in parameters if p != 'self']
+    for name, value in filters.items():
+        default = parameters[name].default
+        assert value == default, name
+        assert type(value) is type(default), name
+    assert all(type(entry) is tuple
+               for entry in filters['photometry_qc'].values())
+    assert paths == export.PRODUCT_PATHS
+
+
 def test_main_rejects_a_call_naming_neither_mode():
     with pytest.raises(SystemExit):
         export.main([])

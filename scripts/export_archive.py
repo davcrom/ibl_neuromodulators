@@ -69,20 +69,69 @@ def _to_yaml_native(value):
     return value
 
 
+def _filter_defaults() -> dict:
+    """The keyword arguments of `filter_sessions` and their defaults.
+
+    Read off the signature, in its order, so neither the template nor the
+    config reader can drift from the method.
+    """
+    parameters = inspect.signature(
+        PhotometrySessionGroup.filter_sessions).parameters
+    return {name: parameter.default
+            for name, parameter in parameters.items() if name != 'self'}
+
+
 def write_template(path: Path) -> None:
     """Write an export config listing every filter and every product path.
 
     The filters are the keyword arguments of
-    `PhotometrySessionGroup.filter_sessions` at their defaults, read off the
-    signature so the template cannot drift from the method.
+    `PhotometrySessionGroup.filter_sessions` at their defaults.
     """
-    parameters = inspect.signature(
-        PhotometrySessionGroup.filter_sessions).parameters
-    filters = {name: _to_yaml_native(parameter.default)
-               for name, parameter in parameters.items() if name != 'self'}
+    filters = {name: _to_yaml_native(default)
+               for name, default in _filter_defaults().items()}
     with open(path, 'w') as file:
         yaml.dump({'filters': filters, 'paths': PRODUCT_PATHS}, file,
                   Dumper=_TemplateDumper, sort_keys=False)
+
+
+def _from_yaml_native(value, default):
+    """Convert a loaded filter value back to the type `filter_sessions` takes.
+
+    The inverse of `_to_yaml_native`, with the filter's default naming the
+    target type: a list becomes a tuple, set or frozenset where the default
+    is one, and a list inside a mapping becomes a tuple, which restores the
+    `(comparison, cutoff)` pairs of `photometry_qc`. `None`, a key left
+    empty, becomes `False`. Anything else passes through.
+    """
+    if value is None:
+        return False
+    if isinstance(default, (tuple, set, frozenset)):
+        return type(default)(value)
+    if isinstance(value, dict):
+        return {key: tuple(item) if isinstance(item, list) else item
+                for key, item in value.items()}
+    return value
+
+
+def read_config(path: Path) -> tuple[dict, list[str]]:
+    """Read an export config into `filter_sessions` arguments and H5 paths.
+
+    The returned filters name every `filter_sessions` argument, so calling
+    the method with them never falls back to one of its defaults: a filter
+    the config omits or leaves empty is passed as `False`, which switches it
+    off.
+    """
+    with open(path) as file:
+        loaded = yaml.safe_load(file)
+    defaults = _filter_defaults()
+    unknown = sorted(set(loaded['filters']) - set(defaults))
+    if unknown:
+        raise ValueError(
+            f'Not a filter_sessions argument: {", ".join(unknown)}')
+    filters = {
+        name: _from_yaml_native(loaded['filters'].get(name), default)
+        for name, default in defaults.items()}
+    return filters, loaded['paths']
 
 
 def parse_args(argv=None) -> argparse.Namespace:
