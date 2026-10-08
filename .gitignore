@@ -6,6 +6,7 @@ specs/
 data/
 results/
 figures/
+exports/
 
 # Metadata (generated logs and parquets, but fibers.csv is tracked)
 metadata/*

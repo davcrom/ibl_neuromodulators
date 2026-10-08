@@ -18,6 +18,7 @@ dependencies = [
     "tqdm",
     "PyQt5",
     "opencv-python",
+    "pyyaml",
 ]
 
 [project.optional-dependencies]
