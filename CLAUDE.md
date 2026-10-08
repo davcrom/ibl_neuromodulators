@@ -62,6 +62,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | DDM-HMM per-mouse neural figure (`{subject}_neural.svg`) | `scripts/ddm_hmm_overview.py → load_session_measures, neural_panels, MEASURE_LABELS, main`; drawers `vis.py → plot_state_neural, draw_state_violins, draw_lag_lines`; measures `analysis.py → normalized_outcome_difference, fit_lagged_kernels` (`KERNEL_WINDOW`, `KERNEL_ALPHA`) |
 | DDM-HMM across-mouse parameter figure (`ddm_param_scatter.svg`) | `scripts/ddm_hmm_overview.py → state_params, PARAM_LABELS, main`; drawer `vis.py → plot_state_param_scatter` |
 | Standalone H5 reader, no `iblnm`/IBL dependency | `iblnm/h5_loaders.py → load_trials, load_responses, load_photometry, ...`; reimplements the read side of `data.py`'s H5 handlers, so keep it in step with any layout change |
+| Export of a filtered store subset (`exports/{stem}.zip`) | `scripts/export_archive.py → read_config, copy_h5_paths, build_archive, write_template, main` |
 | PhotometrySession class | `data.py` |
 | Signal processing | `analysis.py → get_responses, resample_signal, compute_bleaching_tau` |
 | Psychometric fitting | `task.py → fit_psychometric, fit_psychometric_by_block, compute_fraction_correct` |
@@ -102,6 +103,7 @@ metadata/            # sessions.pqt, errors.pqt
 data/                # qc_photometry.pqt, performance.pqt, sessions/*.h5
 results/             # Analysis CSVs (responses/, task_encoding/)
 figures/             # Output plots
+exports/             # One {stem}.zip per export config
 
 # Local working files (gitignored)
 specs/               # Design specs and implementation plans
@@ -727,6 +729,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_import_ddm_hmm.py` | DDM-HMM fit reading, trial alignment, the per-session `hmm` write |
 | `test_ddm_hmm_overview.py` | Stored-fit join, no-response-state stripping, state curves and transition traces, per-state parameter table, response-measure join, per-mouse behavioral and neural figure loops |
 | `test_import_ddm_hmm_old.py` | Old-format fit reading and renames, reaction-time alignment, subject skip, the per-session `hmm` write |
+| `test_export_archive.py` | Standalone reader, export config template and reader, H5 path copy, the archive build |
 
 Key fixtures in test files:
 - `mock_session_series()` — synthetic session metadata row

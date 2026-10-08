@@ -2,9 +2,11 @@
 import importlib.util
 import inspect
 import shutil
+import zipfile
 from pathlib import Path
 
 import h5py
+import pandas as pd
 import pytest
 import yaml
 
@@ -188,6 +190,110 @@ def test_copy_accepts_paths_that_overlap(store_file):
         store_file, ['photometry/*/raw', 'photometry/*/raw/qc'])
 
     assert h5['photometry/DR/raw/qc'].attrs['m'] == 0.5
+
+
+@pytest.fixture
+def store(tmp_path):
+    """A two-session store: `e1` records DR and MR, `e2` DR alone."""
+    h5_dir = tmp_path / 'store'
+    h5_dir.mkdir()
+    for eid, regions in (('e1', ('DR', 'MR')), ('e2', ('DR',))):
+        with h5py.File(h5_dir / f'{eid}.h5', 'w') as h5:
+            metadata = h5.create_group('metadata')
+            metadata.attrs['subject'] = 'm1'
+            metadata.create_dataset(
+                'brain_region', data=[region.encode() for region in regions])
+            h5.create_dataset('trials/table/choice', data=[0.0, 1.0])
+            for region in regions:
+                h5.create_dataset(
+                    f'photometry/{region}/responses/times', data=[0.0, 1.0])
+    return h5_dir
+
+
+@pytest.fixture
+def export_config(tmp_path):
+    fpath = tmp_path / 'dr.yaml'
+    fpath.write_text(
+        'filters:\n  targetnms: [DR-5HT]\npaths: [photometry/*/responses]\n')
+    return fpath
+
+
+def dr_recordings():
+    return pd.DataFrame({
+        'eid': ['e1'], 'brain_region': ['DR'], 'contrasts': [[0.0, 1.0]]})
+
+
+def build(export_config, store, recordings):
+    return export.build_archive(
+        export_config, recordings, ['photometry/*/responses'], store,
+        export_config.parent / 'exports')
+
+
+def test_archive_unzips_to_one_folder_named_for_the_config(
+        export_config, store):
+    archive = build(export_config, store, dr_recordings())
+
+    assert archive == export_config.parent / 'exports' / 'dr.zip'
+    with zipfile.ZipFile(archive) as zipped:
+        files = {name for name in zipped.namelist() if not name.endswith('/')}
+    assert files == {'dr/sessions/e1.h5', 'dr/recordings.csv',
+                     'dr/h5_loaders.py', 'dr/dr.yaml'}
+
+
+@pytest.fixture
+def unzipped(export_config, store, tmp_path):
+    """The folder a DR-only archive unzips to."""
+    with zipfile.ZipFile(build(export_config, store, dr_recordings())) as zipped:
+        zipped.extractall(tmp_path / 'unzipped')
+    return tmp_path / 'unzipped' / 'dr'
+
+
+def test_recordings_csv_drops_the_list_valued_columns(unzipped):
+    table = pd.read_csv(unzipped / 'recordings.csv')
+    assert len(table) == 1
+    assert table['brain_region'].item() == 'DR'
+    assert 'contrasts' not in table.columns
+
+
+def test_archived_session_holds_only_the_recorded_regions(unzipped):
+    with h5py.File(unzipped / 'sessions' / 'e1.h5', 'r') as h5:
+        assert 'photometry/DR/responses/times' in h5
+        assert 'photometry/MR' not in h5
+
+
+def test_archive_ships_the_reader_and_the_config_unchanged(
+        unzipped, export_config):
+    assert ((unzipped / 'h5_loaders.py').read_bytes()
+            == H5_LOADERS_FPATH.read_bytes())
+    assert (unzipped / 'dr.yaml').read_bytes() == export_config.read_bytes()
+
+
+def test_shipped_reader_loads_the_archived_sessions(unzipped):
+    spec = importlib.util.spec_from_file_location(
+        'h5_loaders', unzipped / 'h5_loaders.py')
+    h5_loaders = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h5_loaders)
+
+    assert h5_loaders.load_metadata('e1')['subject'] == 'm1'
+
+
+def test_rebuilding_an_archive_replaces_it(export_config, store):
+    build(export_config, store, dr_recordings())
+    both = pd.DataFrame({'eid': ['e1', 'e2'], 'brain_region': ['DR', 'DR']})
+
+    archive = build(export_config, store, both)
+
+    assert list(archive.parent.iterdir()) == [archive]
+    with zipfile.ZipFile(archive) as zipped:
+        assert 'dr/sessions/e2.h5' in zipped.namelist()
+
+
+def test_empty_recordings_raise_before_anything_is_written(
+        export_config, store):
+    with pytest.raises(ValueError, match='No recordings'):
+        build(export_config, store, dr_recordings().iloc[:0])
+
+    assert not list(export_config.parent.glob('exports/*.zip'))
 
 
 def test_main_rejects_a_call_naming_neither_mode():

@@ -166,6 +166,47 @@ it through that session's `load_*` when the analysis reaches it. With the
 download all-or-nothing, that should not happen: an analysis running over a
 freshly built store has its data or has an error explaining why not.
 
+## Exporting a subset of the store
+
+`scripts/export_archive.py` packs a filtered part of the store into one zip a
+collaborator can read without `iblnm` or the IBL suite. A YAML config names the
+sessions and the products:
+
+```bash
+python scripts/export_archive.py --write-template dr.yaml   # 1. write a template
+# 2. edit dr.yaml
+python scripts/export_archive.py dr.yaml                    # 3. writes exports/dr.zip
+```
+
+The template lists every `filter_sessions` argument at its default under
+`filters`, and every product path under `paths`. Edit the filter values, and
+delete the paths the export should not carry. In a path, `*` stands for one
+level: a brain region under `photometry/`, a movement channel under `video/`.
+
+**An absent or empty filter is off.** It does not fall back to the default
+`filter_sessions` would use, so deleting `qc_blockers` from the config exports
+sessions carrying blocking errors. The template is the record of the defaults.
+
+The archive takes its name from the config and unzips to a single folder:
+
+```
+dr/
+  sessions/{eid}.h5   # metadata plus the selected paths, one file per session
+  recordings.csv      # one row per exported fiber
+  h5_loaders.py       # standalone reader, finds sessions/ beside itself
+  dr.yaml             # the config that produced the archive
+```
+
+`recordings.csv` is `group.recordings` after the filters and `deduplicate()`,
+without its list-valued columns. It is the record of which fibers the archive
+holds: a session's `metadata` group is copied as stored, and can name a fiber
+whose signals a filter left out. Under `photometry/`, only the regions listed
+for that session in `recordings.csv` are copied. The reader's docstring shows
+how to loop over the table and load each product.
+
+Running the script reads `metadata/sessions.pqt` and the store, and needs no
+Alyx connection. An export matching no recording raises and writes nothing.
+
 ## Rollups
 
 The store is the source for every analysis. A flat view of it — one row per
@@ -986,5 +1027,6 @@ metadata/                   # sessions.pqt, errors.pqt (fibers.csv is tracked)
 data/                       # qc_photometry.pqt, performance.pqt, sessions/*.h5
 results/                    # Analysis outputs (responses/, task_encoding/)
 figures/                    # Output plots
+exports/                    # One {stem}.zip per export config
 specs/                      # Design specs (gitignored, local working docs)
 ```

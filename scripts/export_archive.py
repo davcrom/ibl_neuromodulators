@@ -5,17 +5,28 @@ that choose the sessions and the H5 paths to copy out of each one. Start from
 the generated template, which lists every filter at its default and every
 product path, and delete or edit what the export should not carry.
 
+The archive is `exports/{stem}.zip`, named for the config, and unzips to one
+folder holding the session files, `recordings.csv`, the standalone reader
+`h5_loaders.py` and the config itself.
+
 Usage:
     python scripts/export_archive.py --write-template my_export.yaml
+    python scripts/export_archive.py my_export.yaml
 """
 import argparse
 import inspect
+import shutil
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 import h5py
+import numpy as np
+import pandas as pd
 import yaml
 
+from iblnm import h5_loaders
+from iblnm.config import EXPORTS_DIR, SESSIONS_FPATH, SESSIONS_H5_DIR
 from iblnm.data import PhotometrySessionGroup
 
 # H5 paths of every product a session file can hold, relative to the file
@@ -200,6 +211,62 @@ def copy_h5_paths(src: Path, dst: Path, paths: list[str],
                 source.copy(member, target, name=member)
 
 
+def _plain_columns(table: pd.DataFrame) -> pd.DataFrame:
+    """`table` without the columns holding a list or array in any cell."""
+    nested = table.apply(lambda column: column.map(
+        lambda cell: isinstance(cell, (list, np.ndarray))).any())
+    return table.loc[:, ~nested]
+
+
+def build_archive(config_path: Path, recordings: pd.DataFrame,
+                  paths: list[str], h5_dir: Path, exports_dir: Path) -> Path:
+    """Zip the sessions of a recordings table with what is needed to read them.
+
+    Parameters
+    ----------
+    config_path : Path
+        Export config. Its stem names the archive and the single folder the
+        archive unzips to, and the file is shipped unchanged as
+        `{stem}.yaml`.
+    recordings : pd.DataFrame
+        One row per exported fiber, with `eid` and `brain_region`. Its
+        distinct eids are the exported sessions, and a session's regions
+        are the only ones copied out of its `photometry/` group. Shipped as
+        `recordings.csv`, less the columns whose cells are lists or arrays.
+    paths : list of str
+        H5 paths copied out of each session file, as `copy_h5_paths` takes
+        them.
+    h5_dir : Path
+        Store holding one `{eid}.h5` per session. Read only.
+    exports_dir : Path
+        Where `{stem}.zip` is written, created if missing. An archive
+        already there is replaced.
+
+    Returns
+    -------
+    Path
+        The archive, which also holds `h5_loaders.py`, the standalone
+        reader.
+    """
+    if recordings.empty:
+        raise ValueError(f'No recordings pass the filters of {config_path}')
+    stem = config_path.stem
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        folder = Path(tmp_dir) / stem
+        (folder / 'sessions').mkdir(parents=True)
+        for eid, regions in recordings.groupby('eid')['brain_region']:
+            copy_h5_paths(h5_dir / f'{eid}.h5',
+                          folder / 'sessions' / f'{eid}.h5',
+                          paths, set(regions.dropna()))
+        _plain_columns(recordings).to_csv(
+            folder / 'recordings.csv', index=False)
+        shutil.copyfile(h5_loaders.__file__, folder / 'h5_loaders.py')
+        shutil.copyfile(config_path, folder / f'{stem}.yaml')
+        exports_dir.mkdir(parents=True, exist_ok=True)
+        return Path(shutil.make_archive(
+            str(exports_dir / stem), 'zip', root_dir=tmp_dir, base_dir=stem))
+
+
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Export a filtered subset of the session store')
@@ -218,6 +285,17 @@ def main(argv=None) -> None:
     args = parse_args(argv)
     if args.write_template is not None:
         write_template(args.write_template)
+        return
+    filters, paths = read_config(args.config)
+    group = PhotometrySessionGroup.from_catalog(
+        pd.read_parquet(SESSIONS_FPATH), h5_dir=SESSIONS_H5_DIR)
+    group.filter_sessions(**filters)
+    group.deduplicate()
+    recordings = group.recordings
+    archive = build_archive(
+        args.config, recordings, paths, SESSIONS_H5_DIR, EXPORTS_DIR)
+    print(f'Exported {recordings["eid"].nunique()} sessions, '
+          f'{len(recordings)} recordings to {archive}')
 
 
 if __name__ == '__main__':
