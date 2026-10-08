@@ -373,10 +373,11 @@ class TestNonFatalSteps:
         assert session.performance
 
 
-class TestMissingVideoStopsItsBlock:
-    """A missing camera dataset is logged once and nothing below it runs."""
+class TestMissingVideoBlocksItsDependentsOnly:
+    """A step is skipped only when a dataset it reads is missing."""
 
-    def test_a_missing_pose_ends_the_video_block(self, session, one_calls):
+    def test_a_missing_pose_skips_the_paw_wheel_check_only(self, session,
+                                                           one_calls):
         one, calls = one_calls
         served = one.load_dataset.side_effect
 
@@ -391,8 +392,9 @@ class TestMissingVideoStopsItsBlock:
 
         assert [(e['product'], e['error_type']) for e in session.errors] == [
             ('video/pose', 'MissingLP')]
-        assert calls[MOTION_ENERGY] == 0
-        assert not hasattr(session, 'video_times_qc')
+        assert calls[MOTION_ENERGY] == 1
+        assert session.video_times_qc
+        assert not hasattr(session, 'pose_xcorr')
 
     def test_a_missing_wheel_skips_the_paw_wheel_check_only(self, session,
                                                             monkeypatch):
@@ -410,6 +412,24 @@ class TestMissingVideoStopsItsBlock:
             ('wheel', 'MissingRawData')]
         assert session.video_times_qc
         assert not hasattr(session, 'pose_xcorr')
+
+    def test_missing_camera_times_skip_both_checks(self, session, one_calls):
+        one, calls = one_calls
+        served = one.load_dataset.side_effect
+
+        def without_times(eid, name, **kwargs):
+            if CAMERA_TIMES in name:
+                raise ALFObjectNotFound(name)
+            return served(eid, name, **kwargs)
+
+        one.load_dataset.side_effect = without_times
+
+        download.build_session(session)
+
+        assert [(e['product'], e['error_type']) for e in session.errors] == [
+            ('video/times', 'MissingVideoTimestamps')]
+        assert calls[POSE] == 1
+        assert calls[MOTION_ENERGY] == 1
 
 
 def _write_metadata(h5_dir, eid, regions, one, **fields):
