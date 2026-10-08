@@ -298,11 +298,14 @@ def main(argv=None) -> None:
     # to be analysed, not to be built. The raw-photometry QC filter especially —
     # it reads the QC this pass is here to compute, so before the store is built
     # it fails every recording, and scans all of `data/sessions` to say so.
+    # `exclude_eids` is off too: a session dropped from analysis for a signal
+    # artifact is still built, or nothing could ever re-examine it. Excluded
+    # subjects stay out, being test mice and mice outside the project.
     group.filter_sessions(
         session_types=args.session_type or False, qc_blockers=set(),
         targetnms=args.target_NM or False, photometry_qc=False,
         min_performance=False,
-        required_contrasts=False,
+        required_contrasts=False, exclude_eids=False,
     )
     print(f'  {len(group.sessions)} sessions after filtering')
 

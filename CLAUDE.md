@@ -340,7 +340,11 @@ responses their last run wrote, stale if the cut changed.
 `main` runs `fetch_catalog` first, then `filter_sessions` with every analysis
 filter switched off — those are the criteria a session must clear to be
 *analysed*, not to be built, and the raw-photometry QC filter especially, since
-it reads the QC this pass exists to compute.
+it reads the QC this pass exists to compute. `exclude_eids` is off with them:
+a session in `config.EIDS_TO_DROP` is dropped from analysis for a signal
+artifact and is still built. `exclude_subjects` stays on, so the test mice and
+the mice outside the project in `config.SUBJECTS_TO_EXCLUDE` are catalogued,
+since `fetch_catalog` runs before any filter, but never built.
 
 ### 2c. The Response Rebuild
 

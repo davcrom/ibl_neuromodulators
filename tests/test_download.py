@@ -633,3 +633,15 @@ class TestTargetNMFilter:
         download.main([])
 
         assert sorted(processed[0].sessions['eid']) == eids
+
+    def test_a_session_excluded_from_analysis_is_still_built(self, stored):
+        """`EIDS_TO_DROP` says what is analysed, not what the store holds."""
+        from iblnm.config import EIDS_TO_DROP
+        eids, processed = stored
+        EIDS_TO_DROP.append(eids[0])
+        try:
+            download.main([])
+        finally:
+            EIDS_TO_DROP.remove(eids[0])
+
+        assert sorted(processed[0].sessions['eid']) == eids
