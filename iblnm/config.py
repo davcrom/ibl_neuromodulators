@@ -148,19 +148,12 @@ SESSION_SCHEMA = {
 
 # FIXME: To be removed from the project
 SUBJECTS_TO_EXCLUDE = [
-    'SP076',
-    'SP075',
-    'SP074',
-    'SP073',
-    'SP072',
-    'SP066',
     'VIV-47627',
     'VIV-47615',
     'VIV-45598',
     'VIV-45585',
     'photometry_test_subject_A',
     'photometry_test_subject_B',
-    'test_mouse'
 ]
 
 
