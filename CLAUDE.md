@@ -61,7 +61,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | DDM-HMM per-mouse behavioral figure (`{subject}_behavior.svg`) | `scripts/ddm_hmm_overview.py → load_session_states, behavioral_frame, behavior_panels, main`; drawers `vis.py → plot_state_behavior, draw_state_*, draw_lag_lines` |
 | DDM-HMM per-mouse neural figure (`{subject}_neural.svg`) | `scripts/ddm_hmm_overview.py → load_session_measures, neural_panels, MEASURE_LABELS, main`; drawers `vis.py → plot_state_neural, draw_state_violins, draw_lag_lines`; measures `analysis.py → normalized_outcome_difference, fit_lagged_kernels` (`KERNEL_WINDOW`, `KERNEL_ALPHA`) |
 | DDM-HMM across-mouse parameter figure (`ddm_param_scatter.svg`) | `scripts/ddm_hmm_overview.py → state_params, PARAM_LABELS, main`; drawer `vis.py → plot_state_param_scatter` |
-| Standalone H5 reader, no `iblnm`/IBL dependency (WIP) | `scripts/iblnm_h5.py → load_trials, load_responses, load_photometry, ...`; reimplements the read side of `data.py`'s H5 handlers, so keep it in step with any layout change |
+| Standalone H5 reader, no `iblnm`/IBL dependency | `iblnm/h5_loaders.py → load_trials, load_responses, load_photometry, ...`; reimplements the read side of `data.py`'s H5 handlers, so keep it in step with any layout change |
 | PhotometrySession class | `data.py` |
 | Signal processing | `analysis.py → get_responses, resample_signal, compute_bleaching_tau` |
 | Psychometric fitting | `task.py → fit_psychometric, fit_psychometric_by_block, compute_fraction_correct` |

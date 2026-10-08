@@ -1,8 +1,8 @@
 """
-Standalone reader for IBL neuromodulators session files (`{eid}.h5`). WIP.
+Standalone reader for IBL neuromodulators session files (`{eid}.h5`).
 
 A way to analyse the stored H5s without the IBL suite or the `iblnm` package,
-e.g. for collaborators handed a copy of the files. Loads what each file stores,
+e.g. for collaborators handed an exported archive. Loads what each file stores,
 nothing recomputed, into pandas/xarray objects in the shapes the repo's
 `PhotometrySession` holds them (github.com/davcrom/ibl_neuromodulators,
 `iblnm/data.py`). Needs only numpy, pandas, xarray and h5py.
@@ -11,65 +11,77 @@ The loaders reimplement the read side of `iblnm/data.py`'s H5 handlers rather
 than importing them, so a change to the on-disk layout must be mirrored here by
 hand.
 
-Every `load_*` takes a session eid and reads `{eid}.h5` from `DATA_DIR`, set
-below the imports to the unzipped `DR-5HT_sessions/` folder (`data_dir=`
-overrides it per call). Pick eids from `sessions.csv`, then load what you need:
+Every `load_*` takes a session eid and reads `{eid}.h5` from `DATA_DIR`, the
+`sessions/` folder beside this file (`data_dir=` overrides it per call). An
+archive holds `recordings.csv` next to it: one row per fiber, naming its
+session (`eid`) and its `brain_region`. Pick recordings from that table, then
+load what you need:
 
     import pandas as pd
-    import iblnm_h5
-    sessions = pd.read_csv('/path/to/sessions.csv')
-    eid = sessions['eid'].iloc[0]
-    responses = iblnm_h5.load_responses(eid)['DR']      # (event, trial, time)
+    import h5_loaders
+    recordings = pd.read_csv('recordings.csv')
+    recording = recordings.iloc[0]
+    eid, region = recording['eid'], recording['brain_region']
+    responses = h5_loaders.load_responses(eid)[region]  # (event, trial, time)
     stim = responses.sel(event='stimOnTrigger_times')
-    trials = iblnm_h5.load_trials(eid).set_index('trial').loc[stim['trial'].values]
+    trials = h5_loaders.load_trials(eid).set_index('trial').loc[stim['trial'].values]
+
+`recordings.csv` is the record of which fibers the archive holds. A file's
+`metadata` group is copied as stored and can name a fiber whose signals were
+left out, so take regions from the table, not from `load_metadata`.
 
 Photometry responses are the preprocessed (z-scored) GCaMP signal cut from -1
 to +1 s around each event, not baseline-subtracted. The repo's figures subtract
 each trial's mean over -0.1 to 0 s. The `trial` coordinate matches the `trial`
 column of the trials table, not its row position.
 
-Event-triggered average over a subset of sessions and trials: stimulus-aligned,
-rewarded 100%-contrast trials, all sessions.
+Event-triggered average over a subset of recordings and trials: stimulus-
+aligned, rewarded 100%-contrast trials, all recordings. A session with two
+fibers has two rows in `recordings.csv`, so loop over the distinct eids and
+open each file once.
 
     import numpy as np
     import pandas as pd
-    import iblnm_h5
+    import h5_loaders
 
-    # Session subset: narrow with pandas, e.g. .query("session_type == 'ephys'")
-    sessions = pd.read_csv('/path/to/sessions.csv')
+    # Recording subset: narrow with pandas, e.g. .query("session_type == 'ephys'")
+    recordings = pd.read_csv('recordings.csv')
 
-    traces = []  # one trial-averaged trace per session
-    for eid in sessions['eid']:
-        # Stimulus-aligned DR responses, (trial, time)
-        responses = iblnm_h5.load_responses(eid)['DR'].sel(event='stimOnTrigger_times')
-        time = responses['time'].values
-        # Trials table rows in the same order as the response rows
-        trials = iblnm_h5.load_trials(eid).set_index('trial').loc[responses['trial'].values]
+    traces, subjects = [], []  # one trial-averaged trace per recording
+    for eid in recordings['eid'].unique():
+        session = recordings[recordings['eid'] == eid]
+        responses = h5_loaders.load_responses(eid)
+        trials = h5_loaders.load_trials(eid).set_index('trial')
 
-        # Trial subset: rewarded, 100% contrast
-        keep = ((trials['feedbackType'] == 1) & (trials['contrast'] == 100)).values
-        x = responses.values[keep]
+        for region in session['brain_region']:
+            # Stimulus-aligned responses of this fiber, (trial, time)
+            stim = responses[region].sel(event='stimOnTrigger_times')
+            time = stim['time'].values
+            # Trials table rows in the same order as the response rows
+            rows = trials.loc[stim['trial'].values]
 
-        # Blank each trial from its feedback onward, leaving only the stimulus response
-        feedback = (trials['feedback_times'] - trials['stimOnTrigger_times']).values[keep]
-        x[time >= feedback[:, None]] = np.nan
+            # Trial subset: rewarded, 100% contrast
+            keep = ((rows['feedbackType'] == 1) & (rows['contrast'] == 100)).values
+            x = stim.values[keep]
 
-        # Subtract each trial's baseline, its mean over -0.1 to 0 s
-        baseline = (time >= -0.1) & (time <= 0)
-        x -= x[:, baseline].mean(axis=1, keepdims=True)
+            # Blank each trial from its feedback onward, leaving only the stimulus response
+            feedback = (rows['feedback_times'] - rows['stimOnTrigger_times']).values[keep]
+            x[time >= feedback[:, None]] = np.nan
 
-        traces.append(np.nanmean(x, axis=0))
+            # Subtract each trial's baseline, its mean over -0.1 to 0 s
+            baseline = (time >= -0.1) & (time <= 0)
+            x -= x[:, baseline].mean(axis=1, keepdims=True)
 
-    # Average sessions within each mouse, then mean and SEM across mice
-    mice = pd.DataFrame(traces).groupby(sessions['subject'].values).mean()
+            traces.append(np.nanmean(x, axis=0))
+            subjects.append(session['subject'].iloc[0])
+
+    # Average recordings within each mouse, then mean and SEM across mice
+    mice = pd.DataFrame(traces).groupby(subjects).mean()
     eta, sem = mice.mean().values, mice.sem().values
 
 The repo's figures average differently: every session counts equally, not every
 mouse, and the SEM is taken after removing each mouse's overall offset. Their
 curves will not match this one exactly.
-
-A few files also hold a second fiber (e.g. MR) that did not pass the selection;
-`sessions.csv` lists only the recordings that did, all of them DR.
 
 A product the file does not hold raises KeyError: some sessions have no video
 products, and many were never fitted by the DDM-HMM. `load_errors` says why a
@@ -82,8 +94,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-# Set this: the unzipped folder holding the {eid}.h5 files.
-DATA_DIR = Path('/path/to/DR-5HT_sessions')
+# The folder holding the {eid}.h5 files.
+DATA_DIR = Path(__file__).parent / 'sessions'
 
 # Datasets in a responses group that are coordinates, not events.
 _RESPONSE_COORDS = {'times', 'trials'}
