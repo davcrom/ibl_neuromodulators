@@ -290,6 +290,26 @@ class TestFailureBlocksItsModality:
         assert WHEEL_LABEL in session.wheel_responses
 
 
+class TestMissingTrialsStopTheBuild:
+    """Missing behavioral data is fatal: no other block runs without trials."""
+
+    def test_no_trials_table_builds_nothing_else(self, session, one_calls,
+                                                 monkeypatch):
+        from iblnm.data import PhotometrySession
+        from iblnm.validation import MissingExtractedData
+
+        _, calls = one_calls
+        monkeypatch.setattr(
+            PhotometrySession, 'fetch_trials',
+            MagicMock(side_effect=MissingExtractedData('_ibl_trials.table.pqt')))
+
+        download.build_session(session)
+
+        assert [(e['product'], e['error_type']) for e in session.errors] == [
+            ('trials', 'MissingExtractedData')]
+        assert not calls
+
+
 class TestMissingPhotometryIsClassified:
     """Absent photometry must log a blocking error, not a bare ALF miss.
 

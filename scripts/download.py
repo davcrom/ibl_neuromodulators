@@ -229,6 +229,11 @@ def build_session(ps: PhotometrySession) -> None:
     fatal step abandons its block and logs one error against it, and the next
     block still runs.
 
+    The trials block is the exception: a session it leaves without a trials
+    table has nothing else built. The photometry and wheel cuts read
+    `ps.trials`, and a session with no behavioral data is not analysed, so its
+    video is not built either.
+
     Block order is load-bearing. Trials come first because the response cuts
     read `ps.trials`, and the wheel precedes the video because the pose QC
     reads `ps.wheel_velocity`.
@@ -253,9 +258,10 @@ def build_session(ps: PhotometrySession) -> None:
     """
     ps.clear_errors()
     build_trials(ps)
-    build_photometry(ps)
-    build_wheel(ps)
-    build_video(ps)
+    if hasattr(ps, 'trials'):
+        build_photometry(ps)
+        build_wheel(ps)
+        build_video(ps)
     ps.save_h5(groups=['metadata', 'errors'], mode='w')
     ps.save_h5()
 
