@@ -84,12 +84,16 @@ stored product was derived from which version of the code.
 
 The order inside a block is the dependency order, and a failure abandons the
 rest of its block, so nothing is ever cut from a signal that was never built.
-The order *between* blocks matters for the same reason and is the only
-dependency declaration there is: the response cuts read the trials table the
-first block fetched, and the video block's pose QC reads the wheel velocity the
-block above it computed.
+The order *between* blocks matters for the same reason: the response cuts read
+the trials table the first block fetched, and the video block's pose QC reads
+the wheel velocity the block above it computed.
 
-A failure logs one error against its modality and the next block still runs.
+A failure logs one error against its modality and the next block still runs,
+with one exception: a session whose trials table could not be fetched has
+nothing else built. Inside the video block, whose three datasets are fetched
+independently, a QC step is skipped when a dataset it reads is missing — the
+pose check also when the wheel velocity is — and the missing dataset's own
+error is the only one logged.
 Some checks are non-fatal by design: a corrupted block structure is logged and
 then repaired, and a session missing some event times still has its responses
 cut on the events that remain.

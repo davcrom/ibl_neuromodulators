@@ -271,10 +271,27 @@ holds. `build_session(ps)` is four straight-line blocks — `build_trials`,
 `build_photometry`, `build_wheel`, `build_video` — and then
 `ps.save_h5(mode='w')`, which rewrites the file whole.
 
-Block order is load-bearing, and it is the only dependency declaration there
-is: trials come first because the response cuts read `ps.trials`, and the wheel
-precedes the video because `run_pose_qc` reads `ps.wheel_velocity`. A product
-finds its input because the block above it left it on the session.
+Block order is load-bearing: trials come first because the response cuts read
+`ps.trials`, and the wheel precedes the video because `run_pose_qc` reads
+`ps.wheel_velocity`. A product finds its input because the block above it left
+it on the session.
+
+A step never runs on data that failed to arrive, and nothing is blocked by a
+failure it does not depend on. Three places hold that rule:
+
+- Within a block, the single `try`: a failed step abandons the steps below it,
+  which read what it would have built.
+- Across blocks, `build_session` runs the other three only when `build_trials`
+  left a trials table. Missing behavioral data is fatal to the whole session:
+  the photometry and wheel cuts read `ps.trials`, and a session without it is
+  not analysed, so its video is not built either.
+- In `build_video`, whose fetches are caught separately, each QC step runs only
+  when every dataset it reads is on the session: the clock check needs the
+  camera times; the pose check needs the pose, the camera times and the wheel
+  velocity.
+
+A skipped step logs nothing. The fetch that failed has already logged the
+missing data under its own error type, so each fault appears in `errors/` once.
 
 Order matters within a block too, and for a second reason: which error a
 failure is logged as. `build_photometry` fetches the extracted bands before the
@@ -295,7 +312,8 @@ log it writes is this attempt's alone.
 
 Each block is one `try`, reproducing the boundary the pipeline had when every
 modality was its own script: a fatal step abandons its block, logs one error
-against that modality, and the next block still runs. Within a block some checks
+against that modality, and the next block still runs — the trials block
+excepted, as above. Within a block some checks
 are non-fatal — `validate_event_completeness` and `validate_block_structure` in
 trials are caught inline and logged, and an incomplete event set in photometry
 degrades the response cut to the events that survive rather than abandoning it.
@@ -463,8 +481,9 @@ Video's QC hangs off the product it characterizes rather than off the modality:
 itself when the discrepancy reaches `config.LENGTH_MISMATCH_THRESHOLD`), and
 `run_pose_qc` correlates paw speed against wheel speed into `video/pose/qc`. The latter is the
 one cross-modal product — it needs the wheel as well as the pose, which is why
-the video block runs after the wheel block in the download pass and a session
-with good pose but no wheel fails it with the wheel's own missing-data error.
+the video block runs after the wheel block in the download pass. A session
+with good pose but no wheel has no `video/pose/qc`: `build_video` skips the
+check, and the wheel block's own missing-data error is the record of why.
 
 Manual QC is not a product either, but it is stored. `photometry/{region}/
 manual_qc` and `video/manual_qc` hold `config.LP_QC_LABELS`-keyed verdicts from
