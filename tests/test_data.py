@@ -5010,6 +5010,46 @@ class TestFilterPhotometryQc:
 DECOY_LEVEL = -999.0
 
 
+def store_pose_qc(h5_dir, eid, peak_values, peak_lags=(0.0, 0.0, 0.0), drift=0.0):
+    """Write one session's `video/pose/qc`, its three curves peaking at
+    `peak_values` (early, mid, late)."""
+    from iblnm.data import _save_pose_xcorr
+    functions = np.zeros((3, 5))
+    functions[:, 2] = peak_values
+    with h5py.File(h5_dir / f'{eid}.h5', 'a') as h5:
+        _save_pose_xcorr(h5.create_group('video/pose/qc'), {
+            'functions': functions, 'lags': np.linspace(-1, 1, 5),
+            'peak_lags': np.asarray(peak_lags), 'drift': drift})
+
+
+class TestFilterPoseQc:
+    """filter_sessions(pose_qc=...) drops the sessions failing a threshold."""
+
+    PEAKS = {f'peak_val_{third}': ('>=', 0.3)
+             for third in ('early', 'mid', 'late')}
+
+    @staticmethod
+    def _filter(group, pose_qc):
+        group.filter_sessions(session_types=False, targetnms=False,
+                              qc_blockers=set(), min_performance=False,
+                              required_contrasts=False, photometry_qc=False,
+                              pose_qc=pose_qc)
+
+    def test_session_failing_any_threshold_is_dropped(self, tmp_path):
+        """Each threshold is one stored scalar of the paw-wheel check, and a
+        session with no stored check has nothing to compare and fails."""
+        store_pose_qc(tmp_path, 'eid-1', peak_values=[0.6, 0.7, 0.65])
+        store_pose_qc(tmp_path, 'eid-2', peak_values=[0.6, 0.05, 0.6])
+        group = qc_group(tmp_path, {'eid-1': ['VTA', 'SNc'], 'eid-2': ['DR'],
+                                    'eid-3': ['DR']})
+
+        self._filter(group, self.PEAKS)
+
+        assert list(group.sessions['eid']) == ['eid-1']
+        assert list(group.recordings['brain_region']) == ['VTA', 'SNc']
+
+
+
 def _write_pose_session(h5_dir, eid, steps, drift, peak_lags, qc_lp,
                         series, baselines=None, trials=None, functions=None,
                         length_discrepancy=np.nan, framerate_from_tpts=np.nan):

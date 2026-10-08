@@ -85,7 +85,7 @@ def test_read_config_switches_off_every_filter_the_config_omits(tmp_path):
     filters, paths = export.read_config(fpath)
 
     assert filters.pop('session_types') == ('biased',)
-    assert len(filters) == 9
+    assert set(filters) == set(export._filter_defaults()) - {'session_types'}
     assert all(value is False for value in filters.values())
     assert paths == ['errors']
 

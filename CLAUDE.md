@@ -652,6 +652,14 @@ recording whose `photometry/{region}/raw/qc` group is absent has no value to
 compare and fails. Pass `photometry_qc=False` to skip it — which any group over
 sessions whose QC has not been built must do, or it keeps nothing.
 
+`filter_sessions(pose_qc=...)` takes thresholds of the same shape over the
+paw-wheel timing check, and is off by default. `complete_catalog` scans each
+file's `video/pose/qc` into `group.pose_qc`, one row per session, reduced by
+`_add_xcorr_scalars` to `drift` and a `peak_lag_*` and `peak_val_*` for each
+third of the session (`early`, `mid`, `late`). It judges the session, so every
+fiber of a failing session goes. A session with no stored check fails, and
+most sessions hold no LightningPose, which is why the filter ships off.
+
 ### 4. Parallel List Columns
 
 `brain_region`, `hemisphere`, and `target_NM` are parallel lists on each

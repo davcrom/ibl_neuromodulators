@@ -458,6 +458,19 @@ _COMPARISONS = {'>=': operator.ge, '>': operator.gt,
                 '<=': operator.le, '<': operator.lt}
 
 _UNRECORDED_ERROR_TYPES = frozenset({'BlockingIOError'})
+
+
+def _clears_thresholds(table: pd.DataFrame, thresholds: dict) -> pd.Series:
+    """Rows of `table` clearing every `column -> (comparison, cutoff)` entry.
+
+    A NaN compares False under every comparison, so a row with no value for
+    a thresholded column fails.
+    """
+    passing = pd.Series(True, index=table.index)
+    for column, (comparison, cutoff) in thresholds.items():
+        passing &= _COMPARISONS[comparison](table[column], cutoff)
+    return passing
+
 _RESPONSES_RESERVED_KEYS = {'times', 'trials'}
 
 
@@ -4422,6 +4435,7 @@ class PhotometrySessionGroup:
         self.performance = None
         # Per-recording raw photometry QC, scanned by complete_catalog.
         self.photometry_qc = None
+        self.pose_qc = None
         self.psychometric_features = None
         self.similarity_matrix = None
         self.decoder = None
@@ -4631,9 +4645,7 @@ class PhotometrySessionGroup:
         """
         qc = self.collect_qc().reindex(
             columns=['eid', 'brain_region', *thresholds])
-        passing = pd.Series(True, index=qc.index)
-        for column, (comparison, cutoff) in thresholds.items():
-            passing &= _COMPARISONS[comparison](qc[column], cutoff)
+        passing = _clears_thresholds(qc, thresholds)
         return set(map(tuple, qc.loc[passing, ['eid', 'brain_region']].to_numpy()))
 
     def filter_sessions(self, session_types=SESSION_TYPES_TO_ANALYZE,
@@ -4644,7 +4656,7 @@ class PhotometrySessionGroup:
                         photometry_qc=PHOTOMETRY_QC_THRESHOLDS,
                         min_performance=MIN_PERFORMANCE,
                         required_contrasts=REQUIRED_CONTRASTS,
-                        lab=False, start_time_min=False):
+                        lab=False, start_time_min=False, pose_qc=False):
         """Choose which recordings are in scope. Non-destructive.
 
         Every filter is a test of one recording, a row of
@@ -4692,6 +4704,16 @@ class PhotometrySessionGroup:
             Keep only sessions from this lab.
         start_time_min : str, date, or False
             Keep only subjects whose first session is >= this date.
+        pose_qc : dict or False
+            Thresholds on the paw-wheel timing check, `group.pose_qc` column
+            -> (comparison, cutoff): `peak_val_early`, `peak_val_mid` and
+            `peak_val_late` are the peak of the paw-speed against wheel-speed
+            cross-correlation in each third of the session, `peak_lag_*` the
+            signed lag of that peak in seconds, and `drift` the change in lag
+            across the session. Off by default, because most sessions hold no
+            LightningPose and so no check: a session without one has nothing
+            to compare and is dropped. Reads the check ``complete_catalog``
+            scanned.
 
         Returns
         -------
@@ -4732,6 +4754,14 @@ class PhotometrySessionGroup:
         else:
             photometry_mask = true
 
+        if pose_qc is not False:
+            if self.pose_qc is None:
+                self.complete_catalog()
+            passing = _clears_thresholds(self.pose_qc, pose_qc)
+            pose_mask = df['eid'].isin(self.pose_qc.loc[passing, 'eid'])
+        else:
+            pose_mask = true
+
         if min_performance is not False:
             if isinstance(min_performance, dict):
                 perf_mask = true.copy()
@@ -4758,6 +4788,7 @@ class PhotometrySessionGroup:
             'excluded_eids': eid_mask, 'lab': lab_mask,
             'start_time': start_mask, 'qc_errors': qc_mask,
             'target_NM': target_mask, 'photometry_qc': photometry_mask,
+            'pose_qc': pose_mask,
             'performance': perf_mask, 'contrasts': contrast_mask,
         }
         self._filter_mask = pd.concat(masks, axis=1).all(axis=1)
@@ -4873,17 +4904,18 @@ class PhotometrySessionGroup:
     def complete_catalog(self) -> None:
         """Read every catalogued session's H5 once, filling in what filters read.
 
-        `filter_sessions` reads three things a catalog does not carry: the
-        error types blocking a session, its behavioral performance, and its
-        recordings' raw photometry QC. All three are stored per session, so one
-        walk scans them together — one open per catalogued file — rather than a
-        walk apiece. It reads `self._catalog` and not the filtered view,
+        `filter_sessions` reads four things a catalog does not carry: the
+        error types blocking a session, its behavioral performance, its
+        recordings' raw photometry QC and its paw-wheel timing check. All four
+        are stored per session, so one walk scans them together — one open per
+        catalogued file — rather than a walk apiece. It reads `self._catalog` and not the filtered view,
         because the mask it feeds does not exist while it runs.
 
         `logged_errors`, `fraction_correct` and `contrasts` are joined onto
         `_catalog`; the QC is per recording rather than per session, so it
         lands on `self.photometry_qc` instead, where `_passing_recordings`
-        reads it. Duplicate (eid, error_type, error_message) entries are
+        reads it. The paw-wheel check lands on `self.pose_qc`, one row per
+        session, as the scalars `_add_xcorr_scalars` reduces it to. Duplicate (eid, error_type, error_message) entries are
         dropped, so an error logged by two build attempts counts once.
 
         A session with no file, or without one of the products, gets an empty
@@ -4893,9 +4925,9 @@ class PhotometrySessionGroup:
         """
         regions_by_eid = dict(iter(
             _explode_recordings(self._catalog).groupby('eid')['brain_region']))
-        errors, performance, qc = [], [], []
+        errors, performance, qc, pose_qc = [], [], [], []
         for eid in self._catalog['eid']:
-            stored_qc = {}
+            stored_qc, xcorr = {}, None
             with self._open_h5(eid) as h5:
                 if h5 is not None:
                     errors.extend(read_error_tree(h5))
@@ -4904,11 +4936,16 @@ class PhotometrySessionGroup:
                             h5['trials/performance']))
                     if 'photometry' in h5:
                         stored_qc = _read_photometry_qc(h5['photometry'])
+                    if 'video/pose/qc' in h5:
+                        xcorr = _load_pose_xcorr(h5['video/pose/qc'])
             qc.extend({'eid': eid, 'brain_region': region} | stored_qc.get(region, {})
                       for region in regions_by_eid.get(eid, []))
+            pose_qc.append({'eid': eid})
+            _add_xcorr_scalars(pose_qc[-1], xcorr)
 
         self.photometry_qc = (pd.DataFrame(qc) if qc else
                               pd.DataFrame(columns=['eid', 'brain_region']))
+        self.pose_qc = pd.DataFrame(pose_qc)
         error_types = (deduplicate_log(pd.DataFrame(errors, columns=LOG_COLUMNS))
                        .groupby('eid')['error_type'].apply(list).to_dict())
         scanned = pd.DataFrame(performance,
