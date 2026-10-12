@@ -47,7 +47,7 @@ from iblnm.config import (
     MASKING_DIAGNOSTIC_STATISTICS,
     RESPONSE_EVENTS, RESPONSES, FIGURE_DPI, RESPONSE_DROPPED_TERMS, TRACE_INSET_TARGETNMS,
     MIN_RESPONSE_TIME, PERSESSION_FDR_GROUP_COLS, PERSESSION_N_RESAMPLES,
-    PERSESSION_PVAL_SEED,
+    PERSESSION_PVAL_SEED, RESPONSE_WINDOW,
 )
 from iblnm import task
 from iblnm.data import (assemble_pvalue_table, DonorFrame, PhotometrySession,
@@ -61,7 +61,8 @@ from iblnm.vis import (
     plot_ols_dropone_target_violin,
     plot_ols_total_r2_violin,
 )
-from iblnm.analysis import add_fdr_qvalues, aggregate_conditions
+from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions,
+                            compute_response_magnitude)
 
 
 # =========================================================================
@@ -502,9 +503,10 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
     """Second pass: fit one session's drop-one models against the donor pool.
 
     Sequences the loading and the measurement the fit reads — the trials with
-    their timings, the wheel regressor onto the trials table, and every fiber's
-    magnitude at the entry's one event — then fits, then re-applies
-    ``PERSESSION_TRIAL_CRITERIA`` with no fiber or event named so the
+    their timings, the ``wheel_speed`` control onto the trials table, and every
+    fiber's magnitude at the entry's one event — then fits, then re-applies
+    ``PERSESSION_TRIAL_CRITERIA``, plus the control required present, with no
+    fiber or event named so the
     magnitudes read back span every recording the session holds rather than the
     last combination the loop happened to mask.
 
@@ -549,6 +551,16 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
         pd.qcut(ps.trials['reaction_time'], 3,
                 labels=TERCILE_LABELS).astype(str).values,
         name='reaction_time_bin')
+    # The movement control: mean absolute wheel velocity over every sample of
+    # the entry's window at its event, neither masked nor baseline-corrected.
+    ps.load_wheel()
+    speed = ps.extract_responses(
+        {'wheel_speed': ps.wheel_velocity.abs()}, events=[entry['event']],
+        window=RESPONSE_WINDOW)['wheel_speed'].sel(event=entry['event'])
+    ps.add_trial_columns(pd.Series(
+        compute_response_magnitude(
+            speed.values, speed['time'].values, entry['window']),
+        index=speed['trial'].values, name='wheel_speed'))
     ps.load_responses('photometry')
     # The entry's window, masking chronology and baseline rule are defined for
     # its own event, so only that event is measured: applying them to the other
@@ -557,9 +569,13 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
         entry['window'], entry['masking_events'], entry['baseline_correct'],
         events=[entry['event']])
     unfiltered = _join_trials(ps.masking_diagnostics(), ps.trials)
-    fits = ps.fit_responses(dropped_terms, donors,
-                            **PERSESSION_TRIAL_CRITERIA)
-    ps.filter_trials(**PERSESSION_TRIAL_CRITERIA)
+    # Required here rather than in the shared criteria, which the donors read:
+    # a donor frame never carries the control.
+    criteria = {**PERSESSION_TRIAL_CRITERIA,
+                'complete': [*PERSESSION_TRIAL_CRITERIA['complete'],
+                             'wheel_speed']}
+    fits = ps.fit_responses(dropped_terms, donors, **criteria)
+    ps.filter_trials(**criteria)
     magnitudes = _join_trials(ps.response_magnitudes, ps.trials)
     return magnitudes, fits, unfiltered
 

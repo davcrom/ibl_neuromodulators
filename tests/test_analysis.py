@@ -3104,6 +3104,7 @@ class TestSubstitutableOLS:
             'reward': rng.choice([-0.5, 0.5], n),
             'choice_side': rng.choice([-0.5, 0.5], n),
             'log_reaction_time': rng.normal(0, 1, n),
+            'wheel_speed': rng.normal(0, 1, n),
         })
         df['response'] = (2 * df['contrast'] + 0.5 * df['side']
                           + 0.3 * df['contrast'] * df['side']

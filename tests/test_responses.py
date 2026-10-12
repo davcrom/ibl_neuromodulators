@@ -308,8 +308,11 @@ class _LinkSession:
         self._trials = pd.DataFrame(
             {'trial': [0, 1, 2], 'signed_contrast': [-25.0, 25.0, 100.0],
              'stim_side': ['left', 'right', 'right'], 'choice': [1, -1, 1],
-             'reaction_time': [0.15, 0.30, 0.45]})
+             'reaction_time': [0.15, 0.30, 0.45],
+             'stimOnTrigger_times': [2.0, 5.0, 8.0],
+             'feedback_times': [2.5, 5.5, 8.5]})
         self.trials = self._trials
+        self.wheel_velocity = self.wheel_speed_around_events(2.0)
         self.fits = pd.DataFrame({'predictor': ['contrast'],
                                   'delta_r2': [0.04]})
         self.fitted = None
@@ -328,16 +331,34 @@ class _LinkSession:
                 (name, args, kwargs))
         raise AttributeError(name)
 
+    def wheel_speed_around_events(self, velocity, event='stimOnTrigger_times',
+                                  span=(0.05, 0.4), fs=1000):
+        """A wheel velocity of ``velocity`` over ``span`` s after each trial's
+        ``event`` and 0 elsewhere, so any window inside ``span`` averages to
+        its magnitude."""
+        times = np.arange(0, 12, 1 / fs)
+        inside = np.zeros_like(times, dtype=bool)
+        for onset in self._trials[event]:
+            inside |= (times >= onset + span[0]) & (times <= onset + span[1])
+        return pd.Series(np.where(inside, velocity, 0.0), index=times)
+
+    def extract_responses(self, signals, events=None, window=None):
+        """The real cut: the wheel speed is computed from what it returns."""
+        self.called.append(('extract_responses', (signals,),
+                            {'events': events, 'window': window}))
+        return PhotometrySession.extract_responses(self, signals, events,
+                                                   window)
+
     def add_trial_columns(self, frame, name='peak_velocity'):
-        """Assign by position, the real method's ndarray branch.
+        """The real join, kept on the frame ``filter_trials`` narrows.
 
         Unlike the load and extract steps, this one leaves something the fit
-        reads back — the reaction-time bin — so the stub does the work rather
-        than only recording the call.
+        reads back — the reaction-time bin, the wheel speed — so the stub does
+        the work rather than only recording the call.
         """
         self.called.append(('add_trial_columns', (frame,), {}))
-        self.trials[name] = frame
-        return self.trials
+        self._trials = PhotometrySession.add_trial_columns(self, frame, name)
+        return self._trials
 
     @property
     def response_magnitudes(self):
@@ -371,11 +392,16 @@ class TestLinkFunctions:
         magnitudes, fits, unfiltered = fit_session(
             ps, RESPONSES['stimulus'], dropped_terms, donors)
 
-        assert ps.fitted == (dropped_terms, donors, PERSESSION_TRIAL_CRITERIA)
+        # The focal session's trials must carry the wheel-speed control too;
+        # the shared criteria, which the donors read, do not require it.
+        criteria = {**PERSESSION_TRIAL_CRITERIA,
+                    'complete': [*PERSESSION_TRIAL_CRITERIA['complete'],
+                                 'wheel_speed']}
+        assert ps.fitted == (dropped_terms, donors, criteria)
         assert fits is ps.fits
         # The fitting loop leaves the mask on one fiber x event; the same
         # criteria are re-applied without one before the view is read.
-        assert ps.filtered == PERSESSION_TRIAL_CRITERIA
+        assert ps.filtered == criteria
         assert list(magnitudes['trial']) == [0, 1]
         # Right-hemisphere fiber, so the left stimulus of trial 0 is contra.
         assert list(magnitudes['side']) == ['contra', 'ipsi']
@@ -395,6 +421,23 @@ class TestLinkFunctions:
         assert ps._MASKED_AWAY_TRIAL not in set(magnitudes['trial'])
         # Trial-level columns are joined on either side of the mask.
         assert 'side' in unfiltered.columns
+
+    @pytest.mark.parametrize('velocity', [2.0, -2.0])
+    def test_wheel_speed_is_the_mean_absolute_velocity_over_the_window(
+            self, velocity):
+        """A wheel turning at 2 rad/s either way across the entry's window,
+        and still outside it, scores 2 on every trial, magnitudes and
+        unfiltered frame alike."""
+        from scripts.responses import fit_session
+        ps = _LinkSession()
+        ps.wheel_velocity = ps.wheel_speed_around_events(velocity)
+
+        magnitudes, _, unfiltered = fit_session(
+            ps, RESPONSES['stimulus'],
+            {'contrast': ('{response} ~ contrast', ['contrast'])}, {})
+
+        assert unfiltered['wheel_speed'].tolist() == pytest.approx([2.0] * 3)
+        assert magnitudes['wheel_speed'].tolist() == pytest.approx([2.0] * 2)
 
     @pytest.mark.parametrize('window', list(RESPONSES))
     def test_the_entry_defines_the_measurement(self, window):
@@ -1111,6 +1154,14 @@ class TestTwoPassRun:
         including ones that produce no scorable fit."""
         donors = self._run(tmp_path)[0]
         assert list(donors) == ['eid-0', 'eid-1']
+
+    def test_wheel_speed_is_held_but_never_scored(self, tmp_path):
+        """The fits are scored for the drop-one labels alone, and the stored
+        magnitudes carry the control every model held, on every row."""
+        _, magnitudes, ols, _ = self._run(tmp_path)
+
+        assert set(ols['predictor']) == set(RESPONSE_DROPPED_TERMS)
+        assert magnitudes['wheel_speed'].notna().all()
 
     def test_written_magnitudes_are_the_fitted_trials(self, tmp_path):
         """The stored table carries the rows the models were fitted on: every

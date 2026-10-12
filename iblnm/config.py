@@ -45,7 +45,8 @@ RESPONSE_MAGNITUDE_COLUMNS = ['eid', 'subject', 'session_type', 'NM',
                               'event', 'trial', 'response', 'masked_fraction',
                               'contrast', 'stim_side', 'side', 'feedbackType',
                               'choice', 'choice_side', 'response_time',
-                              'reaction_time', 'probabilityLeft']
+                              'reaction_time', 'probabilityLeft',
+                              'wheel_speed']
 # How much of the response window the event masking removed, one row per
 # trial type within a cohort. Reported alongside every contrast-dependent
 # result, because masking removes fast trials and does so more often at high
@@ -687,7 +688,8 @@ def zscore(values):
 # `code_predictors` is handed (one recording-event for the per-session fits),
 # so every main effect is read at that frame's own mean rather than at a raw
 # zero no go trial reaches -- a 1 s reaction time (log10 = 0) or a motionless
-# wheel. Centering after the log, never before it.
+# wheel. Centering after the log, never before it. `wheel_speed` is z-scored
+# rather than only centered: it is a control whose coefficient nothing reads.
 PREDICTOR_TRANSFORMS = {
     'contrast': (lambda s: center(log2_contrast(s)), 'contrast'),
     'side': (lambda s: np.where(s == 'contra', 0.5, -0.5), 'side'),
@@ -696,6 +698,7 @@ PREDICTOR_TRANSFORMS = {
     'reaction_time': (lambda s: center(np.log10(s.where(s > 0))),
                       'log_reaction_time'),
     'peak_velocity': (lambda s: center(s), 'peak_velocity'),
+    'wheel_speed': (zscore, 'wheel_speed'),
 }
 
 # Pose QC (LightningPose output verification)
@@ -811,17 +814,23 @@ PERSESSION_REGRESSORS = ['contrast', 'side', 'reward', 'choice_side',
 # choice_side:side and choice_side:reward — choice_side enters explicitly so its
 # own interactions are visible, but it is collinear with the side and reward
 # mains (choice_side ≈ 2·side·reward), and side:reward itself encodes choice.
+# `wheel_speed`, the mean absolute wheel velocity over the response window, is
+# a control: a main effect in this formula and the main-effects one, with no
+# interaction, so it stands in every reference and every reduced model. It is
+# never a RESPONSE_DROPPED_TERMS label nor in PERSESSION_REGRESSORS, so it is
+# never swapped, scored, pooled or plotted.
 RESPONSE_MODEL_FORMULA = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + contrast:side + contrast:reward + contrast:choice_side'
+    ' + wheel_speed + contrast:side + contrast:reward + contrast:choice_side'
     ' + contrast:log_reaction_time + side:log_reaction_time'
     ' + reward:log_reaction_time + choice_side:log_reaction_time')
 
 # The reference a main effect is scored against: the five PERSESSION_REGRESSORS
-# and none of their interactions, so a main effect is assessed in models that
-# carry no term it is marginal to (Nelder 1977).
+# and the wheel-speed control, none of their interactions, so a main effect is
+# assessed in models that carry no term it is marginal to (Nelder 1977).
 RESPONSE_MAIN_EFFECTS_FORMULA = (
-    '{response} ~ contrast + side + reward + choice_side + log_reaction_time')
+    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
+    ' + wheel_speed')
 
 # Drop-one labels: each names a pair of models, a reference and the reference
 # less the listed terms, whose ΔR² is the label's unique contribution. The

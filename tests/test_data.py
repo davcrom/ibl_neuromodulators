@@ -8,7 +8,7 @@ import pytest
 import xarray as xr
 from unittest.mock import MagicMock, patch
 
-from iblnm.config import REQUIRED_CONTRASTS
+from iblnm.config import REQUIRED_CONTRASTS, WHEEL_FS
 from iblnm.data import WHEEL_LABEL
 from iblnm.util import LOG_COLUMNS, contrast_transform
 
@@ -6995,6 +6995,9 @@ def _make_group_for_response_lmm():
     group, magnitudes = _make_group_with_events()
     magnitudes['contrast'] *= 100
     magnitudes['signed_contrast'] *= 100
+    # The movement control `RESPONSE_MODEL_FORMULA` holds.
+    magnitudes['wheel_speed'] = np.random.default_rng(0).uniform(
+        0, 3, len(magnitudes))
     return group, magnitudes
 
 
@@ -7155,6 +7158,11 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
     }
     # The stored regressor, reduced from that cut as the download build does.
     ps.extract_peak_velocity()
+    # The preprocessed wheel the `wheel_speed` control is cut from, on the
+    # `WHEEL_FS` grid; drawn last so the draws above keep their values.
+    wheel_times = np.arange(0, stim_on[-1] + 5, 1 / WHEEL_FS)
+    ps.wheel_velocity = pd.Series(rng.normal(0, 2, len(wheel_times)),
+                                  index=wheel_times)
     return ps
 
 
@@ -7373,14 +7381,31 @@ class TestFitResponsesOlsDropone:
 def _measured_session(ps):
     """``ps`` carried to where a fitting method takes over.
 
-    The steps the link function runs before it fits: the trial timings onto
-    the trials table, then every fiber x event magnitude measured. No response
-    column is joined on and no mask is computed — those belong to the fit, one
-    pair per combination.
+    The steps the link function runs before it fits: the trial timings and the
+    ``wheel_speed`` control onto the trials table, then every fiber x event
+    magnitude measured. No response column is joined on and no mask is
+    computed — those belong to the fit, one pair per combination.
     """
     ps.extract_trial_timings()
+    _join_wheel_speed(ps)
     ps.extract_response_magnitudes(**_measurement())
     return ps
+
+
+def _join_wheel_speed(ps, key: str = 'stimulus'):
+    """The ``wheel_speed`` control onto the trials table, as `fit_session`
+    joins it: the mean absolute wheel velocity over the entry's window."""
+    from iblnm.analysis import compute_response_magnitude
+    from iblnm.config import RESPONSE_WINDOW, RESPONSES
+    entry = RESPONSES[key]
+    ps.load_wheel()
+    speed = ps.extract_responses(
+        {'wheel_speed': ps.wheel_velocity.abs()}, events=[entry['event']],
+        window=RESPONSE_WINDOW)['wheel_speed'].sel(event=entry['event'])
+    ps.add_trial_columns(pd.Series(
+        compute_response_magnitude(speed.values, speed['time'].values,
+                                   entry['window']),
+        index=speed['trial'].values, name='wheel_speed'))
 
 
 def _measurement(key: str = 'stimulus') -> dict:
@@ -7482,10 +7507,10 @@ class TestFitRegionResponses:
         `config.MAX_TRIALS_PERSESSION` trials: the row matches models fitted
         independently on those rows alone."""
         from iblnm.analysis import fit_ols
+        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(n_trials=1200)
         frame = _coded_cell_frame(ps).iloc[:1000]
-        mains = ('response ~ contrast + side + reward + choice_side'
-                 ' + log_reaction_time')
+        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
 
         row = ps.fit_region_responses(
             'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
@@ -7583,13 +7608,13 @@ class TestFitRegionResponses:
         statsmodels fits per donor: the main-effects model with the donor's
         contrast, over the focal model without contrast."""
         from iblnm.analysis import fit_ols
+        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
         donors = _donor_pool_for(*[
             _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
                                seed=i + 1) for i in range(3)])
         frame = _coded_cell_frame(ps)
-        mains = ('response ~ contrast + side + reward + choice_side'
-                 ' + log_reaction_time')
+        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
         rss_reduced = fit_ols(mains.replace('contrast + ', ''), frame).ssr
         expected = [
             len(frame) * np.log(rss_reduced / fit_ols(mains, frame.assign(
@@ -7622,14 +7647,15 @@ class TestFitRegionResponses:
         assert list(rows.columns) == OLS_PERSESSION_COLUMNS
 
     def test_main_effect_row_is_scored_against_the_main_effects_model(self):
-        """`contrast` is the five main effects against the four without it,
-        each fitted independently here: the ΔR², the reference R² and the
-        weight all come from that pair, none from the 12-term model."""
+        """`contrast` is the five main effects and the wheel-speed control
+        against the same without contrast, each fitted independently here: the
+        ΔR², the reference R² and the weight all come from that pair, none from
+        the full model."""
         from iblnm.analysis import adjusted_r2, fit_ols
+        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit()
         frame = _coded_cell_frame(ps)
-        mains = ('response ~ contrast + side + reward + choice_side'
-                 ' + log_reaction_time')
+        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
         reference = fit_ols(mains, frame)
         reduced = fit_ols(mains.replace('contrast + ', ''), frame)
 
@@ -7642,8 +7668,8 @@ class TestFitRegionResponses:
         assert row['r2_reference'] == pytest.approx(reference.rsquared)
         assert row['r2_reference_adj'] == pytest.approx(reference.rsquared_adj)
         assert row['delta_r2_adj'] == pytest.approx(
-            adjusted_r2(reference.rsquared, len(frame), 5)
-            - adjusted_r2(reduced.rsquared, len(frame), 4))
+            adjusted_r2(reference.rsquared, len(frame), 6)
+            - adjusted_r2(reduced.rsquared, len(frame), 5))
         assert row['likelihood_ratio'] == pytest.approx(
             len(frame) * np.log(reduced.ssr / reference.ssr))
         assert row['coef'] == pytest.approx(reference.params['contrast'])
@@ -7824,6 +7850,7 @@ class TestModellingPass:
             # `fit_responses` reads these off the session and loads nothing.
             ps.load_trials()
             ps.extract_trial_timings()
+            _join_wheel_speed(ps)
             ps.load_responses('photometry')
             ps.extract_response_magnitudes(**_measurement())
             return ps.fit_responses(**kwargs)
@@ -8277,11 +8304,12 @@ class TestGetGLMResponseFeatures:
         assert len(result) == 6
 
     def test_persession_coefficient_count(self):
-        """Output has 13 columns (5 mains + 7 interactions + intercept)."""
+        """Output has 14 columns (5 mains + the wheel-speed control + 7
+        interactions + intercept)."""
         group, magnitudes = _make_group_for_response_lmm()
         result = group.get_persession_ols_features(magnitudes,
             self._formula(), event_name='stimOnTrigger_times')
-        assert result.shape[1] == 13
+        assert result.shape[1] == 14
 
 
 class TestGLMFeaturesCCA:

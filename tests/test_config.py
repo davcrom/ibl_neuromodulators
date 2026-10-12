@@ -156,6 +156,7 @@ _EXPECTED_PREDICTOR_COLUMNS = {
     'choice_side': 'choice_side',
     'reaction_time': 'log_reaction_time',
     'peak_velocity': 'peak_velocity',
+    'wheel_speed': 'wheel_speed',
 }
 
 
@@ -185,11 +186,12 @@ def _termsets(formula):
     return [frozenset(t.strip().split(':')) for t in rhs.split('+')]
 
 
-# The per-recording response model, pinned as literal data: the five mains and
-# every two-way except side:reward, choice_side:side and choice_side:reward.
+# The per-recording response model, pinned as literal data: the five mains, the
+# wheel-speed control, and every two-way except side:reward, choice_side:side
+# and choice_side:reward.
 _EXPECTED_RESPONSE_MODEL = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + contrast:side + contrast:reward + contrast:choice_side'
+    ' + wheel_speed + contrast:side + contrast:reward + contrast:choice_side'
     ' + contrast:log_reaction_time + side:log_reaction_time'
     ' + reward:log_reaction_time + choice_side:log_reaction_time')
 
@@ -202,12 +204,25 @@ def test_main_effects_formula_holds_the_five_regressors_and_no_interaction():
     assert config.PERSESSION_REGRESSORS == [
         'contrast', 'side', 'reward', 'choice_side', 'log_reaction_time']
     assert (config.formula_terms(config.RESPONSE_MAIN_EFFECTS_FORMULA)
-            == config.PERSESSION_REGRESSORS)
+            == [*config.PERSESSION_REGRESSORS, 'wheel_speed'])
+
+
+def test_wheel_speed_is_a_control_in_every_model_and_never_scored():
+    """Every reference and every reduced model holds `wheel_speed`, and no
+    drop-one label names it."""
+    from iblnm.analysis import dropone_formulas
+    assert 'wheel_speed' not in config.RESPONSE_DROPPED_TERMS
+    assert 'wheel_speed' not in config.PERSESSION_REGRESSORS
+    assert 'wheel_speed' in config.RESPONSE_MAGNITUDE_COLUMNS
+    for reference, reduced in dropone_formulas(
+            config.RESPONSE_DROPPED_TERMS).values():
+        assert 'wheel_speed' in config.formula_terms(reference)
+        assert 'wheel_speed' in config.formula_terms(reduced)
 
 
 def test_response_model_structure():
     full = _termsets(config.RESPONSE_MODEL_FORMULA.format(response='response'))
-    assert len(full) == 12
+    assert len(full) == 13
     for regressor in config.PERSESSION_REGRESSORS:   # all five mains present
         assert frozenset({regressor}) in full
     for pair in ({'side', 'reward'}, {'choice_side', 'side'},
@@ -245,7 +260,7 @@ def test_a_main_effect_label_is_scored_between_interaction_free_models():
         config.RESPONSE_DROPPED_TERMS)['contrast']
     assert reference == config.RESPONSE_MAIN_EFFECTS_FORMULA
     assert reduced == ('{response} ~ side + reward + choice_side'
-                       ' + log_reaction_time')
+                       ' + log_reaction_time + wheel_speed')
 
 
 def test_an_interaction_label_leaves_its_constituent_mains_standing():
