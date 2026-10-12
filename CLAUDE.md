@@ -623,9 +623,7 @@ the explicit default — pass `targetnms=False` to skip the target filter.
 Two filters judge a fiber rather than a session and can keep one of a
 session's fibers while dropping another: the target-NM filter and
 `filter_sessions(photometry_qc=PHOTOMETRY_QC_THRESHOLDS)`. A session whose
-every fiber they remove leaves `sessions` with them. `group.fix_catalog()`
-changes which fibers a session has, so it discards the filter: repair first,
-then filter. The
+every fiber they remove leaves `sessions` with them. The
 latter compares each recording's stored raw QC — `collect_qc` columns, a metric
 with the band suffixed on — against the `(comparison, cutoff)` pairs in
 `config.PHOTOMETRY_QC_THRESHOLDS`, and keeps only recordings clearing every

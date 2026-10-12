@@ -54,8 +54,8 @@ from iblnm import analysis
 from iblnm import task
 from iblnm.task import compute_trial_contrasts
 from iblnm.util import (
-    LOG_COLUMNS, bare_region, deduplicate_log, enforce_schema, fix_catalog,
-    fix_region_name,
+    LOG_COLUMNS, bare_region, deduplicate_log, enforce_schema,
+    fix_region_name, rank_subject_days,
     resolve_duplicate_group, validate_parallel_lists,
 )
 from iblnm.validation import (
@@ -457,50 +457,6 @@ def _save_metadata(session, h5_file):
             if attr == 'start_time' and hasattr(value, 'isoformat'):
                 value = value.isoformat()
             grp.attrs[attr] = _METADATA_NONE_SENTINEL if value is None else value
-
-
-def write_repaired_metadata(h5_path: Path, row: pd.Series) -> bool:
-    """Write a repaired catalog row's regions into its stored `metadata` group.
-
-    TEMPFIX, with `util.fix_catalog`: that function repairs the catalog in
-    memory only, so this carries its repairs into the store, and both go once
-    the upstream Alyx metadata is corrected. Only the four fields it repairs —
-    `brain_region`, `hemisphere`, `target_NM` and `NM` — are written, in place.
-    `_save_metadata` is not usable here: it rewrites every `_METADATA_FIELDS`
-    entry, and a catalog row carries no `session_length`, `url`, `day_n`,
-    `session_n` or `datasets` to rewrite them from.
-
-    Parameters
-    ----------
-    h5_path : Path
-        The session's file, which must already hold a `metadata` group.
-    row : pd.Series
-        The session's repaired catalog row.
-
-    Returns
-    -------
-    bool
-        Whether the file was written. A file whose four fields already match
-        the row is not opened for writing, so a second run changes no byte.
-        A None label, derived for a region no `NM` names, is stored as `''`
-        because h5py cannot store None in a string dataset, and compared in
-        that form.
-    """
-    lists = {field: ['' if item is None else item for item in row[field]]
-             for field in PARALLEL_COLS}
-    with h5py.File(h5_path, 'r') as h5:
-        stored = _read_metadata(h5)
-    if (all(stored[field] == items for field, items in lists.items())
-            and stored['NM'] == row['NM']):
-        return False
-    with h5py.File(h5_path, 'r+') as h5:
-        grp = h5['metadata']
-        for field, items in lists.items():
-            del grp[field]
-            grp.create_dataset(field, data=items, dtype=h5py.string_dtype())
-        grp.attrs['NM'] = (_METADATA_NONE_SENTINEL if row['NM'] is None
-                           else row['NM'])
-    return True
 
 
 def _read_metadata(h5_file) -> dict:
@@ -4524,34 +4480,9 @@ class PhotometrySessionGroup:
                 rows.append(row)
         catalog = pd.DataFrame(rows)
         if rows:
-            dates = pd.to_datetime(catalog['start_time'],
-                                   format='ISO8601').dt.date
-            by_subject = dates.groupby(catalog['subject'])
-            catalog['day_n'] = by_subject.transform(
-                lambda subject_dates: [(date - subject_dates.min()).days
-                                       for date in subject_dates])
-            catalog['session_n'] = by_subject.rank(method='dense')
+            catalog = rank_subject_days(catalog)
         return cls.from_catalog(catalog, one=one, h5_dir=h5_dir,
                                 scan_h5=scan_h5)
-
-    def fix_catalog(self) -> None:
-        """Apply the Alyx metadata fixups to the catalog the group holds.
-
-        `sessions` returns a copy, so a caller cannot repair the table the group
-        filters and builds from without going through the group. It matters
-        because `PhotometrySession` reads `brain_region` off its catalog row to
-        name the photometry columns, so the fixed regions have to be the ones
-        `process` iterates over.
-
-        The frame is replaced rather than mutated: `util.fix_catalog` returns a
-        new one, and it keeps its index through the fixups, which the
-        positional `_dedup_mask` needs. The repairs change which fibers a
-        session has and so the rows of `_catalog_recordings`, which makes any
-        filter already computed over them meaningless: it is discarded, and
-        `filter_sessions` runs after this, never before.
-        """
-        self._catalog = fix_catalog(self._catalog)
-        self._filter_mask = None
 
     @property
     def _catalog_recordings(self):
