@@ -185,13 +185,18 @@ def one_calls(monkeypatch):
 
 @pytest.fixture
 def session(session_series, tmp_path, one_calls):
-    """A session whose H5 lives under `tmp_path` and whose ONE serves Alyx."""
+    """A session whose H5 lives under `tmp_path` and whose ONE serves Alyx.
+
+    The file is there before the build, holding the metadata and an empty
+    error log, as `download.main` leaves it for every session it builds.
+    """
     from iblnm.data import PhotometrySession
 
     one, _ = one_calls
     ps = PhotometrySession(session_series, one=one, load_data=False)
     ps.filepath = tmp_path / f'{ps.eid}.h5'
     ps.session_length = SESSION_LENGTH
+    ps.save_h5(groups=['metadata', 'errors'], mode='w')
     return ps
 
 
@@ -258,6 +263,22 @@ class TestFetchesOncePerDataset:
         # NaN-padded.
         assert tpts.max() < 0.4
         assert not np.isnan(matrix.values).any()
+
+    def test_errors_already_in_the_file_are_kept(self, session):
+        """The run's metadata fetch logged them before the build began, and
+        the log the build writes is the whole run's."""
+        from iblnm.data import read_error_tree
+        from iblnm.validation import MissingBrainRegion
+
+        session.log_error(MissingBrainRegion('no region listed'))
+        session.save_h5(groups=['metadata', 'errors'], mode='w')
+        session.errors = []
+
+        download.build_session(session)
+
+        with h5py.File(session.filepath, 'r') as h5:
+            stored = [e['error_type'] for e in read_error_tree(h5)]
+        assert stored == ['MissingBrainRegion']
 
     def test_the_file_is_written_whole(self, session, saved_groups):
         """One truncating write of what has no data of its own, then the rest."""
@@ -432,18 +453,18 @@ class TestMissingVideoBlocksItsDependentsOnly:
         assert calls[MOTION_ENERGY] == 1
 
 
-def _write_metadata(h5_dir, eid, regions, one, **fields):
-    """Write one session's `metadata` group, as the Alyx query pass does.
+def _fetched_row(eid, regions, **fields):
+    """One session's metadata as the Alyx fetch returns it.
 
-    `fields` override or add row entries, for a session whose stored metadata
-    carries more than regions.
+    `fields` override or add row entries, for a session whose metadata carries
+    more than regions.
     """
     from iblnm.data import PhotometrySession
 
     row = pd.Series({
         'eid': eid,
-        # Not `test_mouse`: that name is in config.SUBJECTS_TO_EXCLUDE and
-        # `main`'s filter drops it before the build ever sees it.
+        # Not a name in config.SUBJECTS_TO_EXCLUDE: `main`'s filter would drop
+        # the session before the build ever saw it.
         'subject': 'catalog_mouse',
         'start_time': f'2024-01-0{eid[-1]}T10:00:00',
         'number': 1,
@@ -455,32 +476,47 @@ def _write_metadata(h5_dir, eid, regions, one, **fields):
         'target_NM': ['VTA-DA'] * len(regions),
         **fields,
     })
-    ps = PhotometrySession(row, one=one, load_data=False)
-    ps.save_h5(h5_dir / f'{eid}.h5', groups=['metadata'], mode='w')
+    return PhotometrySession(row, one=None, load_data=False).to_series()
 
 
-def _stub_store(tmp_path, monkeypatch, regions_per_session):
-    """Stand a store of metadata-only sessions up in front of `download.main`.
+def _stub_store(tmp_path, monkeypatch, regions_per_session, fields=None,
+                errors=None):
+    """Stand a database of sessions up in front of `download.main`.
 
     One session per entry of `regions_per_session`, its brain regions taken
-    from that entry, written into `tmp_path` and served by a mock ONE. The
-    group's `process` is replaced by a recorder, so `main` runs the whole
-    catalog phase and stops at the build.
+    from that entry. The Alyx metadata fetch is replaced by one serving those
+    rows, and the group's `process` by a recorder, so `main` runs the whole
+    catalog phase and stops at the build. The store, `tmp_path`, starts empty.
+
+    Parameters
+    ----------
+    fields : dict, optional
+        Session position -> row entries to override or add.
+    errors : dict, optional
+        Session position -> the error entries its metadata fetch logged.
 
     Returns
     -------
-    tuple of (list of str, list)
-        The eids written, in order, and the list the recorder appends each
-        processed group to.
+    tuple of (list of str, list, list)
+        The eids, in order; the list the recorder appends each processed
+        group to; and the eids the fetch was asked for, one per call.
     """
     from iblnm.data import PhotometrySessionGroup
 
+    fields, errors = fields or {}, errors or {}
     eids = [f'eid-catalog-{n}' for n in range(1, len(regions_per_session) + 1)]
+    rows = {eid: _fetched_row(eid, regions, **fields.get(n, {}))
+            for n, (eid, regions) in enumerate(zip(eids, regions_per_session))}
+    logged = {eid: errors.get(n, []) for n, eid in enumerate(eids)}
     one = MagicMock()
     one.alyx.rest.return_value = [{'id': eid} for eid in eids]
-    for eid, regions in zip(eids, regions_per_session):
-        _write_metadata(tmp_path, eid, regions, one)
+    fetched = []
 
+    def fetch_metadata(row, one):
+        fetched.append(row['eid'])
+        return rows[row['eid']], logged[row['eid']]
+
+    monkeypatch.setattr(download, 'fetch_metadata', fetch_metadata)
     monkeypatch.setattr(download, 'SESSIONS_H5_DIR', tmp_path)
     monkeypatch.setattr(download, 'SESSIONS_FPATH', tmp_path / 'sessions.pqt')
     monkeypatch.setattr(download, '_get_default_connection', lambda: one)
@@ -490,15 +526,15 @@ def _stub_store(tmp_path, monkeypatch, regions_per_session):
                         lambda self, *a, **k: processed.append(self))
     monkeypatch.setattr(PhotometrySessionGroup, 'collect_errors',
                         lambda self: pd.DataFrame())
-    return eids, processed
+    return eids, processed, fetched
 
 
 class TestCatalogPhase:
-    """One group is read from the store, fixed, saved, filtered and built."""
+    """The metadata is fetched, fixed, saved and filtered, and the group built."""
 
     @pytest.fixture
     def stored(self, tmp_path, monkeypatch):
-        """Two stored sessions, one of them missing its recorded regions.
+        """Two sessions, one of them missing its recorded regions.
 
         The empty row is the case the phase exists for: the fixups fill its
         parallel columns from its subject's other session, and they have to
@@ -508,7 +544,7 @@ class TestCatalogPhase:
 
     def test_the_built_group_carries_the_fixups(self, stored):
         """`process` iterates the fixed catalog, not a copy left behind."""
-        eids, processed = stored
+        eids, processed, _ = stored
 
         download.main([])
 
@@ -516,8 +552,28 @@ class TestCatalogPhase:
         assert processed[0].sessions['target_NM'].tolist() == [['VTA-DA']] * 2
         assert sorted(processed[0].sessions['eid']) == eids
 
+    def test_every_session_is_fetched_on_every_run(self, stored):
+        """A session already in the store is asked about again, so its
+        metadata and its errors are the database's as of this run."""
+        eids, _, fetched = stored
+
+        download.main([])
+        download.main([])
+
+        assert sorted(fetched) == sorted(eids * 2)
+
+    def test_the_ranks_within_a_subject_are_derived(self, stored):
+        """Both sessions are one mouse's, a day apart."""
+        _, processed, _ = stored
+
+        download.main([])
+
+        sessions = processed[0].sessions.sort_values('eid')
+        assert sessions['day_n'].tolist() == [0, 1]
+        assert sessions['session_n'].tolist() == [1, 2]
+
     def test_the_catalog_is_written(self, stored, tmp_path):
-        eids, _ = stored
+        eids, _, _ = stored
 
         download.main([])
 
@@ -543,16 +599,48 @@ def _stored_metadata(h5_dir, eid):
         return _read_metadata(h5)
 
 
-class TestMetadataWriteBack:
-    """The catalog's repaired regions reach each session's stored metadata."""
+def _stored_errors(h5_dir, eid):
+    from iblnm.data import read_error_tree
+
+    with h5py.File(h5_dir / f'{eid}.h5', 'r') as h5:
+        return [entry['error_type'] for entry in read_error_tree(h5)]
+
+
+class TestFilesOfBuiltSessions:
+    """Each session the run builds starts from a fresh file: the repaired
+    metadata and what this run's metadata fetch logged."""
+
+    def test_the_fetch_errors_reach_the_file(self, tmp_path, monkeypatch):
+        from iblnm.validation import make_log_entry
+
+        entry = make_log_entry('eid-catalog-1', error_type='MissingHemisphere',
+                               error_message='no side listed')
+        eids, _, _ = _stub_store(tmp_path, monkeypatch, (['LC'], ['LC']),
+                                 errors={0: [entry]})
+
+        download.main([])
+
+        assert _stored_errors(tmp_path, eids[0]) == ['MissingHemisphere']
+        assert _stored_errors(tmp_path, eids[1]) == []
+
+    def test_a_stale_file_is_replaced(self, tmp_path, monkeypatch):
+        """What an earlier run left in a built session's file is gone."""
+        eids, _, _ = _stub_store(tmp_path, monkeypatch, (['LC'],))
+        with h5py.File(tmp_path / f'{eids[0]}.h5', 'w') as h5:
+            h5.create_dataset('trials/table/choice', data=[1.0])
+
+        download.main([])
+
+        with h5py.File(tmp_path / f'{eids[0]}.h5', 'r') as h5:
+            assert set(h5) == {'metadata', 'errors'}
 
     def test_a_filled_region_reaches_the_file(self, tmp_path, monkeypatch):
         """The empty session takes `LC` from its sibling, and nothing else moves."""
-        eids, _ = _stub_store(tmp_path, monkeypatch, (['LC'], []))
         extra = {'datasets': ['alf/photometry/photometry.signal.pqt'],
                  'url': 'https://alyx.example/sessions/eid-catalog-2',
                  'session_length': 3600.0}
-        _write_metadata(tmp_path, eids[1], [], None, **extra)
+        eids, _, _ = _stub_store(tmp_path, monkeypatch, (['LC'], []),
+                                 fields={1: extra})
 
         download.main([])
 
@@ -563,43 +651,24 @@ class TestMetadataWriteBack:
         assert stored['NM'] == 'NE'
         assert {field: stored[field] for field in extra} == extra
 
-    def test_a_second_run_writes_nothing(self, tmp_path, monkeypatch):
-        """Every file already matches its catalog row, so no byte changes."""
-        eids, _ = _stub_store(tmp_path, monkeypatch, (['LC'], []))
-        download.main([])
-        first = {eid: (tmp_path / f'{eid}.h5').read_bytes() for eid in eids}
-
-        download.main([])
-
-        assert {eid: (tmp_path / f'{eid}.h5').read_bytes()
-                for eid in eids} == first
-
     def test_an_off_target_fiber_keeps_its_label(self, tmp_path, monkeypatch):
         """`CP` is outside `config.VALID_TARGETS`; the session's `NM` names it."""
-        eids, _ = _stub_store(tmp_path, monkeypatch, (['LC', 'CP'],))
-        _write_metadata(tmp_path, eids[0], ['LC', 'CP'], None, NM='NE')
+        eids, _, _ = _stub_store(tmp_path, monkeypatch, (['LC', 'CP'],),
+                                 fields={0: {'NM': 'NE'}})
 
         download.main([])
 
         assert _stored_metadata(tmp_path, eids[0])['target_NM'] == \
             ['LC-NE', 'CP-NE']
 
-    def test_an_unlabelled_fiber_is_written_and_left(self, tmp_path,
-                                                     monkeypatch):
-        """A region with no `NM` to name it derives a None label.
+    def test_an_unlabelled_fiber_is_written_empty(self, tmp_path, monkeypatch):
+        """A region with no `NM` to name it derives a None label, which h5py
+        cannot store in a string dataset."""
+        eids, _, _ = _stub_store(tmp_path, monkeypatch, (['A'],))
 
-        h5py cannot store None in a string dataset, so it is written empty,
-        and the empty label counts as a match on the next run.
-        """
-        eids, _ = _stub_store(tmp_path, monkeypatch, (['A'],))
-        fpath = tmp_path / f'{eids[0]}.h5'
-
-        download.main([])
-        first = fpath.read_bytes()
         download.main([])
 
         assert _stored_metadata(tmp_path, eids[0])['target_NM'] == ['']
-        assert fpath.read_bytes() == first
 
 
 class TestTargetNMFilter:
@@ -619,7 +688,7 @@ class TestTargetNMFilter:
         the file whole, so the VTA fiber's stored products are dropped from a
         session built under `--target-NM LC-NE`.
         """
-        eids, processed = stored
+        eids, processed, _ = stored
 
         download.main(['--target-NM', 'LC-NE'])
 
@@ -628,16 +697,30 @@ class TestTargetNMFilter:
         assert built.set_index('eid').loc[eids[2], 'brain_region'] == ['LC']
 
     def test_no_flag_builds_every_target(self, stored):
-        eids, processed = stored
+        eids, processed, _ = stored
 
         download.main([])
 
         assert sorted(processed[0].sessions['eid']) == eids
 
+    def test_a_session_the_run_does_not_build_is_not_touched(
+            self, stored, tmp_path):
+        """The VTA session is outside `--target-NM LC-NE`: its file is as its
+        last build left it, and the fetch writes nothing of its own."""
+        eids, _, _ = stored
+        fpath = tmp_path / f'{eids[1]}.h5'
+        with h5py.File(fpath, 'w') as h5:
+            h5.create_dataset('trials/table/choice', data=[1.0])
+        before = fpath.read_bytes()
+
+        download.main(['--target-NM', 'LC-NE'])
+
+        assert fpath.read_bytes() == before
+
     def test_a_session_excluded_from_analysis_is_still_built(self, stored):
         """`EIDS_TO_DROP` says what is analysed, not what the store holds."""
         from iblnm.config import EIDS_TO_DROP
-        eids, processed = stored
+        eids, processed, _ = stored
         EIDS_TO_DROP.append(eids[0])
         try:
             download.main([])

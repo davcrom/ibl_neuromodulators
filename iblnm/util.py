@@ -819,6 +819,34 @@ def derive_target_nm(df: pd.DataFrame,
     return df
 
 
+def rank_subject_days(sessions: pd.DataFrame) -> pd.DataFrame:
+    """Add each session's place among its subject's recording days.
+
+    Both columns need every one of the subject's sessions at once, so they are
+    derived where the whole catalog is in hand.
+
+    Parameters
+    ----------
+    sessions : pd.DataFrame
+        One row per session, with `subject` and an ISO 8601 `start_time`.
+
+    Returns
+    -------
+    pd.DataFrame
+        Copy with `day_n`, days since the subject's first session, and
+        `session_n`, the session's dense rank among the subject's days,
+        counted from 1.
+    """
+    sessions = sessions.copy()
+    dates = pd.to_datetime(sessions['start_time'], format='ISO8601').dt.date
+    by_subject = dates.groupby(sessions['subject'])
+    sessions['day_n'] = by_subject.transform(
+        lambda subject_dates: [(date - subject_dates.min()).days
+                               for date in subject_dates])
+    sessions['session_n'] = by_subject.rank(method='dense')
+    return sessions
+
+
 def fix_catalog(sessions: pd.DataFrame) -> pd.DataFrame:
     """Repair a catalog's brain regions and re-derive the columns off them.
 

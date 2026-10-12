@@ -66,10 +66,11 @@ python scripts/download.py --session-type biased    # one session type
 python scripts/download.py --target-NM VTA-DA SNc-DA # one target neuromodulator
 ```
 
-**Phase one — catalog.** Queries the `ibl_fibrephotometry` project on Alyx,
-writes each new session's metadata (subject info, brain regions, hemisphere,
-dataset availability) into its H5 file, then runs the fixups that need every
-session at once: filling empty brain regions from the subject's other sessions
+**Phase one — catalog.** Queries the `ibl_fibrephotometry` project on Alyx
+and fetches every session's metadata (subject info, brain regions, hemisphere,
+dataset availability), on every run, so the catalog and each session's error
+log describe the database as of that run. It then runs the fixups that need
+every session at once: filling empty brain regions from the subject's other sessions
 and from `metadata/fibers.csv`, normalizing region names, deriving `target_NM`,
 and ranking each session within its subject (`day_n`, `session_n`).
 

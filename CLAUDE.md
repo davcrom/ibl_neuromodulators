@@ -182,6 +182,14 @@ catches what escapes it, logs it against the session and returns `None` for
 that session. An analysis pass therefore reads the store and leaves it as it
 found it, and a session that failed carries its error in memory only.
 
+**A session's stored log is its last download run's, and nothing older.**
+`scripts/download.py` fetches every session's metadata on every run, writes a
+fresh file for each session it builds holding what that fetch logged
+(`start_files`), and `build_session` starts from that log and adds its own. No
+step preserves, clears or merges entries from an earlier run, and nothing
+depends on which step logged an entry. A session a run does not build keeps
+its file, log included, as its last build left it.
+
 Three rules keep the stored log honest, all of them in `PhotometrySession`:
 
 - `log_error` drops an entry matching one already held. Opening a file reads
@@ -190,8 +198,8 @@ Three rules keep the stored log honest, all of them in `PhotometrySession`:
   the same type and message raised in two places are two faults.
 - `clear_errors(product=None)` drops the entries a previous attempt left, so a
   product that failed last run and builds cleanly now leaves nothing behind.
-  `build_session` clears the whole log, since it rebuilds every product; a
-  pass re-attempting only some products names each one it clears.
+  A pass re-attempting only some products names each one it clears. The
+  download does not use it: its files start fresh.
 - `_save_errors` replaces the `errors` tree rather than merging into it: what
   the session holds is the whole log. A cleared product loses its group instead
   of keeping a stale one. The corollary is that a session constructed fresh —
@@ -199,8 +207,7 @@ Three rules keep the stored log honest, all of them in `PhotometrySession`:
   one entry over everything the file held. `_session_for_processing` builds
   every processed session from its catalog row and reads nothing, so a pass
   that rewrites part of the tree loads it first with
-  `ps.load_h5(groups=['errors'])`. A pass that clears and rebuilds the whole
-  log does not need to.
+  `ps.load_h5(groups=['errors'])`, as `build_session` does.
 
 `PhotometrySessionGroup.from_catalog(catalog, one, h5_dir=SESSIONS_H5_DIR)`
 opens each catalogued session's file once and reads out everything the filters
@@ -245,23 +252,16 @@ is in `SESSION_SCHEMA`, so `enforce_schema` carries them along untouched. Its
 `scan_h5` is passed on to `from_catalog`, so `scan_h5=False` reads each file
 once instead of twice.
 
-`group.fix_catalog()` is the step after it, and the only one that runs on a
-group rather than on a table: it repairs `_catalog` in place with the
-`util.fix_catalog` fixups — filling empty regions from the subject's other
-sessions, from `metadata/fibers.csv`, correcting region names and deriving
-`target_NM`. In place, because `group.sessions` hands back a copy, and
-`PhotometrySession` reads `brain_region` off its catalog row to name the
-photometry columns; a group built from an unrepaired catalog cannot map its own
-signal. The whole function is a TEMPFIX and goes when the upstream Alyx
-metadata is corrected. `scripts/download.py → fetch_catalog` is the caller:
-read the store, fix, write the repairs back, write `sessions.pqt`, then filter
-— one group through the whole phase, validated once, after the fixups rather
-than before them. The write-back is `data.write_repaired_metadata`, part of the
-same TEMPFIX: it writes only `brain_region`, `hemisphere`, `target_NM` and `NM`
-into each file's `metadata` group, in place, and skips a file already matching.
-Not `save_h5(groups=['metadata'])`, which rewrites every field from the row and
-blanks the ones the catalog does not carry (`datasets`, `url`,
-`session_length`).
+`scripts/download.py → fetch_catalog` builds its catalog another way, from
+Alyx: `fetch_metadata` for every session, then `util.rank_subject_days`, then
+`util.fix_catalog`, then `from_catalog`. The repair is a TEMPFIX applied to the
+session table in the script, before the group exists, and goes when the
+upstream Alyx metadata is corrected: it fills empty regions from the subject's
+other sessions and from `metadata/fibers.csv`, corrects region names and
+derives `target_NM`. It logs nothing. `PhotometrySession` reads `brain_region`
+off its catalog row to name the photometry columns, so the build has to
+iterate the repaired table. The repaired values reach a session's file when
+the session is built, through the metadata the build writes.
 
 ### 2b. The Download Build
 
@@ -306,9 +306,10 @@ computed from the bands, which is the invariant that ordering has to keep: a
 band inversion means the channels are not the bands they are labelled. Fetching
 is not computing.
 
-`build_session` opens with `ps.clear_errors()`. The session arrives holding
-every entry read out of its file, and this pass rebuilds every product, so the
-log it writes is this attempt's alone.
+`build_session` opens with `ps.load_h5(groups=['errors'])`. `main` has just
+written the session's file fresh with what this run's metadata fetch logged,
+so the log the build writes is the whole run's. It is the one thing the build
+reads from the store.
 
 Each block is one `try`, reproducing the boundary the pipeline had when every
 modality was its own script: a fatal step abandons its block, logs one error

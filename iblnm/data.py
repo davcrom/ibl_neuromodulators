@@ -445,7 +445,9 @@ def _save_metadata(session, h5_file):
     for attr, is_list in session._METADATA_FIELDS:
         value = getattr(session, attr, None)
         if is_list:
-            items = list(value) if value else []
+            # A None entry, the `target_NM` of a region no `NM` names, is
+            # stored as '': h5py cannot hold None in a string dataset.
+            items = ['' if item is None else item for item in value or []]
             grp.create_dataset(
                 attr,
                 data=[s.encode() if isinstance(s, str) else s for s in items],

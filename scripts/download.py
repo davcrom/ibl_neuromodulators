@@ -1,14 +1,15 @@
 """Fetch the session catalog from Alyx and build every product in the store.
 
-Two phases. Phase one queries Alyx for the project's session list, writes each
-new session's metadata into `data/sessions/{eid}.h5`, and runs the fixups that
-need every session at once, leaving the catalog in `metadata/sessions.pqt`.
-Phase two rebuilds every product of every session, through the group's
-`process`.
+Two phases. Phase one queries Alyx for the project's session list, fetches
+every session's metadata, and runs the fixups that need every session at once,
+leaving the catalog in `metadata/sessions.pqt`. Phase two rebuilds every
+product of every session, through the group's `process`.
 
-Nothing is skipped and nothing is read back: a session is fetched from Alyx,
-processed in memory, and written whole. The flags narrow which sessions run,
-never what is built within one.
+Nothing is skipped and nothing is carried over from an earlier run: a
+session's metadata and data are fetched from Alyx, processed in memory, and
+written whole, with one error log holding everything this run raised for it.
+The flags narrow which sessions run, never what is built within one. A session
+a run does not build keeps the file its last build left.
 
 Usage:
     python scripts/download.py                          # build every session
@@ -40,82 +41,99 @@ from iblnm.config import (  # noqa: E402
 )
 from iblnm.data import (  # noqa: E402
     PREPROCESSED_BAND, WHEEL_LABEL, PhotometrySession, PhotometrySessionGroup,
-    write_repaired_metadata,
 )
 from iblnm.io import _get_default_connection  # noqa: E402
+from iblnm.util import fix_catalog, rank_subject_days  # noqa: E402
 from iblnm.validation import (  # noqa: E402
     BlockStructureBug, IncompleteEventTimes,
 )
 
 
-def query_session(row: pd.Series, one) -> bool:
-    """Write one session's Alyx metadata into a fresh H5 file.
+def fetch_metadata(row: pd.Series, one) -> tuple[pd.Series, list[dict]] | None:
+    """Fetch one session's metadata from Alyx, with the errors that raised.
 
-    A metadata query that fails is logged into the file it writes rather than
-    raised, so one unreadable session does not end the catalog pass. Returns
-    whether the file was written; a session whose row cannot even construct a
-    `PhotometrySession` is reported and returns False.
+    Nothing is written. A metadata query that fails is logged rather than
+    raised, so one unreadable session does not end the catalog pass.
+
+    Returns
+    -------
+    tuple of (pd.Series, list of dict), or None
+        The session's catalog row and its error entries. None for a session
+        whose Alyx row cannot even construct a `PhotometrySession`, which is
+        reported and left out of the catalog.
     """
     try:
         ps = PhotometrySession(row, one=one, load_data=False)
     except Exception as error:
         print(f"  {row['eid']}: {type(error).__name__}: {error}")
-        return False
+        return None
     try:
         ps.from_alyx()
     except Exception as error:
         ps.log_error(error)
-    ps.save_h5(SESSIONS_H5_DIR / f"{row['eid']}.h5",
-               groups=['metadata', 'errors'], mode='w')
-    return True
+    return ps.to_series(), ps.errors
 
 
-def fetch_catalog(one) -> PhotometrySessionGroup:
-    """Query Alyx for the project's sessions and return the group to build.
+def fetch_catalog(one) -> tuple[PhotometrySessionGroup, dict[str, list[dict]]]:
+    """Fetch every project session's metadata and return the group to build.
 
-    Sessions already holding an H5 file keep their stored metadata; only new
-    eids are queried. The group is then read back out of every file's
-    `metadata` group and its catalog repaired in place, so what the build
-    iterates carries the fixed brain regions rather than a copy of them.
+    Every session is fetched on every run, whatever the store already holds,
+    so the catalog and the errors are the database's as of this run. Nothing
+    is written to the store here: `start_files` does that, for the sessions
+    the run goes on to build.
 
-    The repaired regions are then written back into each file's `metadata`
-    group, so the store agrees with the catalog. TEMPFIX, with
-    `util.fix_catalog`: it goes once the upstream Alyx metadata is corrected.
-
-    The catalog is also written to `config.SESSIONS_FPATH` for the analysis
-    scripts that read it; the store's `metadata` groups remain the source, so
-    that file is a convenience, not a second source.
+    The catalog is repaired before the group is built from it, so what the
+    build iterates carries the fixed brain regions. It is also written to
+    `config.SESSIONS_FPATH` for the analysis scripts that read it.
 
     `scan_h5=False` because nothing here reads what `complete_catalog`
-    collects: `main` turns off every filter that consults it, and
-    `collect_errors` re-reads the store itself. Leaving it on opens every
-    stored file a second time to build a table that is then discarded.
+    collects: `main` turns off every filter that consults it.
+
+    Returns
+    -------
+    tuple of (PhotometrySessionGroup, dict)
+        The group over the whole catalog, no filter run, and each session's
+        metadata-fetch error entries keyed by eid.
     """
     print('Querying database...')
     sessions = one.alyx.rest('sessions', 'list', project='ibl_fibrephotometry')
     alyx = pd.DataFrame(sessions).rename(columns={'id': 'eid'})
-    stored = {path.stem for path in SESSIONS_H5_DIR.glob('*.h5')}
-    new = alyx[~alyx['eid'].isin(stored)]
-    print(f'Found {len(alyx)} sessions on Alyx, {len(new)} without stored metadata')
+    fetched = [fetch_metadata(row, one)
+               for _, row in tqdm(alyx.iterrows(), total=len(alyx),
+                                  desc='Querying Alyx')]
+    fetched = [result for result in fetched if result is not None]
+    print(f'Fetched metadata for {len(fetched)} of {len(alyx)} sessions')
 
-    written = sum(query_session(row, one)
-                  for _, row in tqdm(new.iterrows(), total=len(new),
-                                     desc='Querying Alyx'))
-    if len(new):
-        print(f'Wrote metadata for {written} of {len(new)} sessions')
-
-    group = PhotometrySessionGroup.from_h5_dir(SESSIONS_H5_DIR, one=one,
-                                               scan_h5=False)
-    group.fix_catalog()
-    # No filter has run yet, so this is the whole catalog.
-    # TEMPFIX: goes with `util.fix_catalog`.
-    written = sum(write_repaired_metadata(SESSIONS_H5_DIR / f"{row['eid']}.h5",
-                                          row)
-                  for _, row in group.sessions.iterrows())
-    print(f'Wrote repaired metadata into {written} session files')
+    catalog = rank_subject_days(pd.DataFrame([row for row, _ in fetched]))
+    # TEMPFIX: compensates for incomplete Alyx metadata, and goes once that
+    # is corrected upstream.
+    catalog = fix_catalog(catalog)
+    group = PhotometrySessionGroup.from_catalog(
+        catalog, one=one, h5_dir=SESSIONS_H5_DIR, scan_h5=False)
     group.sessions.to_parquet(SESSIONS_FPATH, index=False)
     print(f'Catalogued {len(group.sessions)} sessions in {SESSIONS_FPATH}')
-    return group
+    return group, {row['eid']: errors for row, errors in fetched}
+
+
+def start_files(sessions: pd.DataFrame, errors: dict[str, list[dict]]) -> None:
+    """Write a fresh file for each session about to be built.
+
+    Each file holds the session's metadata and the errors this run's metadata
+    fetch logged for it, and nothing an earlier run left. `build_session`
+    starts from that log and rewrites the file with its products.
+
+    Parameters
+    ----------
+    sessions : pd.DataFrame
+        One row per session to build, as `group.sessions` after the filters.
+    errors : dict
+        Metadata-fetch error entries keyed by eid, as `fetch_catalog` returns.
+    """
+    for _, row in sessions.iterrows():
+        ps = PhotometrySession(row, load_data=False)
+        ps.errors = errors[ps.eid]
+        ps.save_h5(SESSIONS_H5_DIR / f'{ps.eid}.h5',
+                   groups=['metadata', 'errors'], mode='w')
 
 
 def build_trials(ps: PhotometrySession) -> None:
@@ -255,12 +273,12 @@ def build_session(ps: PhotometrySession) -> None:
     the metadata and the errors, which have no data of their own to detect;
     the append that follows writes whatever products the four blocks built.
 
-    The error log is cleared before the blocks run. A session arrives holding
-    every entry read out of its file, and this pass rebuilds every product, so
-    the log it writes is this attempt's alone — a product that failed last run
-    and builds cleanly now leaves no entry behind.
+    The error log starts as the one in the session's file. `main` writes that
+    file fresh for every session it builds, holding what this run's metadata
+    fetch logged, so the log the build writes is the whole run's and no
+    earlier run's.
     """
-    ps.clear_errors()
+    ps.load_h5(groups=['errors'])
     build_trials(ps)
     if hasattr(ps, 'trials'):
         build_photometry(ps)
@@ -291,7 +309,7 @@ def main(argv=None) -> None:
     args = parse_args(argv)
     one = _get_default_connection()
 
-    group = fetch_catalog(one)
+    group, fetch_errors = fetch_catalog(one)
 
     # Every analysis filter is off: these are the criteria a session must clear
     # to be analysed, not to be built. The raw-photometry QC filter especially —
@@ -308,6 +326,7 @@ def main(argv=None) -> None:
     )
     print(f'  {len(group.sessions)} sessions after filtering')
 
+    start_files(group.sessions, fetch_errors)
     group.process(build_session, workers=args.workers)
 
     errors = group.collect_errors()
