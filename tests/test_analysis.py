@@ -3148,22 +3148,28 @@ class TestSubstitutableOLS:
         swapped['x'] = vals
         assert got == pytest.approx(fit_ols(formula, swapped).rsquared, abs=1e-10)
 
-    def test_design_column_substitution_replaces_only_that_column(self):
-        """A key naming an interaction design column swaps that column alone:
-        the fit matches an OLS with x, s and the replacement as three separate
-        columns, so neither main effect was rebuilt."""
+    def test_term_scoped_substitution_rebuilds_only_that_term(self):
+        """Swapping `b` within the `b:C(c)` term alone: the two interaction
+        columns become donor `b` times the focal contrast dummies, while the
+        focal `b` and `C(c)` columns stay, so the fit matches an OLS with those
+        two products written in as separate columns."""
         from iblnm.analysis import SubstitutableOLS, fit_ols
-        rng = np.random.default_rng(8)
-        df = self._frame(200, rng)
-        vals = rng.normal(0, 1, 200)
+        rng = np.random.default_rng(14)
+        n = 150
+        df = pd.DataFrame({'c': rng.choice([0.0, 6.25, 12.5], n),
+                           'b': rng.normal(0, 1, n)})
+        df['response'] = df['b'] * df['c'] + rng.normal(0, 1, n)
+        donor_b = rng.normal(0, 1, n)
 
-        got = SubstitutableOLS('response ~ x + s + x:s', df).fit(
-            substitution={'x:s': vals})
-        want = fit_ols('response ~ x + s + z', df.assign(z=vals))
+        got = SubstitutableOLS('response ~ C(c) + b + b:C(c)', df).fit(
+            substitution={'b': donor_b}, terms=['b:C(c)'])
+        want = fit_ols('response ~ C(c) + b + d1 + d2', df.assign(
+            d1=donor_b * (df['c'] == 6.25), d2=donor_b * (df['c'] == 12.5)))
 
         assert got.rsquared == pytest.approx(want.rsquared, abs=1e-10)
-        assert got.params['x'] == pytest.approx(want.params['x'], abs=1e-10)
-        assert got.params['s'] == pytest.approx(want.params['s'], abs=1e-10)
+        assert got.params['b'] == pytest.approx(want.params['b'], abs=1e-10)
+        assert got.params['b:C(c)[T.6.25]'] == pytest.approx(
+            want.params['d1'], abs=1e-10)
 
     def test_fit_ssr_matches_statsmodels(self):
         """`fit` reports statsmodels' residual sum of squares under its own
@@ -3216,15 +3222,17 @@ class TestSubstitutableOLS:
         engine = SubstitutableOLS('response ~ x + s + x:s', df)
         assert engine.r2(substitution={'x': np.ones(120)}) is None
 
-    def test_rank_deficient_design_column_substitution_returns_none(self):
-        """Writing x into the x:s column duplicates the x column, so the
-        design is rank-deficient; the design-column key returns None like any
-        other degenerate refit rather than raising out of the solver."""
+    def test_rank_deficient_term_scoped_substitution_returns_none(self):
+        """A constant s written into the x:s term alone makes that column a
+        copy of x, so the design is rank-deficient; the term-scoped swap
+        returns None like any other degenerate refit rather than raising out
+        of the solver."""
         from iblnm.analysis import SubstitutableOLS
         rng = np.random.default_rng(10)
         df = self._frame(120, rng)
         engine = SubstitutableOLS('response ~ x + s + x:s', df)
-        assert engine.r2(substitution={'x:s': df['x'].to_numpy()}) is None
+        assert engine.r2(substitution={'s': np.ones(120)},
+                         terms=['x:s']) is None
 
     def test_substituting_unknown_key_raises(self):
         """A key that names neither a design column nor a stored factor has
@@ -3238,13 +3246,14 @@ class TestSubstitutableOLS:
             engine.r2(substitution={'nonexistent': rng.normal(0, 1, 100)})
 
     def test_substituting_transform_token_raises(self):
-        """A predictor whose interaction partner is an in-formula transform is
-        not a data column, so substituting the raw predictor raises."""
+        """A predictor whose interaction partner is an in-formula transform
+        with no main-effect column of its own is neither a data column nor a
+        design column, so substituting the raw predictor raises."""
         from iblnm.analysis import SubstitutableOLS
         rng = np.random.default_rng(4)
         df = self._frame(100, rng)
         df['z'] = rng.uniform(1, 5, 100)
-        engine = SubstitutableOLS('response ~ x + np.log(z) + x:np.log(z)', df)
+        engine = SubstitutableOLS('response ~ x + x:np.log(z)', df)
         with pytest.raises(ValueError):
             engine.r2(substitution={'x': rng.normal(0, 1, 100)})
 
@@ -3461,6 +3470,29 @@ class TestPermutationNullLikelihoodRatio:
             rng=np.random.default_rng(0))
         assert nulls['x:z'] == pytest.approx(expected)
 
+    def test_swapped_names_the_donor_variables_of_a_label(self):
+        """`swapped=['b']` on the `b:C(c)` label: the donor supplies `b` alone,
+        written into the interaction columns against the focal contrast
+        dummies, and the focal `b` main effect stays — the null matches a
+        ratio hand-built from those two products."""
+        from iblnm.analysis import fit_ols, permutation_null_likelihood_ratio
+        rng = np.random.default_rng(15)
+        n = 150
+        focal = pd.DataFrame({'c': rng.choice([0.0, 6.25, 12.5], n),
+                              'b': rng.normal(0, 1, n)})
+        focal['response'] = focal['b'] * focal['c'] + rng.normal(0, 1, n)
+        donor = pd.DataFrame({'b': rng.normal(0, 1, n)})
+        hand = focal.assign(d1=donor['b'] * (focal['c'] == 6.25),
+                            d2=donor['b'] * (focal['c'] == 12.5))
+        expected = 2 * (fit_ols('response ~ C(c) + b + d1 + d2', hand).llf
+                        - fit_ols('response ~ C(c) + b', focal).llf)
+        nulls = permutation_null_likelihood_ratio(
+            focal, [donor],
+            {'b:C(c)': ('{response} ~ C(c) + b + b:C(c)',
+                        '{response} ~ C(c) + b')},
+            rng=np.random.default_rng(0), swapped=['b'])
+        assert nulls['b:C(c)'] == pytest.approx([expected])
+
     def test_reduced_fit_is_computed_once_per_label(self, monkeypatch):
         """The reduced fit ignores the donor, so it is one donor-free `loglik`
         call however many donors are scored."""
@@ -3471,10 +3503,10 @@ class TestPermutationNullLikelihoodRatio:
         donor_free = []
         real_loglik = analysis.SubstitutableOLS.loglik
 
-        def counting_loglik(self, substitution=None):
+        def counting_loglik(self, substitution=None, terms=None):
             if substitution is None:
                 donor_free.append(self)
-            return real_loglik(self, substitution)
+            return real_loglik(self, substitution, terms)
 
         monkeypatch.setattr(analysis.SubstitutableOLS, 'loglik',
                             counting_loglik)

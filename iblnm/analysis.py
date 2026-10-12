@@ -2255,14 +2255,14 @@ class SubstitutableOLS:
     Builds the numeric design once from a Wilkinson formula, then answers
     ``r2`` queries that swap one or more raw predictor columns for new arrays,
     recomputing only the design columns whose terms involve a swapped
-    variable. A key naming a
-    design column rather than a raw predictor swaps that column alone, which
-    is how an interaction is nulled without disturbing its main effects.
-    Every design column
-    is assumed to be the elementwise product of its ``':'``-joined factor
-    arrays (patsy's numeric product for continuous predictors and their
-    interactions); a term whose factor is an in-formula transform or otherwise
-    not a column of ``data`` cannot be swapped and raises on substitution.
+    variable — or only the columns of named terms, which is how an
+    interaction is nulled without disturbing its main effects. Every design
+    column is assumed to be the elementwise product of its ``':'``-joined
+    tokens (patsy's numeric product for continuous predictors, their
+    interactions and a continuous predictor's interaction with a categorical's
+    dummies); a token that is neither a column of ``data`` nor a design column
+    of its own, such as an in-formula transform with no main effect, cannot be
+    rebuilt and raises on substitution.
 
     R² matches statsmodels' ``.rsquared``: centered on the response mean when
     the design carries a constant column, and measured from zero when it does
@@ -2283,6 +2283,7 @@ class SubstitutableOLS:
         self._X = X.to_numpy(dtype=float)
         self._column_names = list(X.design_info.column_names)
         self._column_terms = [name.split(':') for name in self._column_names]
+        self._term_slices = X.design_info.term_name_slices
         # Centering is the intercept model's; without a constant column there
         # is no fitted mean to measure against, and R² runs from zero.
         self._has_intercept = any(
@@ -2298,18 +2299,22 @@ class SubstitutableOLS:
     def r2(
         self,
         substitution: dict[str, np.ndarray] | None = None,
+        terms: list[str] | None = None,
     ) -> float | None:
         """R² of the model with columns swapped.
 
         Parameters
         ----------
         substitution : dict of str to np.ndarray, optional
-            Maps a raw predictor name or a design-column name to a replacement
-            array of the full data length. A raw predictor
-            is substituted for that variable everywhere it appears, including
-            interaction columns; a design column — ``'x:s'``, say — is replaced
-            on its own, leaving the columns of its factors as they were. A key
-            that names neither raises ``ValueError``.
+            Maps a raw predictor name to a replacement array of the full data
+            length. A key that is not a column of ``data`` raises
+            ``ValueError``.
+        terms : list of str, optional
+            Formula terms (patsy's names, ``'b:C(c)'`` say) whose columns the
+            substitution is written into; the rest of the design keeps its
+            focal values, so an interaction is nulled with its main effects
+            standing. ``None`` writes each variable everywhere it appears,
+            including every interaction it enters.
 
         Returns
         -------
@@ -2317,63 +2322,76 @@ class SubstitutableOLS:
             The R², centered or not as the design's intercept decides, or
             ``None`` if the design is rank-deficient.
         """
-        solved = self._solve(substitution or {})
+        solved = self._solve(substitution or {}, terms)
         return None if solved is None else solved[2]
 
     def loglik(
         self,
         substitution: dict[str, np.ndarray] | None = None,
+        terms: list[str] | None = None,
     ) -> float | None:
         """Gaussian log-likelihood of the model with columns swapped.
 
-        ``substitution`` is as :meth:`r2`; ``None`` is returned for a
-        rank-deficient design, as there. The value is :meth:`fit`'s ``llf``
-        without building the standard errors.
+        ``substitution`` and ``terms`` are as :meth:`r2`; ``None`` is returned
+        for a rank-deficient design, as there. The value is :meth:`fit`'s
+        ``llf`` without building the standard errors.
         """
-        solved = self._solve(substitution or {})
+        solved = self._solve(substitution or {}, terms)
         if solved is None:
             return None
         resid = solved[1]
         return gaussian_loglik(float(resid @ resid), len(resid))
 
-    def _design(self, substitution: dict[str, np.ndarray]) -> np.ndarray:
+    def _design(
+        self,
+        substitution: dict[str, np.ndarray],
+        terms: list[str] | None = None,
+    ) -> np.ndarray:
         """The design matrix with `substitution` written in.
 
-        A key naming a stored factor rebuilds every column whose ':'-joined
-        terms contain it, each as the elementwise product of its factors, so
-        the swap propagates into every interaction the variable enters. A key
-        naming a design column instead writes its array into that one column
-        and leaves the rest of the design alone. Every other column keeps its
-        stored value.
+        The rebuilt columns are those of the named `terms`, or with `terms`
+        None every column whose ':'-joined tokens contain a substituted
+        variable, so the swap propagates into every interaction it enters.
+        Each is rebuilt as the elementwise product of its tokens: the
+        substituted array where one is given, else the focal data column, else
+        — for a categorical dummy such as ``C(c)[T.6.25]`` — the stored design
+        column of that name. Every other column keeps its stored value.
         """
-        columns = [key for key in substitution
-                   if key not in self._factors and key in self._column_names]
-        unplaceable = substitution.keys() - self._factors.keys() - set(columns)
+        unplaceable = substitution.keys() - self._factors.keys()
         if unplaceable:
             raise ValueError(
                 f"cannot substitute {sorted(unplaceable)!r}: "
-                "neither a data column nor a design column"
+                "not a data column"
             )
         Xm = self._X.copy()
-        for key in columns:
-            Xm[:, self._column_names.index(key)] = substitution[key]
-        for j, terms in enumerate(self._column_terms):
-            if not set(terms) & substitution.keys():
-                continue
+        if terms is None:
+            rebuilt = [j for j, tokens in enumerate(self._column_terms)
+                       if set(tokens) & substitution.keys()]
+        else:
+            rebuilt = [j for term in terms
+                       for j in np.arange(Xm.shape[1])[self._term_slices[term]]]
+        for j in rebuilt:
             column = np.ones(len(self._y))
-            for tok in terms:
+            for tok in self._column_terms[j]:
                 if tok in substitution:
                     column = column * substitution[tok]
                 elif tok in self._factors:
                     column = column * self._factors[tok]
+                elif tok in self._column_names:
+                    column = column * self._X[:, self._column_names.index(tok)]
                 else:
                     raise ValueError(
-                        f"cannot substitute term {tok!r}: not a data column"
+                        f"cannot substitute term {tok!r}: neither a data "
+                        "column nor a design column"
                     )
             Xm[:, j] = column
         return Xm
 
-    def _solve(self, substitution: dict[str, np.ndarray]):
+    def _solve(
+        self,
+        substitution: dict[str, np.ndarray],
+        terms: list[str] | None = None,
+    ):
         """Least-squares solve, or None when the design is rank-deficient.
 
         Returns
@@ -2382,7 +2400,7 @@ class SubstitutableOLS:
             ``(beta, residuals, r2, ym, Xm)``, the pieces both `r2` and `fit`
             are read from, so the two cannot answer from different arithmetic.
         """
-        ym, Xm = self._y, self._design(substitution)
+        ym, Xm = self._y, self._design(substitution, terms)
         beta, _, rank, _ = np.linalg.lstsq(Xm, ym, rcond=None)
         if rank < Xm.shape[1]:
             return None
@@ -2394,6 +2412,7 @@ class SubstitutableOLS:
     def fit(
         self,
         substitution: dict[str, np.ndarray] | None = None,
+        terms: list[str] | None = None,
     ) -> 'OLSResult | None':
         """The whole fit, for a caller that needs more than R².
 
@@ -2411,13 +2430,15 @@ class SubstitutableOLS:
         ----------
         substitution : dict of str to np.ndarray, optional
             As :meth:`r2`.
+        terms : list of str, optional
+            As :meth:`r2`.
 
         Returns
         -------
         OLSResult or None
             ``None`` if the design is rank-deficient, matching :meth:`r2`.
         """
-        solved = self._solve(substitution or {})
+        solved = self._solve(substitution or {}, terms)
         if solved is None:
             return None
         beta, resid, r2, ym, Xm = solved
@@ -2551,23 +2572,25 @@ def permutation_null_likelihood_ratio(
     response_col: str = 'response',
     *,
     rng: np.random.Generator,
+    swapped: list[str] | None = None,
 ) -> dict[str, np.ndarray]:
     """Cross-session swap null likelihood ratio for one focal recording-event.
 
-    Variable-agnostic permutation primitive. For each donor session and each
-    label, the focal frame's column of that name is swapped for the donor's
-    first ``len(focal_df)`` values for it, and the label's reference model is
-    refit via ``SubstitutableOLS`` engines built once from the focal frame —
-    one engine per distinct formula, shared by every label that names it. The
-    label's null statistic is the likelihood ratio of that swapped reference
-    over the label's reduced model (:func:`likelihood_ratio`).
+    Variable-agnostic permutation primitive. A label's terms are the ones its
+    reduced formula drops. For each donor session and each label, the design
+    columns of those terms are rebuilt in the label's reference model with the
+    donor's first ``len(focal_df)`` values for the swapped variables and the
+    focal values for every other token, categorical dummies included, and the
+    reference is refit via ``SubstitutableOLS`` engines built once from the
+    focal frame — one engine per distinct formula, shared by every label that
+    names it. The label's null statistic is the likelihood ratio of that
+    swapped reference over the label's reduced model (:func:`likelihood_ratio`).
     Every swapped fit runs on all the focal rows, the ones the observed fit
     used, so a donor holding fewer rows than the focal frame cannot cover them
-    and is not used. Substituting only the raw column makes the engine
-    recompute the predictor's interaction columns from the swapped values
-    while every other column stays at its real focal value, so the reduced
-    model remains the real baseline. The reduced fit ignores the donor
-    entirely, so it is one value per label.
+    and is not used. Every column outside the label's terms stays at its real
+    focal value, so an interaction's main effects stand and the reduced model
+    remains the real baseline. The reduced fit ignores the donor entirely, so
+    it is one value per label.
 
     Parameters
     ----------
@@ -2577,25 +2600,27 @@ def permutation_null_likelihood_ratio(
         formulas reference. Row order encodes trial order.
     donor_dfs : list[pd.DataFrame]
         Donor coded frames for the same event, one per donor session, in trial
-        order. Only the columns the ``formulas`` keys name are read, and only
-        from a donor at least as long as ``focal_df``.
+        order. Only the swapped variables' columns are read, and only from a
+        donor at least as long as ``focal_df``.
     formulas : dict[str, tuple[str, str]]
-        Maps each swapped key to its ``(reference, reduced)`` formula
-        templates, each with a ``{response}`` placeholder
-        (:func:`dropone_formulas`). A key naming a raw predictor column is
-        swapped for the donor's column of that name and propagates into every
-        interaction of its reference it enters; a key naming an interaction
-        term — ``'contrast:side'`` — is swapped for the product of the donor's
-        ``':'``-split constituent columns and replaces that design column
-        alone, leaving the focal mains standing. The swapped product is
-        near-orthogonal to those retained mains where the real product is
-        collinear with them, so an interaction's test runs conservative.
+        Maps each label to its ``(reference, reduced)`` formula templates,
+        each with a ``{response}`` placeholder (:func:`dropone_formulas`).
+        With every token swapped, an interaction term — ``'contrast:side'`` —
+        is rebuilt as the product of the donor's constituent columns beside
+        the focal mains; that product is near-orthogonal to the retained mains
+        where the real product is collinear with them, so an interaction's
+        test runs conservative.
     response_col : str
         Response column substituted into every formula template.
     rng : np.random.Generator
         Kept on the signature as the pass's reproducibility contract — the
         caller seeds one generator per session — though nothing here draws
         from it now that the null is the pool itself.
+    swapped : list[str], optional
+        Variables the donor supplies. Each label swaps the tokens of its terms
+        named here and keeps the focal values of the rest — ``['b']`` on a
+        ``b:C(c)`` label writes donor ``b`` against the focal contrast dummies.
+        ``None`` swaps every token of the label.
 
     Returns
     -------
@@ -2614,6 +2639,19 @@ def permutation_null_likelihood_ratio(
                         for formula in pair}
     }
 
+    # A label's terms are the ones its reduced model drops; its donor
+    # variables are their tokens, narrowed to `swapped` when one is named.
+    label_terms = {
+        predictor: [term for term in formula_terms(reference)
+                    if term not in formula_terms(reduced)]
+        for predictor, (reference, reduced) in formulas.items()
+    }
+    donor_tokens = {}
+    for predictor, terms in label_terms.items():
+        tokens = {token for term in terms for token in term.split(':')}
+        donor_tokens[predictor] = (tokens if swapped is None
+                                   else tokens & set(swapped))
+
     n_focal = len(focal_df)
     reduced_llf = {predictor: engines[reduced].loglik()
                    for predictor, (_, reduced) in formulas.items()}
@@ -2622,13 +2660,10 @@ def permutation_null_likelihood_ratio(
         if len(donor_df) < n_focal:
             continue
         for predictor, (reference, _) in formulas.items():
-            # One token is the donor's own column; several are its product, the
-            # donor's values for that interaction's design column.
-            donor_values = np.prod(
-                [donor_df[token].iloc[:n_focal].to_numpy()
-                 for token in predictor.split(':')], axis=0)
             reference_llf = engines[reference].loglik(
-                substitution={predictor: donor_values})
+                substitution={token: donor_df[token].iloc[:n_focal].to_numpy()
+                              for token in donor_tokens[predictor]},
+                terms=label_terms[predictor])
             if reference_llf is None or reduced_llf[predictor] is None:
                 continue
             null_ratios[predictor].append(likelihood_ratio(
