@@ -33,8 +33,8 @@ RESPONSE_MAGNITUDES_FPATH = RESPONSES_DIR / 'response_magnitudes.parquet'
 # the samples `response` was averaged over.
 # The trial-level columns follow the magnitude they were measured beside, so
 # there is no second table and no join at read time: the grouping variables the
-# response figures split on, the columns the trial selection reads, and the one
-# stored regressor. Trial-level values repeat across a session's recordings and
+# response figures split on and the columns the trial selection reads.
+# Trial-level values repeat across a session's recordings and
 # events. `signed_contrast` and `movement_time` are not carried — no persession
 # formula and no plot reads either. `side` and `choice_side` are: they are the
 # hemisphere-relative recodings of `stim_side` and `choice` that every model
@@ -45,8 +45,7 @@ RESPONSE_MAGNITUDE_COLUMNS = ['eid', 'subject', 'session_type', 'NM',
                               'event', 'trial', 'response', 'masked_fraction',
                               'contrast', 'stim_side', 'side', 'feedbackType',
                               'choice', 'choice_side', 'response_time',
-                              'reaction_time', 'probabilityLeft',
-                              'peak_velocity']
+                              'reaction_time', 'probabilityLeft']
 # How much of the response window the event masking removed, one row per
 # trial type within a cohort. Reported alongside every contrast-dependent
 # result, because masking removes fast trials and does so more often at high
@@ -794,33 +793,29 @@ ENCODING_TERMS = {
 }
 
 
-# Per-recording OLS drop-one regressors: the six main effects the response model
+# Per-recording OLS drop-one regressors: the five main effects the response model
 # below is written over, and the figure row order the main-effect drops take.
 PERSESSION_REGRESSORS = ['contrast', 'side', 'reward', 'choice_side',
-                         'log_reaction_time', 'peak_velocity']
+                         'log_reaction_time']
 
 
 # The per-session OLS response model: one Wilkinson formula with `{response}` as
 # the only placeholder, filled with the response column at fit time. It carries
-# the six PERSESSION_REGRESSORS mains and every two-way except side:reward,
+# the five PERSESSION_REGRESSORS mains and every two-way except side:reward,
 # choice_side:side and choice_side:reward — choice_side enters explicitly so its
 # own interactions are visible, but it is collinear with the side and reward
 # mains (choice_side ≈ 2·side·reward), and side:reward itself encodes choice.
 RESPONSE_MODEL_FORMULA = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + peak_velocity + contrast:side + contrast:reward'
-    ' + contrast:choice_side + contrast:log_reaction_time'
-    ' + contrast:peak_velocity + side:log_reaction_time'
-    ' + side:peak_velocity + reward:log_reaction_time'
-    ' + reward:peak_velocity + choice_side:log_reaction_time'
-    ' + choice_side:peak_velocity + log_reaction_time:peak_velocity')
+    ' + contrast:side + contrast:reward + contrast:choice_side'
+    ' + contrast:log_reaction_time + side:log_reaction_time'
+    ' + reward:log_reaction_time + choice_side:log_reaction_time')
 
-# The reference a main effect is scored against: the six PERSESSION_REGRESSORS
+# The reference a main effect is scored against: the five PERSESSION_REGRESSORS
 # and none of their interactions, so a main effect is assessed in models that
 # carry no term it is marginal to (Nelder 1977).
 RESPONSE_MAIN_EFFECTS_FORMULA = (
-    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + peak_velocity')
+    '{response} ~ contrast + side + reward + choice_side + log_reaction_time')
 
 # Drop-one labels: each names a pair of models, a reference and the reference
 # less the listed terms, whose ΔR² is the label's unique contribution. The
@@ -830,7 +825,7 @@ RESPONSE_MAIN_EFFECTS_FORMULA = (
 # label may name any reference and any set of its terms. Written out rather
 # than generated for that reason. A main-effect label drops itself from the
 # main-effects model; an interaction label drops one term from the model
-# holding all twelve, leaving its constituent mains standing.
+# holding all twelve terms, leaving its constituent mains standing.
 RESPONSE_DROPPED_TERMS = {
     'contrast': (RESPONSE_MAIN_EFFECTS_FORMULA, ['contrast']),
     'side': (RESPONSE_MAIN_EFFECTS_FORMULA, ['side']),
@@ -838,28 +833,18 @@ RESPONSE_DROPPED_TERMS = {
     'choice_side': (RESPONSE_MAIN_EFFECTS_FORMULA, ['choice_side']),
     'log_reaction_time': (RESPONSE_MAIN_EFFECTS_FORMULA,
                           ['log_reaction_time']),
-    'peak_velocity': (RESPONSE_MAIN_EFFECTS_FORMULA, ['peak_velocity']),
     'contrast:side': (RESPONSE_MODEL_FORMULA, ['contrast:side']),
     'contrast:reward': (RESPONSE_MODEL_FORMULA, ['contrast:reward']),
     'contrast:choice_side': (RESPONSE_MODEL_FORMULA,
                              ['contrast:choice_side']),
     'contrast:log_reaction_time': (RESPONSE_MODEL_FORMULA,
                                    ['contrast:log_reaction_time']),
-    'contrast:peak_velocity': (RESPONSE_MODEL_FORMULA,
-                               ['contrast:peak_velocity']),
     'side:log_reaction_time': (RESPONSE_MODEL_FORMULA,
                                ['side:log_reaction_time']),
-    'side:peak_velocity': (RESPONSE_MODEL_FORMULA, ['side:peak_velocity']),
     'reward:log_reaction_time': (RESPONSE_MODEL_FORMULA,
                                  ['reward:log_reaction_time']),
-    'reward:peak_velocity': (RESPONSE_MODEL_FORMULA,
-                             ['reward:peak_velocity']),
     'choice_side:log_reaction_time': (RESPONSE_MODEL_FORMULA,
                                       ['choice_side:log_reaction_time']),
-    'choice_side:peak_velocity': (RESPONSE_MODEL_FORMULA,
-                                  ['choice_side:peak_velocity']),
-    'log_reaction_time:peak_velocity': (RESPONSE_MODEL_FORMULA,
-                                        ['log_reaction_time:peak_velocity']),
 }
 
 

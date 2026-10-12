@@ -3093,7 +3093,7 @@ class TestSubstitutableOLS:
         """Every model the response analysis fits, on a frame shaped like a
         real recording's. The reference models' coefficients and standard
         errors reach the results table, and every model's R² reaches the
-        drop-one difference, so all twenty have to agree."""
+        drop-one difference, so all fourteen have to agree."""
         from iblnm.analysis import SubstitutableOLS, dropone_formulas, fit_ols
         from iblnm.config import RESPONSE_DROPPED_TERMS
         rng = np.random.default_rng(7)
@@ -3104,7 +3104,6 @@ class TestSubstitutableOLS:
             'reward': rng.choice([-0.5, 0.5], n),
             'choice_side': rng.choice([-0.5, 0.5], n),
             'log_reaction_time': rng.normal(0, 1, n),
-            'peak_velocity': rng.normal(0, 1, n),
         })
         df['response'] = (2 * df['contrast'] + 0.5 * df['side']
                           + 0.3 * df['contrast'] * df['side']
@@ -3112,7 +3111,7 @@ class TestSubstitutableOLS:
 
         family = dropone_formulas(RESPONSE_DROPPED_TERMS)
         templates = {template for pair in family.values() for template in pair}
-        assert len(templates) == 20
+        assert len(templates) == 14
         for name in templates:
             formula = name.format(response='response')
             got, want = SubstitutableOLS(formula, df).fit(), fit_ols(formula, df)

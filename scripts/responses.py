@@ -421,8 +421,7 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
 PERSESSION_TRIAL_CRITERIA = {
     'exclude_nogo': True,
     'min_response_time': MIN_RESPONSE_TIME,
-    'complete': ['contrast', 'stim_side', 'feedbackType', 'choice',
-                 'peak_velocity'],
+    'complete': ['contrast', 'stim_side', 'feedbackType', 'choice'],
     'bounds': {'reaction_time': ('>', 0)},
 }
 
@@ -463,8 +462,6 @@ def prepare_donor(ps) -> DonorFrame:
     """
     ps.load_trials()
     ps.extract_trial_timings()
-    ps.load_peak_velocity()
-    ps.add_trial_columns(ps.wheel_peak_velocity)
     ps.filter_trials(**PERSESSION_TRIAL_CRITERIA)
     hemisphere = next(iter(ps.hemisphere), None)
     frame = PhotometrySession.code_predictors(
@@ -546,8 +543,6 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
     """
     ps.load_trials()
     ps.extract_trial_timings()
-    ps.load_peak_velocity()
-    ps.add_trial_columns(ps.wheel_peak_velocity)
     # Terciles of this session's own reaction times, so every session yields
     # all three bins and no subject loses a cell to the binning.
     ps.add_trial_columns(

@@ -2991,10 +2991,10 @@ def _rows_matching(df, keys):
 
 
 # The drop-one labels grouped into the two classes whose ΔR² figures share a
-# y-scale: the six main effects (`PERSESSION_REGRESSORS` order) and the twelve
+# y-scale: the five main effects (`PERSESSION_REGRESSORS` order) and the seven
 # two-way interactions, in the order they are written in the config. Main-effect
 # contributions run an order of magnitude above the interactions, so one scale
-# across all eighteen flattens the interactions to a line.
+# across all twelve flattens the interactions to a line.
 DROPONE_TERM_CLASSES = {
     'main': [term for term in RESPONSE_DROPPED_TERMS
              if term in PERSESSION_REGRESSORS],
@@ -3576,7 +3576,6 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
 _DV_LABELS = {
     'reaction_time': 'Reaction time',
     'movement_time': 'Movement time',
-    'peak_velocity': 'Peak velocity',
 }
 
 

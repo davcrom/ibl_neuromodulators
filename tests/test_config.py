@@ -174,53 +174,51 @@ def _termsets(formula):
     return [frozenset(t.strip().split(':')) for t in rhs.split('+')]
 
 
-# The per-recording response model, pinned as literal data: the six mains and
+# The per-recording response model, pinned as literal data: the five mains and
 # every two-way except side:reward, choice_side:side and choice_side:reward.
 _EXPECTED_RESPONSE_MODEL = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + peak_velocity + contrast:side + contrast:reward'
-    ' + contrast:choice_side + contrast:log_reaction_time'
-    ' + contrast:peak_velocity + side:log_reaction_time'
-    ' + side:peak_velocity + reward:log_reaction_time'
-    ' + reward:peak_velocity + choice_side:log_reaction_time'
-    ' + choice_side:peak_velocity + log_reaction_time:peak_velocity')
+    ' + contrast:side + contrast:reward + contrast:choice_side'
+    ' + contrast:log_reaction_time + side:log_reaction_time'
+    ' + reward:log_reaction_time + choice_side:log_reaction_time')
 
 
 def test_response_model_formula():
     assert config.RESPONSE_MODEL_FORMULA == _EXPECTED_RESPONSE_MODEL
 
 
-def test_main_effects_formula_holds_the_six_regressors_and_no_interaction():
+def test_main_effects_formula_holds_the_five_regressors_and_no_interaction():
+    assert config.PERSESSION_REGRESSORS == [
+        'contrast', 'side', 'reward', 'choice_side', 'log_reaction_time']
     assert (config.formula_terms(config.RESPONSE_MAIN_EFFECTS_FORMULA)
             == config.PERSESSION_REGRESSORS)
 
 
 def test_response_model_structure():
     full = _termsets(config.RESPONSE_MODEL_FORMULA.format(response='response'))
-    assert len(full) == 18
-    for regressor in config.PERSESSION_REGRESSORS:   # all six mains present
+    assert len(full) == 12
+    for regressor in config.PERSESSION_REGRESSORS:   # all five mains present
         assert frozenset({regressor}) in full
     for pair in ({'side', 'reward'}, {'choice_side', 'side'},
                  {'choice_side', 'reward'}):   # collinear/choice two-ways out
         assert frozenset(pair) not in full
     for pair in ({'contrast', 'choice_side'},  # choice keeps non-task interactions
-                 {'choice_side', 'log_reaction_time'},
-                 {'choice_side', 'peak_velocity'}):
+                 {'choice_side', 'log_reaction_time'}):
         assert frozenset(pair) in full
 
 
 def test_dropped_terms_label_set():
-    """Eighteen labels: the six mains, plus one per two-way term."""
+    """Twelve labels: the five mains, plus one per two-way term."""
     terms = config.formula_terms(config.RESPONSE_MODEL_FORMULA)
     interactions = [term for term in terms if ':' in term]
-    assert len(interactions) == 12
+    assert len(interactions) == 7
     assert set(config.RESPONSE_DROPPED_TERMS) == {
         *config.PERSESSION_REGRESSORS, *interactions}
 
 
 def test_dropped_terms_per_label():
     """Every label drops itself alone: a main effect from the main-effects
-    model, an interaction from the model holding all twelve."""
+    model, an interaction from the model holding all twelve terms."""
     for label, (reference, terms) in config.RESPONSE_DROPPED_TERMS.items():
         assert terms == [label]
         assert reference == (config.RESPONSE_MAIN_EFFECTS_FORMULA
@@ -229,14 +227,14 @@ def test_dropped_terms_per_label():
 
 
 def test_a_main_effect_label_is_scored_between_interaction_free_models():
-    """`contrast` is the six main effects against the other five: neither
+    """`contrast` is the five main effects against the other four: neither
     model of the pair carries an interaction."""
     from iblnm.analysis import dropone_formulas
     reference, reduced = dropone_formulas(
         config.RESPONSE_DROPPED_TERMS)['contrast']
     assert reference == config.RESPONSE_MAIN_EFFECTS_FORMULA
     assert reduced == ('{response} ~ side + reward + choice_side'
-                       ' + log_reaction_time + peak_velocity')
+                       ' + log_reaction_time')
 
 
 def test_an_interaction_label_leaves_its_constituent_mains_standing():

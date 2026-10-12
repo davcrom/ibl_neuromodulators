@@ -1309,12 +1309,12 @@ class TestPlotOlsDroponeTargetViolin:
         assert faces == {colors.to_hex(expected)}
         plt.close(fig)
 
-    @pytest.mark.parametrize('term_class, n_terms', [('main', 6),
-                                                     ('interaction', 12)])
+    @pytest.mark.parametrize('term_class, n_terms', [('main', 5),
+                                                     ('interaction', 7)])
     def test_one_slot_per_label_of_the_class_in_order(self, term_class,
                                                       n_terms):
-        """The main-effect figure lays out six labels in
-        ``PERSESSION_REGRESSORS`` order, the interaction figure twelve, each
+        """The main-effect figure lays out five labels in
+        ``PERSESSION_REGRESSORS`` order, the interaction figure seven, each
         violin spanning the target's ``delta_r2`` rather than the adjusted
         value."""
         from matplotlib.collections import PolyCollection

@@ -7321,7 +7321,7 @@ class TestFitResponsesOlsDropone:
         assert (per_event == _drop_labels()).all()
 
     def test_every_dropped_term_carries_its_references_weight(self):
-        """Every one of the 18 rows reads a weight: each reference model's
+        """Every one of the 12 rows reads a weight: each reference model's
         design names its terms exactly as the drop-one table does, the
         interactions included."""
         ps = _measured_session(_make_session_for_persession())
@@ -7329,7 +7329,7 @@ class TestFitResponsesOlsDropone:
 
         for event in set(fits['event']):
             rows = fits[fits['event'] == event].set_index('predictor')
-            assert len(rows) == 18
+            assert len(rows) == 12
             assert (rows['n_trials'] == 120).all()
             assert rows['coef'].notna().all()
             assert rows['coef_se'].notna().all()
@@ -7373,13 +7373,12 @@ class TestFitResponsesOlsDropone:
 def _measured_session(ps):
     """``ps`` carried to where a fitting method takes over.
 
-    The steps the link function runs before it fits: the trial timings and the
-    wheel regressor onto the trials table, then every fiber x event magnitude
-    measured. No response column is joined on and no mask is computed — those
-    belong to the fit, one pair per combination.
+    The steps the link function runs before it fits: the trial timings onto
+    the trials table, then every fiber x event magnitude measured. No response
+    column is joined on and no mask is computed — those belong to the fit, one
+    pair per combination.
     """
     ps.extract_trial_timings()
-    ps.add_trial_columns(ps.wheel_peak_velocity)
     ps.extract_response_magnitudes(**_measurement())
     return ps
 
@@ -7486,7 +7485,7 @@ class TestFitRegionResponses:
         ps = _session_for_cell_fit(n_trials=1200)
         frame = _coded_cell_frame(ps).iloc[:1000]
         mains = ('response ~ contrast + side + reward + choice_side'
-                 ' + log_reaction_time + peak_velocity')
+                 ' + log_reaction_time')
 
         row = ps.fit_region_responses(
             'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
@@ -7590,7 +7589,7 @@ class TestFitRegionResponses:
                                seed=i + 1) for i in range(3)])
         frame = _coded_cell_frame(ps)
         mains = ('response ~ contrast + side + reward + choice_side'
-                 ' + log_reaction_time + peak_velocity')
+                 ' + log_reaction_time')
         rss_reduced = fit_ols(mains.replace('contrast + ', ''), frame).ssr
         expected = [
             len(frame) * np.log(rss_reduced / fit_ols(mains, frame.assign(
@@ -7623,14 +7622,14 @@ class TestFitRegionResponses:
         assert list(rows.columns) == OLS_PERSESSION_COLUMNS
 
     def test_main_effect_row_is_scored_against_the_main_effects_model(self):
-        """`contrast` is the six main effects against the five without it,
+        """`contrast` is the five main effects against the four without it,
         each fitted independently here: the ΔR², the reference R² and the
-        weight all come from that pair, none from the 18-term model."""
+        weight all come from that pair, none from the 12-term model."""
         from iblnm.analysis import adjusted_r2, fit_ols
         ps = _session_for_cell_fit()
         frame = _coded_cell_frame(ps)
         mains = ('response ~ contrast + side + reward + choice_side'
-                 ' + log_reaction_time + peak_velocity')
+                 ' + log_reaction_time')
         reference = fit_ols(mains, frame)
         reduced = fit_ols(mains.replace('contrast + ', ''), frame)
 
@@ -7643,15 +7642,15 @@ class TestFitRegionResponses:
         assert row['r2_reference'] == pytest.approx(reference.rsquared)
         assert row['r2_reference_adj'] == pytest.approx(reference.rsquared_adj)
         assert row['delta_r2_adj'] == pytest.approx(
-            adjusted_r2(reference.rsquared, len(frame), 6)
-            - adjusted_r2(reduced.rsquared, len(frame), 5))
+            adjusted_r2(reference.rsquared, len(frame), 5)
+            - adjusted_r2(reduced.rsquared, len(frame), 4))
         assert row['likelihood_ratio'] == pytest.approx(
             len(frame) * np.log(reduced.ssr / reference.ssr))
         assert row['coef'] == pytest.approx(reference.params['contrast'])
         assert row['coef_se'] == pytest.approx(reference.bse['contrast'])
 
     def test_interaction_row_is_scored_against_the_full_model(self):
-        """`contrast:reward` is the 18-term model against the 17 without it."""
+        """`contrast:reward` is the 12-term model against the 11 without it."""
         from iblnm.analysis import fit_ols
         from iblnm.config import RESPONSE_MODEL_FORMULA
         ps = _session_for_cell_fit()
@@ -7715,8 +7714,8 @@ class TestFitRegionResponses:
                 r2_reference - fit_ols(reduced, frame).rsquared)
 
     def test_each_distinct_formula_is_fitted_once_per_cell(self, monkeypatch):
-        """Eighteen labels over two references are twenty models, not
-        thirty-six: a reference is fitted once for every label naming it."""
+        """Twelve labels over two references are fourteen models, not
+        twenty-four: a reference is fitted once for every label naming it."""
         from iblnm.data import PhotometrySession
         ps = _session_for_cell_fit()
         fitted = []
@@ -7731,7 +7730,7 @@ class TestFitRegionResponses:
         ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
                                 _dropped_terms(), {})
 
-        assert len(fitted) == len(set(fitted)) == 20
+        assert len(fitted) == len(set(fitted)) == 14
 
 
 class TestFitResponses:
@@ -7825,8 +7824,6 @@ class TestModellingPass:
             # `fit_responses` reads these off the session and loads nothing.
             ps.load_trials()
             ps.extract_trial_timings()
-            ps.load_peak_velocity()
-            ps.add_trial_columns(ps.wheel_peak_velocity)
             ps.load_responses('photometry')
             ps.extract_response_magnitudes(**_measurement())
             return ps.fit_responses(**kwargs)
@@ -8244,7 +8241,7 @@ class TestGetGLMResponseFeatures:
             self._formula(), event_name='stimOnTrigger_times')
         assert isinstance(result, pd.DataFrame)
         for col in ('Intercept', 'contrast', 'side', 'reward', 'choice_side',
-                    'log_reaction_time', 'peak_velocity', 'contrast:side'):
+                    'log_reaction_time', 'contrast:side'):
             assert col in result.columns
 
     def test_stored_as_attribute(self):
@@ -8280,11 +8277,11 @@ class TestGetGLMResponseFeatures:
         assert len(result) == 6
 
     def test_persession_coefficient_count(self):
-        """Output has 19 columns (6 mains + 12 interactions + intercept)."""
+        """Output has 13 columns (5 mains + 7 interactions + intercept)."""
         group, magnitudes = _make_group_for_response_lmm()
-        result = group.get_persession_ols_features(magnitudes, 
+        result = group.get_persession_ols_features(magnitudes,
             self._formula(), event_name='stimOnTrigger_times')
-        assert result.shape[1] == 19
+        assert result.shape[1] == 13
 
 
 class TestGLMFeaturesCCA:

@@ -74,7 +74,6 @@ def _make_movement_group(n_per_cell=50, seed=0):
                                 'reaction_time': 10 ** log_rt,
                                 'movement_time': abs(rng.normal(0.3, 0.1)),
                                 'response_time': abs(rng.normal(0.8, 0.2)) + 0.1,
-                                'peak_velocity': abs(rng.normal(5.0, 2.0)),
                             })
                             trial += 1
     return _make_group(pd.DataFrame(resp_rows), pd.DataFrame(reg_rows))
@@ -311,7 +310,6 @@ class _LinkSession:
              'stim_side': ['left', 'right', 'right'], 'choice': [1, -1, 1],
              'reaction_time': [0.15, 0.30, 0.45]})
         self.trials = self._trials
-        self.wheel_peak_velocity = np.array([1.0, 2.0, 3.0])
         self.fits = pd.DataFrame({'predictor': ['contrast'],
                                   'delta_r2': [0.04]})
         self.fitted = None
@@ -520,8 +518,7 @@ class TestPrepareDonor:
                     & (trials['firstMovement_times']
                        - trials['stimOnTrigger_times'] > 0)
                     & trials[['contrast', 'stim_side',
-                              'feedbackType']].notna().all(axis=1)
-                    & ~np.isnan(ps.wheel_peak_velocity)).sum()
+                              'feedbackType']].notna().all(axis=1)).sum()
 
         criteria = dict(PERSESSION_TRIAL_CRITERIA)
         ps.add_trial_columns(ps.cell_magnitudes('DR-l', STIM_ONSET_EVENT))
@@ -540,15 +537,17 @@ class TestPrepareDonor:
         `code_predictors` codes `side`, `choice_side` and `reward` through
         `np.where`, so a blank `stim_side` or `feedbackType` comes out as the
         opposite level rather than as a blank — nothing downstream could catch
-        it. The five defective trials of the fixture are the criteria's whole
-        job: no log, no peak velocity, and the three blanks.
+        it. Four of the fixture's defective trials are the criteria's whole
+        job: no log, and the three blanks. The fifth, trial 1, lacks only a
+        peak velocity, which no response model reads, so it survives.
         """
         from scripts.responses import prepare_donor
         from tests.test_data import _donorless_session
 
         donor = prepare_donor(_donorless_session(unusable_trials=True))
 
-        assert set(donor.frame['trial']).isdisjoint(range(5))
+        assert set(donor.frame['trial']).isdisjoint({0, 2, 3, 4})
+        assert 1 in set(donor.frame['trial'])
 
     def test_donor_frame_preserves_trial_order(self):
         from scripts.responses import prepare_donor
@@ -816,8 +815,8 @@ class TestTargetPvalueTable:
     refitting and corrected within target × event × term class."""
 
     def test_qvalue_families_are_target_event_term_class(self):
-        """Two targets, one event, all eighteen labels: the q-values form four
-        families of sizes 6, 12, 6, 12, and each family's q-values are the
+        """Two targets, one event, all twelve labels: the q-values form four
+        families of sizes 5, 7, 5, 7, and each family's q-values are the
         Benjamini-Hochberg correction of that family's p-values alone."""
         from iblnm.analysis import add_fdr_qvalues
         from scripts.responses import target_pvalue_table
@@ -834,7 +833,7 @@ class TestTargetPvalueTable:
         table = target_pvalue_table(ols)
 
         families = table.groupby(['target_NM', 'term_class'], sort=False)
-        assert sorted(families.size()) == [6, 6, 12, 12]
+        assert sorted(families.size()) == [5, 5, 7, 7]
         for _, family in families:
             alone = add_fdr_qvalues(family.drop(columns='q_value'))
             assert family['q_value'].to_numpy() == pytest.approx(
@@ -846,7 +845,7 @@ class TestPlotPersessionFigures:
     handed, at the grain the caller read it in."""
 
     def _stub_frame(self):
-        """Per-recording OLS rows over all eighteen drop-one labels.
+        """Per-recording OLS rows over all twelve drop-one labels.
 
         Main-effect ΔR² runs 0.10-0.20 and interaction ΔR² 0.001-0.002, the
         order-of-magnitude gap the two shared y-scales exist for.
