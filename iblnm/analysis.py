@@ -977,6 +977,54 @@ def bootstrap_pooled_pvalue(
     return observed_stat, permutation_pvalue(observed_stat, pooled_null, alternative)
 
 
+def hierarchical_bootstrap(
+    values,
+    groups,
+    reduce: Callable[[np.ndarray, np.ndarray], float],
+    rng: np.random.Generator,
+    n_bootstrap: int = 1000,
+) -> np.ndarray:
+    """Resample a grouped statistic by drawing groups, then values within them.
+
+    One resample draws as many groups as there are, with replacement, then
+    each drawn group's values, with replacement and as many as it holds, and
+    passes them through ``reduce``. Drawn groups are relabelled 0..N-1, so a
+    group drawn twice enters the reduction as two groups. A reduction that
+    weighs groups, such as :func:`random_effects_pooled_value`, recomputes its
+    weights in every resample. Unlike :func:`bootstrap_pooled_pvalue` this
+    resamples the real data, effect included: it is an interval, not a null.
+
+    Parameters
+    ----------
+    values : 1-D array-like, shape (n_values,)
+        One value per unit (e.g. ΔR² per recording).
+    groups : 1-D array-like, shape (n_values,)
+        The group each value belongs to (e.g. its mouse); any hashable labels.
+    reduce : callable
+        ``reduce(values, groups) -> float``, applied to every resample.
+    rng : np.random.Generator
+        Source of the draws; the caller owns the seed.
+    n_bootstrap : int
+        Number of resamples.
+
+    Returns
+    -------
+    np.ndarray, shape (n_bootstrap,)
+        The reduced value of every resample.
+    """
+    values = np.asarray(values, dtype=float)
+    _, codes = np.unique(groups, return_inverse=True)
+    members = [np.flatnonzero(codes == g) for g in range(codes.max() + 1)]
+
+    def resample() -> float:
+        drawn = [members[g] for g in rng.integers(len(members), size=len(members))]
+        picks = np.concatenate([rng.choice(idx, size=len(idx)) for idx in drawn])
+        labels = np.repeat(np.arange(len(drawn)), [len(idx) for idx in drawn])
+        return reduce(values[picks], labels)
+
+    return np.array([resample() for _ in range(n_bootstrap)])
+
+
 def _weighted_squared_deviations(
     tau2: float, means: np.ndarray, variances: np.ndarray,
 ) -> float:

@@ -2704,6 +2704,45 @@ class TestBootstrapPooledPvalue:
         assert np.mean(np.array(p_values) < 0.05) <= 0.10
 
 
+class TestHierarchicalBootstrap:
+    def test_identical_values_resample_to_that_value(self):
+        """Three groups all holding 2.0: every resample, whichever groups and
+        values it draws, reduces to 2.0, so the interval has zero width."""
+        from iblnm.analysis import hierarchical_bootstrap, random_effects_pooled_value
+        resampled = hierarchical_bootstrap(
+            np.full(7, 2.0), np.repeat(['a', 'b', 'c'], [3, 2, 2]),
+            random_effects_pooled_value, rng=np.random.default_rng(0),
+            n_bootstrap=50)
+        assert resampled.shape == (50,)
+        np.testing.assert_allclose(resampled, 2.0)
+        assert np.ptp(np.percentile(resampled, [2.5, 97.5])) == pytest.approx(0)
+
+    @staticmethod
+    def _interval(group_means, seed=0):
+        """2.5th-97.5th percentile of the random-effects pooled value over five
+        groups of four values each, spread ±0.05 around ``group_means``."""
+        from iblnm.analysis import hierarchical_bootstrap, random_effects_pooled_value
+        values = np.repeat(group_means, 4) + np.tile([-0.05, -0.02, 0.02, 0.05], 5)
+        resampled = hierarchical_bootstrap(
+            values, np.repeat(np.arange(5), 4), random_effects_pooled_value,
+            rng=np.random.default_rng(seed), n_bootstrap=500)
+        return np.percentile(resampled, [2.5, 97.5])
+
+    def test_one_distant_group_widens_the_interval_over_zero(self):
+        """One group at 5 and four near zero average 1, the same as five groups
+        at 1: resampling the groups sometimes leaves the distant one out, so its
+        interval reaches zero, while the consistent groups' interval does not."""
+        low, high = self._interval([5.0, 0.0, 0.0, 0.0, 0.0])
+        assert low <= 0 <= high
+        low, high = self._interval([0.9, 0.95, 1.0, 1.05, 1.1])
+        assert low > 0
+
+    def test_fixed_seed_reproduces_the_resamples(self):
+        np.testing.assert_array_equal(
+            self._interval([5.0, 0.0, 0.0, 0.0, 0.0], seed=3),
+            self._interval([5.0, 0.0, 0.0, 0.0, 0.0], seed=3))
+
+
 class TestPauleMandelTau2:
     def test_equal_variances_give_the_closed_form(self):
         """With one sampling variance v shared by every group the weights are
