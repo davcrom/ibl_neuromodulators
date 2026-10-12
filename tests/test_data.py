@@ -7935,36 +7935,11 @@ class TestCollectFits:
                              ('e2', 'm1', 'VTA', 'r', 'VTA-DA'),
                              ('e3', 'm2', 'VTA', 'r', 'VTA-DA')], tmp_path)
 
-        ols, _ = group.collect_fits(self._fits())
+        ols = group.collect_fits(self._fits())
 
         assert list(ols.columns) == OLS_PERSESSION_COLUMNS
         assert len(ols) == 6
         assert 'p_value' not in ols.columns
-
-    def test_collect_fits_pools_each_mouse_over_its_own_sessions(self,
-                                                                 tmp_path):
-        """The per-mouse table has one row per (target_NM, event, predictor,
-        subject) in the input, counting only that mouse's sessions, and its
-        p-values are those the nulls carried on the frame give."""
-        from iblnm.data import (assemble_pvalue_table,
-                                RESPONSE_OLS_MOUSE_PVAL_COLUMNS)
-        group = _bare_group([('e1', 'm1', 'VTA', 'r', 'VTA-DA'),
-                             ('e2', 'm1', 'VTA', 'r', 'VTA-DA'),
-                             ('e3', 'm2', 'VTA', 'r', 'VTA-DA')], tmp_path)
-
-        ols, mouse = group.collect_fits(self._fits())
-
-        assert list(mouse.columns) == RESPONSE_OLS_MOUSE_PVAL_COLUMNS
-        cells = list(zip(mouse['event'], mouse['predictor'], mouse['subject']))
-        assert sorted(cells) == [('feedback_times', 'contrast', 'm1'),
-                                 ('feedback_times', 'contrast', 'm2'),
-                                 ('feedback_times', 'reward', 'm1'),
-                                 ('feedback_times', 'reward', 'm2')]
-        assert dict(zip(mouse['subject'], mouse['n_sessions']))['m1'] == 2
-        assert dict(zip(mouse['subject'], mouse['n_sessions']))['m2'] == 1
-        expected = assemble_pvalue_table(ols)
-        assert mouse['p_value'].tolist() == expected['p_value'].tolist()
-        assert mouse['q_value'].notna().all()
 
 
 class TestRecordingFilter:
@@ -8846,224 +8821,85 @@ class TestDeltaRSquared:
         assert set(deltas.index) == set(fit.slices)
 
 
-def _donor_counts(null_vectors, n_donors=1000):
-    """Donor counts keyed like ``null_vectors``, large by default so the
-    1 / (n_donors + 1) p-value floor binds only where a test asks it to."""
-    return {key: n_donors for key in null_vectors}
+class TestAssemblePvalueTable:
+    """assemble_pvalue_table — one swap test per target × event × term."""
 
-
-class TestAssembleMousePvalueTable:
-    """assemble_pvalue_table — per-mouse drop-one permutation p."""
-
-    def _observed(self, rows, null_vectors, n_donors=None):
-        """Per-session fits from (eid, subject, delta_r2) rows and their nulls.
-
-        The likelihood ratio is a hundred times the ΔR², so a null vector in
-        ΔR² units sits below both and a case's p-value is the same whichever
-        of the two is tested.
-
-        The nulls travel in the frame's own ``null`` and ``n_donors`` columns,
-        as ``PhotometrySession.fit_responses`` writes them. Keeping the
-        ``(eid, event, predictor)``-keyed dicts as the fixture input lets each
-        case name its vectors per session; a session with no vector carries an
-        empty one, which is how an unscorable cell reaches the pooling.
-        """
-        n_donors = n_donors or _donor_counts(null_vectors)
-        return pd.DataFrame(
-            [{'eid': eid, 'subject': subject, 'target_NM': 'VTA-DA',
-              'brain_region': 'VTA', 'event': 'feedback', 'predictor': 'reward',
-              'r2': 0.3, 'delta_r2': delta_r2,
-              'likelihood_ratio': 100 * delta_r2, 'n_trials': 100,
-              'null': null_vectors.get((eid, 'feedback', 'reward'),
-                                       np.empty(0)),
-              'n_donors': n_donors.get((eid, 'feedback', 'reward'), 0)}
-             for eid, subject, delta_r2 in rows]
-        )
-
-    def test_single_mouse_two_sessions_pool_by_resampling(self):
-        """Two sessions (ΔR² 0.10, 0.06) with ragged, constant null vectors pool
-        to mean 0.08; every bootstrap draw is mean(0.02, 0.01) = 0.015 < 0.08, so
-        p hits its floor 1/(n_bootstrap+1). Ragged lengths do not raise (the
-        crash this fixes)."""
-        from iblnm.data import assemble_pvalue_table
-
-        null_vectors = {
-            ('e1', 'feedback', 'reward'): np.full(3, 0.02),
-            ('e2', 'feedback', 'reward'): np.full(2, 0.01),
-        }
-        observed = self._observed([('e1', 'm1', 0.10), ('e2', 'm1', 0.06)],
-                                  null_vectors)
-
-        table = assemble_pvalue_table(
-            observed, n_bootstrap=99, random_state=0)
-
-        assert len(table) == 1
-        row = table.iloc[0]
-        assert row['mean_delta_r2'] == pytest.approx(0.08)
-        assert row['p_value'] == pytest.approx(1 / 100)
-        assert row['n_sessions'] == 2
-
-    def test_likelihood_ratio_is_tested_and_delta_r2_reported(self):
-        """The null holds swapped likelihood ratios, so the likelihood ratio
-        is what is tested against it: nulls of 1.0 sit above the ΔR² (0.10,
-        0.06) and below the likelihood ratios (10, 6), and p is at its floor.
-        The statistic column still reports the pooled ΔR²."""
-        from iblnm.data import assemble_pvalue_table
-
-        null_vectors = {
-            ('e1', 'feedback', 'reward'): np.full(3, 1.0),
-            ('e2', 'feedback', 'reward'): np.full(2, 1.0),
-        }
-        observed = self._observed([('e1', 'm1', 0.10), ('e2', 'm1', 0.06)],
-                                  null_vectors)
-
-        row = assemble_pvalue_table(
-            observed, n_bootstrap=99, random_state=0).iloc[0]
-
-        assert row['p_value'] == pytest.approx(1 / 100)
-        assert row['mean_delta_r2'] == pytest.approx(0.08)
-
-    def test_two_mice_pool_only_their_own_sessions(self):
-        """Two mice in the same cell yield two rows; each mouse's mean pools
-        only its own sessions."""
-        from iblnm.data import assemble_pvalue_table
-
-        null_vectors = {
-            ('e1', 'feedback', 'reward'): np.array([0.02, 0.01, 0.03]),
-            ('e2', 'feedback', 'reward'): np.array([0.015, 0.005, 0.02]),
-            ('e3', 'feedback', 'reward'): np.array([0.04, 0.02, 0.05]),
-        }
-        observed = self._observed([('e1', 'm1', 0.10), ('e2', 'm1', 0.06),
-                                   ('e3', 'm2', 0.20)], null_vectors)
-
-        table = assemble_pvalue_table(observed)
-
-        by_subject = table.set_index('subject')
-        assert set(by_subject.index) == {'m1', 'm2'}
-        assert by_subject.loc['m1', 'mean_delta_r2'] == pytest.approx(0.08)
-        assert by_subject.loc['m1', 'n_sessions'] == 2
-        assert by_subject.loc['m2', 'mean_delta_r2'] == pytest.approx(0.20)
-        assert by_subject.loc['m2', 'n_sessions'] == 1
-
-    def test_output_columns_match_schema(self):
-        """Output columns equal RESPONSE_OLS_MOUSE_PVAL_COLUMNS in order."""
-        from iblnm.data import (assemble_pvalue_table,
-                                RESPONSE_OLS_MOUSE_PVAL_COLUMNS)
-
-        null_vectors = {('e1', 'feedback', 'reward'): np.array([0.02, 0.01])}
-        observed = self._observed([('e1', 'm1', 0.10)], null_vectors)
-
-        table = assemble_pvalue_table(observed)
-
-        assert list(table.columns) == RESPONSE_OLS_MOUSE_PVAL_COLUMNS
-        # q_value sits between p_value and n_sessions and is left for the
-        # caller's FDR correction to fill, as at session grain.
-        assert RESPONSE_OLS_MOUSE_PVAL_COLUMNS.index('q_value') == (
-            RESPONSE_OLS_MOUSE_PVAL_COLUMNS.index('p_value') + 1)
-        assert table['q_value'].isna().all()
-
-    def test_pooled_pvalue_floor_is_the_bootstrap_draws(self):
-        """The p-value floor at this grain is the pooling bootstrap's own
-        1/(n_bootstrap+1), whatever the sessions' donor counts: a mouse pooling
-        a 500-donor and a 4-donor session reports 1/100 off 99 draws."""
-        from iblnm.data import assemble_pvalue_table
-
-        null_vectors = {
-            ('e1', 'feedback', 'reward'): np.full(99, 0.02),
-            ('e2', 'feedback', 'reward'): np.full(99, 0.01),
-        }
-        n_donors = {('e1', 'feedback', 'reward'): 500,
-                    ('e2', 'feedback', 'reward'): 4}
-        observed = self._observed([('e1', 'm1', 0.10), ('e2', 'm1', 0.06)],
-                                  null_vectors, n_donors)
-
-        table = assemble_pvalue_table(
-            observed, n_bootstrap=99, random_state=0)
-
-        assert table.iloc[0]['p_value'] == pytest.approx(1 / 100)
-
-    def test_group_with_no_null_vectors_is_skipped(self):
-        """A cell whose sessions have no null vectors produces no row; sessions
-        that do have vectors still pool."""
-        from iblnm.data import assemble_pvalue_table
-
-        null_vectors = {('e2', 'feedback', 'reward'): np.array([0.04, 0.05])}
-        observed = self._observed([('e1', 'm1', 0.10), ('e2', 'm2', 0.20)],
-                                  null_vectors)
-
-        table = assemble_pvalue_table(observed)
-
-        assert list(table['subject']) == ['m2']
-        assert table.iloc[0]['n_sessions'] == 1
-
-
-class TestAssembleTargetPvalueTable:
-    """assemble_pvalue_table(grain='target') — the pooled-median cohort test."""
-
-    def _observed(self, rows, null_vectors):
-        """Per-session fits from (eid, subject, target_NM, delta_r2) rows.
-
-        The target grain pools every recording of a cohort, so the fixture
-        varies both the subject and the target-NM, unlike the per-mouse one.
-        """
+    @staticmethod
+    def _observed(rows):
+        """Per-recording fits from (eid, subject, target_NM, predictor,
+        likelihood_ratio, null) rows, as ``PhotometrySession.fit_responses``
+        writes them. An empty ``null`` is how an unscorable recording reaches
+        the pooling."""
         return pd.DataFrame(
             [{'eid': eid, 'subject': subject, 'target_NM': target_NM,
               'brain_region': target_NM.split('-')[0], 'event': 'feedback',
-              'predictor': 'reward', 'r2': 0.3, 'delta_r2': delta_r2,
-              'likelihood_ratio': 100 * delta_r2,
-              'n_trials': 100, 'null': null_vectors[eid],
-              'n_donors': len(null_vectors[eid])}
-             for eid, subject, target_NM, delta_r2 in rows]
-        )
+              'predictor': predictor, 'r2': 0.3, 'delta_r2': lr / 100,
+              'likelihood_ratio': lr, 'n_trials': 100,
+              'null': np.asarray(null), 'n_donors': len(null)}
+             for eid, subject, target_NM, predictor, lr, null in rows])
 
-    def test_pools_every_recording_of_a_target_by_the_median(self):
-        """One row per (target_NM, event, predictor) — no subject axis — whose
-        statistic is the median ΔR² over every recording of the cohort, across
-        mice. Recordings 0.10, 0.06, 0.05 have median 0.06; their constant
-        nulls 0.02, 0.01, 0.09 make every pooled draw median 0.02, so p hits
-        its floor 1/(n_bootstrap+1)."""
+    def test_pools_likelihood_ratio_by_random_effects(self):
+        """Two mice, 50 and 3 recordings, effect only in the 50-recording
+        mouse: the cell's pooled likelihood ratio is the random-effects pooled
+        value of its recordings' likelihood ratios grouped by subject; every
+        observed value is above its whole null, so p is at its floor."""
+        from iblnm.analysis import random_effects_pooled_value
         from iblnm.data import assemble_pvalue_table
-
-        null_vectors = {'e1': np.full(3, 0.02), 'e2': np.full(2, 0.01),
-                        'e3': np.full(4, 0.09)}
+        rng = np.random.default_rng(0)
+        lrs = np.concatenate([50 + rng.random(50), 10 + rng.random(3)])
+        subjects = ['big'] * 50 + ['small'] * 3
         observed = self._observed(
-            [('e1', 'm1', 'VTA-DA', 0.10), ('e2', 'm1', 'VTA-DA', 0.06),
-             ('e3', 'm2', 'VTA-DA', 0.05)], null_vectors)
+            [(f'e{i}', subject, 'VTA-DA', 'reward', lr, rng.random(5))
+             for i, (subject, lr) in enumerate(zip(subjects, lrs))])
 
-        table = assemble_pvalue_table(observed, grain='target',
-                                      n_bootstrap=99, random_state=0)
+        table = assemble_pvalue_table(observed, n_bootstrap=99,
+                                      random_state=0)
 
-        assert len(table) == 1
         row = table.iloc[0]
-        assert row['target_NM'] == 'VTA-DA'
-        assert row['median_delta_r2'] == pytest.approx(0.06)
+        assert row['likelihood_ratio'] == pytest.approx(
+            random_effects_pooled_value(lrs, subjects))
         assert row['p_value'] == pytest.approx(1 / 100)
-        assert row['n_recordings'] == 3
-        assert 'subject' not in table.columns
+        assert (row['n_mice'], row['n_recordings']) == (2, 53)
 
-    def test_each_target_pools_only_its_own_recordings(self):
-        """Two cohorts in the same cell yield one row each, in
-        RESPONSE_OLS_TARGET_PVAL_COLUMNS order, with q_value left for the
-        caller's FDR correction to fill."""
-        from iblnm.data import (assemble_pvalue_table,
-                                RESPONSE_OLS_TARGET_PVAL_COLUMNS)
+    def test_one_row_per_target_with_term_class(self):
+        """One row per target × event × predictor, no subject axis, in
+        RESPONSE_OLS_PVAL_COLUMNS order; ``term_class`` is 'main' for a
+        PERSESSION_REGRESSORS label and 'interaction' otherwise; q_value is
+        left NaN for the caller's correction."""
+        from iblnm.data import RESPONSE_OLS_PVAL_COLUMNS, assemble_pvalue_table
+        observed = self._observed([
+            (eid, subject, target, predictor, 5.0, [1.0, 2.0])
+            for eid, subject, target in (('e1', 'm1', 'VTA-DA'),
+                                         ('e2', 'm2', 'VTA-DA'),
+                                         ('e3', 'm3', 'LC-NE'))
+            for predictor in ('reward', 'contrast:side')])
 
-        null_vectors = {'e1': np.full(3, 0.02), 'e2': np.full(2, 0.01),
-                        'e3': np.full(4, 0.03)}
-        observed = self._observed(
-            [('e1', 'm1', 'VTA-DA', 0.10), ('e2', 'm2', 'VTA-DA', 0.06),
-             ('e3', 'm3', 'LC-NE', 0.20)], null_vectors)
+        table = assemble_pvalue_table(observed, n_bootstrap=20)
 
-        table = assemble_pvalue_table(observed, grain='target')
-
-        by_target = table.set_index('target_NM')
-        assert set(by_target.index) == {'VTA-DA', 'LC-NE'}
-        assert by_target.loc['VTA-DA', 'median_delta_r2'] == pytest.approx(0.08)
-        assert by_target.loc['VTA-DA', 'n_recordings'] == 2
-        assert by_target.loc['LC-NE', 'median_delta_r2'] == pytest.approx(0.20)
-        assert by_target.loc['LC-NE', 'n_recordings'] == 1
-        assert list(table.columns) == RESPONSE_OLS_TARGET_PVAL_COLUMNS
+        assert list(table.columns) == RESPONSE_OLS_PVAL_COLUMNS
+        classes = table.set_index(['target_NM', 'predictor'])['term_class']
+        assert classes.to_dict() == {
+            ('LC-NE', 'contrast:side'): 'interaction',
+            ('LC-NE', 'reward'): 'main',
+            ('VTA-DA', 'contrast:side'): 'interaction',
+            ('VTA-DA', 'reward'): 'main'}
+        assert table.set_index(['target_NM', 'predictor']).loc[
+            ('VTA-DA', 'reward'), 'n_recordings'] == 2
         assert table['q_value'].isna().all()
+
+    def test_recordings_with_empty_null_are_dropped(self):
+        """A recording with no null is dropped from its cell; a cell left with
+        none produces no row."""
+        from iblnm.data import assemble_pvalue_table
+        observed = self._observed([
+            ('e1', 'm1', 'VTA-DA', 'reward', 5.0, []),
+            ('e2', 'm2', 'VTA-DA', 'reward', 5.0, [1.0]),
+            ('e3', 'm3', 'LC-NE', 'reward', 5.0, [])])
+
+        table = assemble_pvalue_table(observed, n_bootstrap=20)
+
+        assert list(table['target_NM']) == ['VTA-DA']
+        assert table.iloc[0]['n_recordings'] == 1
 
 
 class TestFitResponsesPermutation:

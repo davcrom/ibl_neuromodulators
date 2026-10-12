@@ -812,43 +812,33 @@ class TestPlotMaskingFigures:
 
 
 class TestTargetPvalueTable:
-    """The per-target pooled-median test the pooled display colors its median
-    bars by, derived from the stored nulls without refitting."""
+    """The per-target swap test, derived from the stored nulls without
+    refitting and corrected within target × event × term class."""
 
-    @staticmethod
-    def _ols(rows):
-        """Per-recording OLS rows from (eid, subject, target_NM, delta_r2),
-        each carrying a likelihood ratio a hundred times its ΔR² and a
-        constant null vector so its p-value is deterministic."""
-        return pd.DataFrame([
-            {'eid': eid, 'subject': subject, 'target_NM': target_NM,
-             'brain_region': target_NM.split('-')[0],
-             'event': 'stimOnTrigger_times', 'predictor': 'contrast',
-             'n_trials': 100, 'delta_r2': delta_r2, 'delta_r2_adj': delta_r2,
-             'likelihood_ratio': 100 * delta_r2,
-             'null': np.full(5, 1.0), 'n_donors': 5}
-            for eid, subject, target_NM, delta_r2 in rows
-        ])
-
-    def test_one_qvalued_row_per_target_pooling_across_mice(self):
-        """One row per (target_NM, event, predictor), its statistic the median
-        ΔR² over every recording of the cohort across mice, carrying the FDR
-        q-value the figure reads. VTA-DA pools [0.10, 0.20, 0.30] → 0.20."""
+    def test_qvalue_families_are_target_event_term_class(self):
+        """Two targets, one event, all eighteen labels: the q-values form four
+        families of sizes 6, 12, 6, 12, and each family's q-values are the
+        Benjamini-Hochberg correction of that family's p-values alone."""
+        from iblnm.analysis import add_fdr_qvalues
         from scripts.responses import target_pvalue_table
+        rng = np.random.default_rng(0)
+        ols = pd.DataFrame([
+            {'eid': f'{target}{i}', 'subject': f'{target}m{i % 2}',
+             'target_NM': target, 'brain_region': target.split('-')[0],
+             'event': 'stimOnTrigger_times', 'predictor': predictor,
+             'delta_r2': 0.01, 'likelihood_ratio': rng.chisquare(1),
+             'null': rng.chisquare(1, size=20), 'n_donors': 20}
+            for target in ('VTA-DA', 'DR-5HT') for i in range(4)
+            for predictor in RESPONSE_DROPPED_TERMS])
 
-        table = target_pvalue_table(self._ols([
-            ('e0', 'm_a', 'VTA-DA', 0.10), ('e1', 'm_a', 'VTA-DA', 0.20),
-            ('e2', 'm_b', 'VTA-DA', 0.30), ('e3', 'm_c', 'DR-5HT', 0.05),
-        ]))
+        table = target_pvalue_table(ols)
 
-        by_target = table.set_index('target_NM')
-        assert set(by_target.index) == {'VTA-DA', 'DR-5HT'}
-        assert by_target.loc['VTA-DA', 'median_delta_r2'] == pytest.approx(0.20)
-        assert by_target.loc['VTA-DA', 'n_recordings'] == 3
-        # Every observed median ratio beats the constant 1.0 null, so both cells sit
-        # at the bootstrap floor and their q-values are finite, not NaN.
-        assert by_target['q_value'].notna().all()
-        assert (by_target['q_value'] < 0.05).all()
+        families = table.groupby(['target_NM', 'term_class'], sort=False)
+        assert sorted(families.size()) == [6, 6, 12, 12]
+        for _, family in families:
+            alone = add_fdr_qvalues(family.drop(columns='q_value'))
+            assert family['q_value'].to_numpy() == pytest.approx(
+                alone['q_value'].to_numpy())
 
 
 class TestPlotPersessionFigures:
@@ -901,14 +891,13 @@ class TestPlotPersessionFigures:
         """The frame and the output directory are the whole input — no group.
         One drop-one figure per label, named for it with the interaction colon
         replaced, one per target-NM named for it, plus the single full-model R²
-        figure, all in one directory. The per-mouse table is absent here, so
-        this exercises the real figures rather than a mock."""
+        figure, all in one directory. This exercises the real figures rather
+        than a mock."""
         from scripts import responses
 
         fig_dir = tmp_path / 'persession'
         fig_dir.mkdir()
-        responses.plot_persession_figures(self._two_target_frame(), None,
-                                          fig_dir)
+        responses.plot_persession_figures(self._two_target_frame(), fig_dir)
 
         names = {p.name for p in fig_dir.glob('*.svg')}
         assert len(names) == len(RESPONSE_DROPPED_TERMS) + 2 + 1
@@ -943,13 +932,11 @@ class TestPlotPersessionFigures:
     def test_invokes_mapped_functions_and_threads_pvalues(self, tmp_path):
         """Each mode calls its dispatch-table functions — the per-term drop-one
         function once per dropped term, the per-target one once per target-NM,
-        the full-model R² function once; the per-mouse p-value table reaches
-        the drop-one calls only in ``session`` mode (subject/violin take
-        none)."""
+        the full-model R² function once; no p-value table reaches the
+        non-pooled modes."""
         import matplotlib.pyplot as plt
         from scripts import responses
         results = self._two_target_frame()
-        mouse_pvalues = pd.DataFrame({'subject': ['s0'], 'p_value': [0.01]})
 
         fig_dir = tmp_path / 'persession'
         fig_dir.mkdir()
@@ -960,28 +947,21 @@ class TestPlotPersessionFigures:
             stack.enter_context(
                 patch.dict(responses._PERSESSION_DISPLAY_FNS, mocks))
             for mode in ('session', 'subject', 'target'):
-                responses.plot_persession_figures(results, mouse_pvalues,
-                                                  fig_dir, display=mode)
+                responses.plot_persession_figures(results, fig_dir,
+                                                  display=mode)
 
         for mode, (dropone_mock, target_mock, total_r2_mock) in mocks.items():
             assert dropone_mock.call_count == len(RESPONSE_DROPPED_TERMS)
             assert target_mock.call_count == 2
             total_r2_mock.assert_called_once()
-        for fn_mock in mocks['session'][:2]:
-            assert fn_mock.call_args.kwargs['mouse_pvalues'] is mouse_pvalues
-        for mode in ('subject', 'target'):
-            assert all('mouse_pvalues' not in fn_mock.call_args.kwargs
-                       for fn_mock in mocks[mode][:2])
+            assert all('target_pvalues' not in fn_mock.call_args.kwargs
+                       for fn_mock in (dropone_mock, target_mock))
 
-    def test_pooled_mode_threads_the_target_table_and_not_the_mouse_one(
-            self, tmp_path):
+    def test_pooled_mode_threads_the_target_table(self, tmp_path):
         """``pooled`` mode colors its median bars by the per-target table, so
-        that table reaches the drop-one calls under ``target_pvalues`` and the
-        per-mouse one — which has no bearing on a figure with no mouse axis —
-        reaches nothing."""
+        that table reaches the drop-one calls under ``target_pvalues``."""
         import matplotlib.pyplot as plt
         from scripts import responses
-        mouse_pvalues = pd.DataFrame({'subject': ['s0'], 'p_value': [0.01]})
         target_pvalues = pd.DataFrame({'target_NM': ['VTA-DA'],
                                        'q_value': [0.01]})
 
@@ -991,12 +971,11 @@ class TestPlotPersessionFigures:
         with patch.dict(responses._PERSESSION_DISPLAY_FNS,
                         {'pooled': mocks}):
             responses.plot_persession_figures(
-                self._two_target_frame(), mouse_pvalues, fig_dir,
+                self._two_target_frame(), fig_dir,
                 display='pooled', target_pvalues=target_pvalues)
 
         for fn_mock in mocks[:2]:
             assert fn_mock.call_args.kwargs['target_pvalues'] is target_pvalues
-            assert 'mouse_pvalues' not in fn_mock.call_args.kwargs
 
     def test_ylim_shared_within_term_class_and_differs_between(self, tmp_path):
         """Every main-effect figure carries one range and every interaction
@@ -1018,7 +997,7 @@ class TestPlotPersessionFigures:
                         {'session': (dropone_mock,
                                      MagicMock(return_value=plt.figure()),
                                      MagicMock(return_value=plt.figure()))}):
-            responses.plot_persession_figures(results, None, fig_dir)
+            responses.plot_persession_figures(results, fig_dir)
 
         ylim_by_term = {call.kwargs['predictor']: call.kwargs['ylim']
                         for call in dropone_mock.call_args_list}
@@ -1049,7 +1028,7 @@ class TestPlotPersessionFigures:
                         {'session': (MagicMock(return_value=plt.figure()),
                                      target_mock,
                                      MagicMock(return_value=plt.figure()))}):
-            responses.plot_persession_figures(results, None, fig_dir)
+            responses.plot_persession_figures(results, fig_dir)
 
         ylim_by_target = {call.kwargs['target_nm']: call.kwargs['ylim']
                           for call in target_mock.call_args_list}
@@ -1169,30 +1148,21 @@ class TestReadResultFrames:
 
     @staticmethod
     def _write(tmp_path):
-        """The two grains the branch reads: eid-keyed, and cell-keyed."""
-        keyed = pd.DataFrame({'eid': ['eid-0', 'eid-1'],
-                              'brain_region': ['VTA-r', 'DR-l'],
-                              'value': [1.0, 2.0]})
-        unkeyed = pd.DataFrame({'subject': ['subj-0', 'subj-1'],
-                                'target_NM': ['VTA-DA', 'DR-5HT'],
-                                'predictor': ['contrast', 'contrast'],
-                                'p_value': [0.3, 0.4]})
-        paths = {}
-        for name, frame in (('ols', keyed), ('ols_mouse', unkeyed)):
-            paths[name] = tmp_path / f'{name}.parquet'
-            frame.to_parquet(paths[name], index=False)
-        return paths
+        """One eid-keyed frame, as the branch reads it."""
+        path = tmp_path / 'ols.parquet'
+        pd.DataFrame({'eid': ['eid-0', 'eid-1'],
+                      'brain_region': ['VTA-r', 'DR-l'],
+                      'value': [1.0, 2.0]}).to_parquet(path, index=False)
+        return {'ols': path}
 
-    def test_narrows_keyed_frames_and_passes_the_others_whole(self, tmp_path):
+    def test_narrows_keyed_frames(self, tmp_path):
         """A file covering a session the group's filters dropped is narrowed on
-        load; the per-mouse table, keyed by cell with no ``eid``, keeps every
-        row rather than matching nothing."""
+        load."""
         from scripts.responses import read_result_frames
         frames = read_result_frames(self._group(tmp_path),
                                     self._write(tmp_path))
 
         assert list(frames['ols']['eid']) == ['eid-0']
-        assert len(frames['ols_mouse']) == 2
 
     def test_neither_pass_runs(self, tmp_path):
         """Both passes go through ``process``; reading the cached files runs
@@ -1234,10 +1204,10 @@ class TestTwoPassRun:
                    if frames is not None]
         magnitudes = pd.concat([frames[0] for frames in returns],
                                ignore_index=True)
-        ols, mouse = group.collect_fits([frames[1] for frames in returns])
+        ols = group.collect_fits([frames[1] for frames in returns])
         unfiltered = pd.concat([frames[2] for frames in returns],
                                ignore_index=True)
-        return donors, magnitudes, ols, mouse, unfiltered
+        return donors, magnitudes, ols, unfiltered
 
     def test_donor_pool_holds_every_session(self, tmp_path):
         """Pass 1 emits no trial-level output and admits every session,
@@ -1249,7 +1219,7 @@ class TestTwoPassRun:
         """The stored table carries the rows the models were fitted on: every
         fiber x event of a session covers the same trials, and that trial count
         is the ``n_trials`` its fits report."""
-        _, magnitudes, ols, _, _ = self._run(tmp_path)
+        _, magnitudes, ols, _ = self._run(tmp_path)
 
         for eid, rows in magnitudes.groupby('eid'):
             per_cell = rows.groupby(['brain_region', 'event'])['trial'].apply(
@@ -1263,12 +1233,12 @@ class TestTwoPassRun:
         at its own grain."""
         from iblnm.config import (OLS_PERSESSION_COLUMNS,
                                   RESPONSE_MAGNITUDE_COLUMNS)
-        _, magnitudes, ols, mouse, _ = self._run(tmp_path)
+        _, magnitudes, ols, _ = self._run(tmp_path)
 
         paths = {}
         for name, frame in (('magnitudes', magnitudes[
                                 RESPONSE_MAGNITUDE_COLUMNS]),
-                            ('ols', ols), ('mouse', mouse)):
+                            ('ols', ols)):
             paths[name] = tmp_path / f'{name}.parquet'
             frame.to_parquet(paths[name], index=False)
         read = {name: pd.read_parquet(path) for name, path in paths.items()}
@@ -1280,15 +1250,13 @@ class TestTwoPassRun:
             subset=['eid', 'brain_region', 'event', 'trial']).any()
         assert not read['ols'].duplicated(
             subset=['eid', 'brain_region', 'event', 'predictor']).any()
-        assert not read['mouse'].duplicated(
-            subset=['target_NM', 'event', 'predictor', 'subject']).any()
 
     def test_ols_carries_the_whole_null_vector(self, tmp_path):
         """`null` survives the parquet round trip as an array of its own,
-        which is what makes the per-mouse pooling recomputable without
+        which is what makes the per-target pooling recomputable without
         refitting — parquet stores it as a list column. One entry per donor:
         the other session is this one's only admitted donor."""
-        _, _, ols, _, _ = self._run(tmp_path)
+        _, _, ols, _ = self._run(tmp_path)
         path = tmp_path / 'ols_persession.parquet'
         ols.to_parquet(path, index=False)
         read = pd.read_parquet(path)
@@ -1317,11 +1285,19 @@ class TestReprocessWiring:
         assert 'workers=' not in src.replace('`workers=1`', '')
         assert '--workers' not in src
 
-    def test_the_three_files_are_written_from_the_collected_frames(self):
+    def test_the_files_are_written_from_the_collected_frames(self):
         reprocess, _ = _reprocess_and_default_branches()
-        for name in ('magnitudes.to_parquet(', 'ols.to_parquet(',
-                     'ols_mouse.to_parquet('):
+        for name in ('magnitudes.to_parquet(', 'ols.to_parquet('):
             assert name in reprocess
+
+    def test_target_table_written_as_csv_on_every_run(self):
+        """The per-target test runs after the branches rejoin, unconditionally,
+        and its table is written beside the ANOVA CSV."""
+        _, default = _reprocess_and_default_branches()
+        common = default.split('# Per-session OLS drop-one', 1)[1]
+        assert '\n    target_pvalues = target_pvalue_table(ols)\n' in common
+        assert "data_dir / 'ols_persession_target.csv'" in common
+        assert 'target_pvalues.to_csv(' in common
 
     def test_empty_magnitudes_exits_nonzero(self):
         """The guard the collection pass inherited: nothing extracted means the

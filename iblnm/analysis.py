@@ -916,25 +916,24 @@ def permutation_pvalue(observed: float, null, alternative: str = 'two-sided') ->
     raise ValueError(f"Unrecognized alternative: {alternative!r}")
 
 
-# How :func:`bootstrap_pooled_pvalue` reduces a set of strata to one number —
-# both the observed values and each pooled null draw.
-BOOTSTRAP_POOLED_STATISTICS = {'mean': np.mean, 'median': np.median}
-
-
 def bootstrap_pooled_pvalue(
     observed_by_stratum,
     null_by_stratum: list[np.ndarray],
+    groups,
+    reduce: Callable[[np.ndarray, np.ndarray], float],
     rng: np.random.Generator,
     n_bootstrap: int = 1000,
     alternative: str = 'greater',
-    statistic: str = 'mean',
 ) -> tuple[float, float]:
     """Pool per-stratum nulls into a p-value by resampling one draw per stratum.
 
-    The pooled observed statistic reduces the per-stratum observed values by
-    ``statistic``. The pooled null is built by, for each of ``n_bootstrap``
-    iterations, drawing one value with replacement from every stratum's null
-    vector and reducing those draws across strata the same way. Because each
+    The pooled observed statistic is ``reduce(observed_by_stratum, groups)``.
+    The pooled null is built by, for each of ``n_bootstrap`` iterations,
+    drawing one value with replacement from every stratum's null vector and
+    passing those draws, with the same ``groups``, through ``reduce``. A
+    reduction that weighs groups, such as
+    :func:`random_effects_pooled_value`, recomputes its weights in every
+    draw, which keeps the test valid. Because each
     iteration samples independently within a stratum, the stratum null vectors
     need not share a
     length — unlike a synchronized column-wise pooling, which assumes column k
@@ -948,33 +947,33 @@ def bootstrap_pooled_pvalue(
         One observed statistic (e.g. ΔR²) per stratum.
     null_by_stratum : list of 1-D np.ndarray
         Per-stratum null vectors; lengths may differ. Each must be non-empty.
+    groups : 1-D array-like, shape (n_strata,)
+        The group each stratum belongs to (e.g. its mouse), passed to
+        ``reduce`` beside the values.
+    reduce : callable
+        ``reduce(values, groups) -> float``, applied to the observed values and
+        to every pooled null draw.
     rng : np.random.Generator
         Source of the bootstrap draws; the caller owns the seed.
     n_bootstrap : int
         Number of pooled null draws. Sets the p-value floor 1 / (n_bootstrap+1).
     alternative : {'greater', 'less', 'two-sided'}
         Tail passed through to :func:`permutation_pvalue`.
-    statistic : {'mean', 'median'}
-        How the strata are reduced, on both sides of the comparison
-        (``BOOTSTRAP_POOLED_STATISTICS``). The median is the reduction to ask
-        for when the pooled strata are many and skewed, so that a handful of
-        large values does not carry the statistic.
 
     Returns
     -------
     observed_stat : float
-        ``observed_by_stratum`` reduced by ``statistic``.
+        ``reduce(observed_by_stratum, groups)``.
     p_value : float
         Bootstrap p-value of ``observed_stat`` against the length-``n_bootstrap``
         pooled null.
     """
-    reduce = BOOTSTRAP_POOLED_STATISTICS[statistic]
-    observed_stat = float(reduce(observed_by_stratum))
+    observed_stat = float(reduce(np.asarray(observed_by_stratum), groups))
     draws = np.column_stack([
         rng.choice(null, size=n_bootstrap, replace=True)
         for null in null_by_stratum
     ])
-    pooled_null = reduce(draws, axis=1)
+    pooled_null = [reduce(draw, groups) for draw in draws]
     return observed_stat, permutation_pvalue(observed_stat, pooled_null, alternative)
 
 

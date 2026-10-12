@@ -267,4 +267,3 @@ def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
 
 def test_persession_thresholds():
     assert config.MIN_TRIALS_PERSESSION == 50
-    assert config.MIN_RECORDINGS_PERMOUSE == 3

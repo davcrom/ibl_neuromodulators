@@ -603,7 +603,8 @@ comparable between cohorts on that scale.
 
 The entry supplies the event, the measured window, whether the pre-event
 baseline is subtracted, the events past which samples are masked, and the
-ANOVA design. Its tables, its `anova_subject_means.csv` and a `config.json`
+ANOVA design. Its tables, its `anova_subject_means.csv`, the per-target
+drop-one test `ols_persession_target.csv` and a `config.json`
 holding the entry itself go to `results/responses/{window}/`; its figures to
 `figures/responses/{window}/`. Nothing compares windows, so a run leaves every
 other window's outputs untouched.
@@ -822,8 +823,8 @@ Each entry is a settled choice and the source it rests on. An entry marked
   Winkler AM, Ridgway GR, Webster MA, Smith SM, Nichols TE (2014). Permutation
   inference for the general linear model. *NeuroImage* 92:381-397.
   doi:10.1016/j.neuroimage.2014.01.060
-- **One formal test per system, and an interval beside it** (*pending*;
-  replaces the three significance grains described below). No
+- **One formal test per system, and an interval beside it** (the interval
+  is *pending*; the test is implemented, see "Significance grains" below). No
   single-session and no single-mouse significance is computed. A session
   supplies a likelihood ratio and its swapped values, and is otherwise only
   the unit the model is fitted on.
@@ -883,14 +884,13 @@ Each entry is a settled choice and the source it rests on. An entry marked
   Saravanan V, Berman GJ, Sober SJ (2020). Application of the hierarchical
   bootstrap to multi-level data in neuroscience. *Neurons, Behavior, Data
   Analysis, and Theory* 3(5):1-25. arXiv:2007.07797
-- **Correction is light and reporting is complete** (*pending*; replaces
-  `config.PERSESSION_FDR_GROUP_COLS`). The test's p-values
+- **Correction is light and reporting is complete**
+  (`config.PERSESSION_FDR_GROUP_COLS`). The test's p-values
   are corrected by the Benjamini-Hochberg false discovery rate within each
   target x event, the six main effects as one family and the twelve
   interactions as another. A family is what one figure shows and what one
   conclusion rests on: which main effects, or which interactions, matter for
-  one system at one event. The code as it stands corrects one term at a time
-  across the targets, which never corrects terms against each other. Targets are
+  one system at one event. Targets are
   not corrected against each other because they are different mice answering
   different questions, as separate experiments are. Events are not corrected
   against each other either. Across the twenty families a few false positives
@@ -919,30 +919,34 @@ Each entry is a settled choice and the source it rests on. An entry marked
 #### Significance grains
 
 Each recording stores its likelihood ratio beside its own cross-session swap
-null of it, and is not tested on its own. Two coarser grains pool those stored
-nulls by drawing one value per recording and reducing the draws the same way
-as the observed likelihood ratios (`data.assemble_pvalue_table`), so neither
-costs a refit:
+null of it, and is not tested on its own. Significance is computed at one
+grain, the target: one row per `(target_NM, event, predictor)`
+(`data.assemble_pvalue_table`, through `scripts/responses.py →
+target_pvalue_table`). The cell's observed value is
+`analysis.random_effects_pooled_value` over its recordings' likelihood ratios,
+grouped by mouse. One resample draws one swapped likelihood ratio per
+recording from that recording's stored null and pools the draws the same way,
+weights recomputed; `config.PERSESSION_N_RESAMPLES` resamples, seeded by
+`config.PERSESSION_PVAL_SEED`, give the p-value. A recording with an empty
+null drops out of its cell. No refit is needed, so the test runs on every run
+of the script, from either branch.
 
-| Grain | Cell | Statistic | What it colors |
-|---|---|---|---|
-| mouse | `(target_NM, event, predictor, subject)` | mean over that mouse's recordings | the subject mean dash (`--persession-display session`) |
-| target | `(target_NM, event, predictor)` | median over every recording of the cohort | the pooled median bar (`--persession-display pooled`) |
+`q_value` is corrected within `config.PERSESSION_FDR_GROUP_COLS`: target x
+event x `term_class`, `'main'` for a `config.PERSESSION_REGRESSORS` label and
+`'interaction'` otherwise. The table, `data.RESPONSE_OLS_PVAL_COLUMNS`, is
+written to `results/responses/{window}/ols_persession_target.csv`:
 
-Both grains are FDR-corrected within `config.PERSESSION_FDR_GROUP_COLS`. Each
-tests the pooled likelihood ratio and reports the pooled raw `delta_r2` beside
-it, while the figures plot `delta_r2_adj`, so a bar's height and the statistic
-behind its color are different quantities. The `session`, `subject` and
-`pooled` displays also color each recording's dot by a per-recording `q_value`
-the table no longer holds, so only `--persession-display target` runs until
-the figures are replaced.
+| Column | Meaning |
+|---|---|
+| `target_NM`, `event`, `predictor` | the cell |
+| `term_class` | `main` or `interaction`, the correction family within target x event |
+| `likelihood_ratio` | pooled observed likelihood ratio |
+| `p_value` | swap-test p, floored at 1 / (resamples + 1) |
+| `q_value` | Benjamini-Hochberg q within the family |
+| `n_mice`, `n_recordings` | units pooled |
 
-The target grain pools recordings, not mice: a mouse contributing ten sessions
-weighs ten times one contributing a single session, and its pooled null of
-~100-200 recordings is narrow. It asks whether these recordings encode the
-predictor, not whether mice in general do — read it as a description of the
-cohort, and use the per-mouse grain for a claim that generalizes across
-animals.
+Only `--persession-display pooled` reads the table, to color its median bars;
+the other displays draw no significance until the figures are replaced.
 
 #### Biological interpretation of the interaction terms
 

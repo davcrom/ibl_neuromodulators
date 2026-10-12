@@ -3822,7 +3822,7 @@ def plot_ols_dropone_pooled(df, title, predictor, ylim=None,
         Shared y-axis range. ``None`` autoscales to this term's data.
     target_pvalues : pd.DataFrame or None
         Per-target permutation results
-        (``data.assemble_pvalue_table(grain='target')``). When given, a target
+        (``data.assemble_pvalue_table``). When given, a target
         whose cell is not significant has its median bar grayed.
     alpha : float
         False-discovery-rate threshold; a mark keeps its color when

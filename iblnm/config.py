@@ -908,20 +908,20 @@ validate_dropped_terms(RESPONSE_DROPPED_TERMS)
 # wheel turn already underway at stimulus onset, not a response to the stimulus.
 MIN_RESPONSE_TIME = 0.05  # seconds
 
-# Per-session OLS drop-one thresholds: minimum trials for a recording to be fit,
-# and minimum recordings per mouse (per cell) for that mouse to be plotted.
+# Per-session OLS drop-one thresholds: minimum trials for a recording to be fit.
 MIN_TRIALS_PERSESSION = 50
 # Trial cap: a recording is fitted on its first selected trials up to this
 # count, so a swap donor need only be that long to cover the same stretch.
 MAX_TRIALS_PERSESSION = 1000
-MIN_RECORDINGS_PERMOUSE = 3
-# Drop-one significance: false-discovery-rate threshold on q_value, applied at
-# both grains (per-mouse mean dashes, per-session dots). A mark whose q_value is
-# at or above this alpha is drawn gray in the per-session ΔR² grid.
+# Drop-one significance: false-discovery-rate threshold on the per-target
+# q_value. A mark whose q_value is at or above this alpha is drawn gray.
 PERSESSION_SIGNIFICANCE_ALPHA = 0.05
-# Correction families for that threshold: each (event, predictor) cell of the
-# grid is its own question, so each is corrected on its own.
-PERSESSION_FDR_GROUP_COLS = ('event', 'predictor')
+# Correction families for that threshold: one family is the terms one figure
+# shows — the main effects or the interactions of one target × event.
+PERSESSION_FDR_GROUP_COLS = ('target_NM', 'event', 'term_class')
+# Resamples of the per-target swap test (and its interval); sets the p-value
+# floor 1 / (n + 1). Raise for publication.
+PERSESSION_N_RESAMPLES = 1000
 # Rng seed for the drop-one significance pass, its reproducibility contract.
 PERSESSION_PVAL_SEED = 0
 

@@ -27,9 +27,9 @@ from iblnm.config import (
     LABEL2EVENT, LENGTH_MISMATCH_THRESHOLD, LP_QC_LABELS,
     MAX_TRIALS_PERSESSION, MIN_NTRIALS, MIN_PERFORMANCE, MIN_TRIALS_PERSESSION,
     MOVEMENT_EVENTS, MOVEMENT_RESPONSE_WINDOW,
-    OLS_PERSESSION_COLUMNS, PERSESSION_FDR_GROUP_COLS,
+    OLS_PERSESSION_COLUMNS,
     PREDICTOR_TRANSFORMS,
-    PERSESSION_PVAL_SEED,
+    PERSESSION_N_RESAMPLES, PERSESSION_PVAL_SEED, PERSESSION_REGRESSORS,
     PHOTOMETRY_BANDS, PHOTOMETRY_QC_THRESHOLDS,
     POSE_MEASURES, QCVAL2NUM,
     PREPROCESSING_PIPELINES, QC_METRICS_KWARGS, QC_RAW_METRICS,
@@ -67,41 +67,12 @@ from iblnm.validation import (
     VideoLengthError, MetadataMismatch,
 )
 
-class PvalueGrain(NamedTuple):
-    """How one grain of drop-one significance pools and names its results.
-
-    A grain is a set of cell keys plus the reduction applied across the
-    recordings falling in a cell. Everything else — the bootstrap, the
-    one-sided tail, the empty ``q_value`` the caller's FDR correction fills —
-    is shared, which is why the two grains are one function.
-    """
-
-    group_keys: list[str]
-    statistic: str
-    statistic_col: str
-    count_col: str
-
-    @property
-    def columns(self) -> list[str]:
-        """The table's columns, in order: cell keys, then its statistics."""
-        return [*self.group_keys, self.statistic_col, 'p_value', 'q_value',
-                self.count_col]
-
-
-# The two coarser grains the per-recording drop-one fits pool into, each keyed
-# on the cells its rows cover. The per-mouse grain averages a mouse's own
-# sessions; the per-target grain takes the median over every recording of a
-# cohort, across its mice, so a cohort's bar is not carried by a handful of
-# large values. Both pool by bootstrap-resampling the per-recording donor null
-# ΔR² vectors the fits were scored against.
-PVALUE_TABLE_GRAINS = {
-    'mouse': PvalueGrain(['target_NM', 'event', 'predictor', 'subject'],
-                         'mean', 'mean_delta_r2', 'n_sessions'),
-    'target': PvalueGrain(['target_NM', 'event', 'predictor'],
-                          'median', 'median_delta_r2', 'n_recordings'),
-}
-RESPONSE_OLS_MOUSE_PVAL_COLUMNS = PVALUE_TABLE_GRAINS['mouse'].columns
-RESPONSE_OLS_TARGET_PVAL_COLUMNS = PVALUE_TABLE_GRAINS['target'].columns
+# The per-target drop-one table: one row per target × event × label, the only
+# grain at which significance is computed (`assemble_pvalue_table`).
+_PVALUE_CELL_KEYS = ['target_NM', 'event', 'predictor']
+RESPONSE_OLS_PVAL_COLUMNS = [*_PVALUE_CELL_KEYS, 'term_class',
+                             'likelihood_ratio', 'p_value', 'q_value',
+                             'n_mice', 'n_recordings']
 
 # One recording's magnitude rows, before the trial regressors are merged onto
 # them: the `config.RESPONSE_MAGNITUDE_COLUMNS` entries that come from the
@@ -163,27 +134,21 @@ _SESSION_DONOR_SCOPES = {
 
 def assemble_pvalue_table(
     observed: pd.DataFrame,
-    grain: str = 'mouse',
-    n_bootstrap: int = 1000,
-    random_state: int | None = 0,
+    n_bootstrap: int = PERSESSION_N_RESAMPLES,
+    random_state: int | None = PERSESSION_PVAL_SEED,
 ) -> pd.DataFrame:
-    """Pool per-recording drop-one ΔR² into a coarser permutation p-value table.
+    """Pool per-recording drop-one fits into one swap test per target cell.
 
-    Pure assembler: groups the observed drop-one frame by the grain's cell keys
-    and tests each cell's pooled likelihood ratio against its recordings'
-    donor null vectors, which hold swapped likelihood ratios, by bootstrap
-    resampling (:func:`iblnm.analysis.bootstrap_pooled_pvalue`). The statistic
-    it reports beside that p-value is the cell's pooled ΔR².
-    A cell's recordings can carry different-length null vectors — each is an
-    arbitrarily ordered donor set — so the pooling resamples one draw per
-    recording rather than aligning columns; the vectors need not share a length.
-
-    The target grain pools every recording of a cohort regardless of which
-    mouse it came from, so its p-value asks whether these recordings encode the
-    predictor, not whether mice in general do: a mouse contributing many
-    sessions weighs more than one contributing a single session, and the pooled
-    null of a hundred-odd recordings is narrow enough that small cohort medians
-    clear it.
+    Pure assembler: groups the observed drop-one frame by target × event ×
+    label and tests each cell's pooled likelihood ratio against its
+    recordings' donor null vectors, which hold swapped likelihood ratios, by
+    bootstrap resampling (:func:`iblnm.analysis.bootstrap_pooled_pvalue`).
+    Pooling is :func:`iblnm.analysis.random_effects_pooled_value` over the
+    recordings grouped by mouse, applied to the observed values and,
+    reweighted, to every null draw: a mouse contributing many recordings does
+    not carry the cell alone. A cell's recordings can carry different-length
+    null vectors — each is an arbitrarily ordered donor set — so the pooling
+    resamples one draw per recording rather than aligning columns.
 
     Parameters
     ----------
@@ -198,10 +163,6 @@ def assemble_pvalue_table(
         Each recording's null holds its whole donor pool, unresampled, so a
         pooled draw combines distinct donors across recordings and the cell's
         p-value floor is the pooling bootstrap's own 1 / (``n_bootstrap`` + 1).
-    grain : {'mouse', 'target'}
-        Which ``PVALUE_TABLE_GRAINS`` entry to assemble: the per-mouse mean over
-        a mouse's own sessions, or the per-target median over every recording of
-        a cohort.
     n_bootstrap : int
         Pooled-null draws per cell, which set the cell's p-value floor.
     random_state : int or None
@@ -210,34 +171,37 @@ def assemble_pvalue_table(
     Returns
     -------
     pd.DataFrame
-        One row per scorable cell in the grain's ``columns`` order. The
-        statistic column (``mean_delta_r2`` or ``median_delta_r2``) is the
-        pooled observed ΔR², ``p_value`` the one-sided (greater) bootstrap
-        p of the likelihood ratio pooled the same way, and the count column the number of recordings pooled. ``q_value`` is
-        present but NaN — the caller fills it with
+        ``RESPONSE_OLS_PVAL_COLUMNS``, one row per scorable cell.
+        ``likelihood_ratio`` is the pooled observed likelihood ratio,
+        ``p_value`` its one-sided (greater) swap-test p, and ``term_class``
+        'main' for a `config.PERSESSION_REGRESSORS` label, 'interaction'
+        otherwise. ``q_value`` is present but NaN — the caller fills it with
         :func:`iblnm.analysis.add_fdr_qvalues`, which chooses the correction
         families.
     """
-    spec = PVALUE_TABLE_GRAINS[grain]
     rng = np.random.default_rng(random_state)
     rows = []
-    reduce = analysis.BOOTSTRAP_POOLED_STATISTICS[spec.statistic]
-    for cell, group in observed.groupby(spec.group_keys, sort=True):
+    for cell, group in observed.groupby(_PVALUE_CELL_KEYS, sort=True):
         scorable = group[group['null'].map(np.size) > 0]
         if scorable.empty:
             continue
-        _, p_value = analysis.bootstrap_pooled_pvalue(
+        pooled, p_value = analysis.bootstrap_pooled_pvalue(
             scorable['likelihood_ratio'].to_numpy(),
-            [np.asarray(null) for null in scorable['null']], rng=rng,
-            n_bootstrap=n_bootstrap, alternative='greater',
-            statistic=spec.statistic)
+            [np.asarray(null) for null in scorable['null']],
+            scorable['subject'].to_numpy(),
+            analysis.random_effects_pooled_value, rng=rng,
+            n_bootstrap=n_bootstrap, alternative='greater')
+        predictor = cell[_PVALUE_CELL_KEYS.index('predictor')]
         rows.append({
-            **dict(zip(spec.group_keys, cell)),
-            spec.statistic_col: float(reduce(scorable['delta_r2'])),
+            **dict(zip(_PVALUE_CELL_KEYS, cell)),
+            'term_class': ('main' if predictor in PERSESSION_REGRESSORS
+                           else 'interaction'),
+            'likelihood_ratio': pooled,
             'p_value': p_value,
-            spec.count_col: len(scorable),
+            'n_mice': scorable['subject'].nunique(),
+            'n_recordings': len(scorable),
         })
-    return pd.DataFrame(rows, columns=spec.columns)
+    return pd.DataFrame(rows, columns=RESPONSE_OLS_PVAL_COLUMNS)
 
 
 # =============================================================================
@@ -4995,16 +4959,11 @@ class PhotometrySessionGroup:
                 for eid, frame in zip(self.sessions['eid'], frames)
                 if frame is not None}
 
-    def collect_fits(self, fits: list[pd.DataFrame | None],
-                     n_bootstrap: int = 1000,
-                     random_state: int = PERSESSION_PVAL_SEED,
-                     ) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """Assemble the fitting pass's returns into the population tables.
+    def collect_fits(self, fits: list[pd.DataFrame | None]) -> pd.DataFrame:
+        """Assemble the fitting pass's returns into the per-recording table.
 
-        A session fits its own rows and builds its own null, but the per-mouse
-        pooling spans sessions, so it is the group's work: this is where a
-        mouse's sessions are pooled into one p-value. No significance is
-        computed per recording.
+        No significance is computed here: the per-target test runs off this
+        table (:func:`assemble_pvalue_table`).
 
         Parameters
         ----------
@@ -5013,31 +4972,15 @@ class PhotometrySessionGroup:
             (`config.OLS_PERSESSION_COLUMNS`), in
             `self.sessions` order. `process` returns None for a session whose
             function raised; it contributes no rows.
-        n_bootstrap : int
-            Pooled-null draws per per-mouse cell, which set that grain's
-            p-value floor. Only the pooling resamples — a session's own null
-            is its whole donor pool.
-        random_state : int
-            Seed for the pooling bootstrap.
 
         Returns
         -------
-        ols : pandas.DataFrame
+        pandas.DataFrame
             `config.OLS_PERSESSION_COLUMNS`, one row per (recording, event,
             dropped predictor).
-        mouse : pandas.DataFrame
-            `RESPONSE_OLS_MOUSE_PVAL_COLUMNS`, one row per (target_NM, event,
-            predictor, subject), pooled from those rows' own `null` vectors
-            (:func:`assemble_pvalue_table`) and corrected within each
-            `config.PERSESSION_FDR_GROUP_COLS` family.
         """
-        ols = _concat_frames([fit for fit in fits if fit is not None],
-                             OLS_PERSESSION_COLUMNS)
-        mouse = analysis.add_fdr_qvalues(
-            assemble_pvalue_table(ols, n_bootstrap=n_bootstrap,
-                                  random_state=random_state),
-            group_cols=PERSESSION_FDR_GROUP_COLS)
-        return ols, mouse
+        return _concat_frames([fit for fit in fits if fit is not None],
+                              OLS_PERSESSION_COLUMNS)
 
     def filter_to_recordings(self, df: pd.DataFrame) -> pd.DataFrame:
         """Narrow a saved frame to the group's current recordings.

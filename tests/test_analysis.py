@@ -2638,56 +2638,70 @@ class TestPermutationPvalue:
 
 
 class TestBootstrapPooledPvalue:
-    def test_pools_by_resampling_one_draw_per_stratum(self):
-        """Observed statistic is the strata mean; the pooled null resamples one
-        draw per stratum. Constant strata nulls make the pooled null a single
-        value, so p is deterministic regardless of the rng."""
-        from iblnm.analysis import bootstrap_pooled_pvalue
-        observed_by_stratum = [0.10, 0.06]
-        null_by_stratum = [np.full(3, 0.02), np.full(2, 0.01)]  # ragged, constant
-        observed_stat, p_value = bootstrap_pooled_pvalue(
-            observed_by_stratum, null_by_stratum,
-            rng=np.random.default_rng(0), n_bootstrap=99, alternative='greater',
-        )
-        assert observed_stat == pytest.approx(0.08)
-        # every pooled draw = mean(0.02, 0.01) = 0.015 < 0.08, so p = 1 / (99+1)
-        assert p_value == pytest.approx(1 / 100)
+    def test_observed_value_is_the_reduction_over_values_and_groups(self):
+        """Two mice, 50 and 3 recordings, effect only in the 50-recording
+        mouse: the returned observed value is the reduction applied to the
+        observed values and their group labels directly."""
+        from iblnm.analysis import (bootstrap_pooled_pvalue,
+                                    random_effects_pooled_value)
+        rng = np.random.default_rng(1)
+        observed = np.concatenate([5 + rng.standard_normal(50),
+                                   rng.standard_normal(3)])
+        groups = ['big'] * 50 + ['small'] * 3
+        nulls = [rng.standard_normal(20) for _ in observed]
+        observed_stat, _ = bootstrap_pooled_pvalue(
+            observed, nulls, groups, random_effects_pooled_value,
+            rng=np.random.default_rng(0), n_bootstrap=50)
+        assert observed_stat == pytest.approx(
+            random_effects_pooled_value(observed, groups))
 
-    def test_ragged_strata_nulls_do_not_raise(self):
-        """Unequal-length strata nulls pool without error (the crash fixed)."""
+    def test_reduction_applies_to_each_null_draw_with_the_groups(self):
+        """Each pooled null draw goes through the same callable with the same
+        group labels: a reduction that reads the groups (mean of the group
+        means) gives a different p than the plain mean would. Constant nulls
+        make every draw equal, so p is deterministic. Group means of the nulls:
+        a → 0, b → 1, mean 0.5; plain mean 0.75. Observed 0.6 sits between."""
         from iblnm.analysis import bootstrap_pooled_pvalue
-        observed_stat, p_value = bootstrap_pooled_pvalue(
-            [0.1, 0.06], [np.array([0.02, 0.01, 0.03]), np.array([0.015, 0.005])],
-            rng=np.random.default_rng(0), n_bootstrap=100, alternative='greater',
-        )
-        assert 0.0 < p_value <= 1.0
+
+        def mean_of_group_means(values, groups):
+            return pd.Series(values).groupby(list(groups)).mean().mean()
+
+        _, p_value = bootstrap_pooled_pvalue(
+            [0.6, 0.6, 0.6, 0.6],
+            [np.zeros(3), np.ones(2), np.ones(4), np.ones(5)],
+            ['a', 'b', 'b', 'b'], mean_of_group_means,
+            rng=np.random.default_rng(0), n_bootstrap=99)
+        assert p_value == pytest.approx(1 / 100)
 
     def test_p_floor_set_by_n_bootstrap(self):
-        """When the observed statistic beats every pooled draw, p hits its floor
+        """Every observed value above its whole null: p hits its floor
         1 / (n_bootstrap + 1)."""
-        from iblnm.analysis import bootstrap_pooled_pvalue
+        from iblnm.analysis import (bootstrap_pooled_pvalue,
+                                    random_effects_pooled_value)
+        rng = np.random.default_rng(0)
         _, p_value = bootstrap_pooled_pvalue(
-            [1.0, 1.0], [np.full(4, 0.0), np.full(2, 0.0)],
-            rng=np.random.default_rng(0), n_bootstrap=999, alternative='greater',
-        )
+            np.full(6, 10.0) + rng.random(6),
+            [rng.random(n) for n in (4, 2, 7, 3, 5, 6)],
+            ['a', 'a', 'b', 'b', 'c', 'c'], random_effects_pooled_value,
+            rng=rng, n_bootstrap=999)
         assert p_value == pytest.approx(1 / 1000)
 
-    def test_median_statistic_reduces_both_sides_by_the_median(self):
-        """``statistic='median'`` takes the observed statistic and every pooled
-        draw as the median across strata rather than the mean. Three strata with
-        ΔR² 0.10, 0.06, 0.05 have median 0.06 but mean 0.07, and their constant
-        nulls 0.02, 0.01, 0.09 have median 0.02 but mean 0.04 — so both
-        reductions are visible in the returned statistic."""
-        from iblnm.analysis import bootstrap_pooled_pvalue
-        observed_stat, p_value = bootstrap_pooled_pvalue(
-            [0.10, 0.06, 0.05],
-            [np.full(3, 0.02), np.full(2, 0.01), np.full(4, 0.09)],
-            rng=np.random.default_rng(0), n_bootstrap=99,
-            alternative='greater', statistic='median',
-        )
-        assert observed_stat == pytest.approx(0.06)
-        # every pooled draw is median(0.02, 0.01, 0.09) = 0.02 < 0.06
-        assert p_value == pytest.approx(1 / 100)
+    def test_p_roughly_uniform_when_observed_drawn_from_own_null(self):
+        """Observed values drawn from their own nulls: p falls below 0.05 in
+        no more than ~10% of 200 seeds."""
+        from iblnm.analysis import (bootstrap_pooled_pvalue,
+                                    random_effects_pooled_value)
+        groups = np.repeat(['a', 'b', 'c', 'd'], [5, 3, 4, 2])
+        p_values = []
+        for seed in range(200):
+            rng = np.random.default_rng(seed)
+            nulls = [rng.chisquare(1, size=30) for _ in groups]
+            observed = [rng.choice(null) for null in nulls]
+            _, p_value = bootstrap_pooled_pvalue(
+                observed, nulls, groups, random_effects_pooled_value,
+                rng=rng, n_bootstrap=200)
+            p_values.append(p_value)
+        assert np.mean(np.array(p_values) < 0.05) <= 0.10
 
 
 class TestPauleMandelTau2:

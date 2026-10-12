@@ -46,7 +46,8 @@ from iblnm.config import (
     MASKING_DIAGNOSTIC_GROUP_COLS,
     MASKING_DIAGNOSTIC_STATISTICS,
     RESPONSE_EVENTS, RESPONSES, FIGURE_DPI, RESPONSE_DROPPED_TERMS, TRACE_INSET_TARGETNMS,
-    MIN_RESPONSE_TIME, PERSESSION_FDR_GROUP_COLS, PERSESSION_PVAL_SEED,
+    MIN_RESPONSE_TIME, PERSESSION_FDR_GROUP_COLS, PERSESSION_N_RESAMPLES,
+    PERSESSION_PVAL_SEED,
 )
 from iblnm import task
 from iblnm.data import (assemble_pvalue_table, DonorFrame, PhotometrySession,
@@ -675,10 +676,9 @@ def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     """Pool the per-recording fits into the per-target permutation test.
 
     Derived from the stored per-recording null vectors, so it costs a bootstrap
-    rather than a refit and is computed at plot time instead of being cached
-    beside the fits. The pooling takes every recording of a cohort, across its
-    mice: the question it answers is whether these recordings encode the
-    predictor, not whether mice in general do.
+    rather than a refit and is computed on every run instead of being cached
+    beside the fits. Each mouse enters the pooled value with a random-effects
+    weight, so the test asks whether the target's mice encode the term.
 
     Parameters
     ----------
@@ -689,12 +689,13 @@ def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        ``data.RESPONSE_OLS_TARGET_PVAL_COLUMNS``, one row per (target_NM,
-        event, predictor), ``q_value`` corrected within the same
-        ``config.PERSESSION_FDR_GROUP_COLS`` families as the finer grains.
+        ``data.RESPONSE_OLS_PVAL_COLUMNS``, one row per (target_NM, event,
+        predictor), ``q_value`` corrected within each
+        ``config.PERSESSION_FDR_GROUP_COLS`` family: one target × event × term
+        class, the terms one figure shows.
     """
     return add_fdr_qvalues(
-        assemble_pvalue_table(ols, grain='target',
+        assemble_pvalue_table(ols, n_bootstrap=PERSESSION_N_RESAMPLES,
                               random_state=PERSESSION_PVAL_SEED),
         group_cols=PERSESSION_FDR_GROUP_COLS)
 
@@ -732,8 +733,7 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     return low - pad, high + pad
 
 
-def plot_persession_figures(results: pd.DataFrame,
-                            mouse_pvalues: pd.DataFrame | None, figures_dir,
+def plot_persession_figures(results: pd.DataFrame, figures_dir,
                             display: str = 'session',
                             target_pvalues: pd.DataFrame | None = None) -> None:
     """Save drop-one ΔR² figures per dropped term and per target-NM, plus R².
@@ -760,13 +760,7 @@ def plot_persession_figures(results: pd.DataFrame,
     results : pandas.DataFrame
         The merged per-recording OLS frame
         (``config.OLS_PERSESSION_COLUMNS``), one row per recording x event x
-        dropped predictor. It carries each recording's own q-value, so the
-        ``session`` and ``pooled`` mode figures color their dots from it
-        directly.
-    mouse_pvalues : pandas.DataFrame or None
-        The per-mouse p-value table, the grain that colors the subject mean
-        dashes. Read in ``session`` mode alone; the other modes take none, so
-        None is fine there.
+        dropped predictor.
     figures_dir : Path
         Output directory for the SVG figures.
     display : {'session', 'subject', 'target', 'pooled'}
@@ -776,13 +770,10 @@ def plot_persession_figures(results: pd.DataFrame,
         colors the pooled median bars. Read in ``pooled`` mode alone.
     """
     dropone_fn, target_fn, total_r2_fn = _PERSESSION_DISPLAY_FNS[display]
-    # Each mode's drop-one figures read the one significance grain their
-    # summary mark is drawn at, and the modes that summarize without a test
-    # read none.
-    dropone_kwargs = {
-        'session': {'mouse_pvalues': mouse_pvalues},
-        'pooled': {'target_pvalues': target_pvalues},
-    }.get(display, {})
+    # Only the pooled mode draws a mark at the target grain significance is
+    # computed at; the other modes read no table.
+    dropone_kwargs = ({'target_pvalues': target_pvalues}
+                      if display == 'pooled' else {})
 
     for terms in DROPONE_TERM_CLASSES.values():
         ylim = dropone_ylim(results, terms)
@@ -827,7 +818,6 @@ def plot_persession_figures(results: pd.DataFrame,
 RESULT_FPATHS = {
     'magnitudes': 'response_magnitudes.parquet',
     'ols': 'ols_persession.parquet',
-    'ols_mouse': 'ols_persession_mouse.parquet',
     # Cached like the rest, because the frame it is reduced from is the
     # unfiltered one only the fitting pass holds.
     'masking_diagnostics': 'masking_diagnostics.parquet',
@@ -892,8 +882,7 @@ def read_result_frames(group, paths: dict) -> dict[str, pd.DataFrame]:
     these files over whatever sessions it analysed, and this run's own filters
     decide which of those rows are in scope.
     :meth:`PhotometrySessionGroup.filter_to_recordings` does the narrowing at
-    whichever grain each frame is keyed on, so the per-mouse table — keyed by
-    cell, with no ``eid`` — comes back whole.
+    whichever grain each frame is keyed on.
 
     Parameters
     ----------
@@ -1010,16 +999,12 @@ if __name__ == '__main__':
                            if factor not in RESPONSE_MAGNITUDE_COLUMNS]
         magnitudes = magnitudes[RESPONSE_MAGNITUDE_COLUMNS + derived_factors]
 
-        # The per-mouse pooling spans sessions, so it happens here rather than
-        # in either pass.
-        ols, ols_mouse = group.collect_fits([frames[1] for frames in returns])
+        ols = group.collect_fits([frames[1] for frames in returns])
 
         magnitudes.to_parquet(paths['magnitudes'], index=False)
         ols.to_parquet(paths['ols'], index=False)
-        ols_mouse.to_parquet(paths['ols_mouse'], index=False)
         print(f"Saved response magnitudes to {paths['magnitudes']}")
-        print(f"Saved per-recording OLS results to {paths['ols']} "
-              f"and per-mouse p-values to {paths['ols_mouse']}")
+        print(f"Saved per-recording OLS results to {paths['ols']}")
 
         # --- Masking diagnostics: how much window each trial type kept ---
         # From the third frame, the one no mask was applied to: the trials the
@@ -1050,7 +1035,7 @@ if __name__ == '__main__':
 
         frames = read_result_frames(group, paths)
         magnitudes = frames['magnitudes']
-        ols, ols_mouse = frames['ols'], frames['ols_mouse']
+        ols = frames['ols']
         diagnostics = frames['masking_diagnostics']
 
     # =====================================================================
@@ -1112,13 +1097,16 @@ if __name__ == '__main__':
     # =====================================================================
     # Per-session OLS drop-one
     # =====================================================================
+    # The per-target test is a bootstrap over the stored nulls rather than a
+    # refit, so it runs here on every run instead of being cached with the fits.
+    print("\nRunning the per-target drop-one swap test...")
+    target_pvalues = target_pvalue_table(ols)
+    target_pvalues_path = data_dir / 'ols_persession_target.csv'
+    target_pvalues.to_csv(target_pvalues_path, index=False)
+    print(f"  Per-target p-values saved to {target_pvalues_path}")
+
     print("\nGenerating per-session OLS drop-one figure...")
-    # The pooled display is the only one colored at target grain, and that test
-    # is a bootstrap over the stored nulls rather than a refit, so it is run
-    # here for the figures that read it instead of cached with the fits.
-    target_pvalues = (target_pvalue_table(ols)
-                      if args.persession_display == 'pooled' else None)
-    plot_persession_figures(ols, ols_mouse, fig_dirs['persession'],
+    plot_persession_figures(ols, fig_dirs['persession'],
                             display=args.persession_display,
                             target_pvalues=target_pvalues)
     print(f"Per-session OLS figures saved to {fig_dirs['persession']}")
