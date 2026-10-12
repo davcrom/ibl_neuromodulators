@@ -746,6 +746,183 @@ reads the donor session's columns of those names, so it must be an exact
 regressor name. A biological name belongs in a display lookup, not in this
 dict.
 
+#### Statistical design decisions
+
+Each entry is a settled choice and the source it rests on. An entry marked
+*pending* is decided but not yet in the code; the changes are specified in
+`specs/dropone-system-inference.md`.
+
+- **ΔR² is a unique contribution.** A label's drop-one ΔR² is the variance no
+  other term in the model can explain, what Darlington (1968) called a
+  regressor's "usefulness" (Grömping 2007, section 1). Variance two correlated
+  regressors could each explain appears in neither drop, so the values do not
+  sum to the model's R². Significance is compared across regressors; relative
+  magnitude is not, because regressors differ in how much of their variation is
+  shared.
+  Grömping U (2007). Estimators of relative importance in linear regression
+  based on variance decomposition. *The American Statistician* 61:139-147.
+  doi:10.1198/000313007X188252
+- **Main effects are scored against a main-effects-only model** (*pending*,
+  `specs/dropone-system-inference.md`). A main effect is assessed in
+  models that carry none of its interactions, and an interaction in models
+  that carry both of its parent main effects: the marginality principle. This
+  replaces the main-effect labels described above, which drop a main effect
+  together with its interactions.
+  Nelder JA (1977). A reformulation of linear models. *Journal of the Royal
+  Statistical Society, Series A* 140:48-77. doi:10.2307/2344517
+- **Every estimable two-way interaction stays in the full model.** An
+  interaction left out does not lose its variance; the interactions correlated
+  with it absorb it. Each interaction is therefore scored against the model
+  holding all twelve, whether or not it carries a hypothesis. The twelve are
+  the complete set: the three absent products repeat terms already present,
+  because `choice_side` equals `side` times `reward` on go trials. No source
+  cited; this is omitted-variable bias as any regression text states it.
+- **The p-value comes from the cross-session swap null, never from a
+  formula.** The F and likelihood-ratio tests read a p-value off a reference
+  distribution that assumes independent trials. Trials within a session are
+  not independent: the calcium signal and the behavior both drift slowly, and
+  two slowly drifting series correlate by chance far more often than the
+  formula allows, so its p-values run small. The swap null replaces a
+  regressor with the same regressor from another session, which keeps its
+  trial-to-trial structure and removes only its relation to this session's
+  signal. Harris evaluates ten candidate remedies on simulated data and finds
+  two that hold the false-positive rate, both built on whole sessions as the
+  exchanged unit.
+  Donors are sessions of other mice only, never the focal session's own mouse
+  (`donor_scope='exclude_subject'`). Chance then means the same thing for
+  every session: a pattern common to other mice's sessions. Allowing a mouse's
+  own sessions would define chance partly by its own habits for a mouse with a
+  hundred sessions and hardly at all for one with three. Same-mouse donors
+  alone would be the stricter control, but a three-session mouse has two. The
+  limit is that a session pattern particular to one mouse, shared by its
+  behavior and its signal, is not removed and can count as an effect.
+  The observed fit and every swapped fit use the same trials of the focal
+  session (*pending*). A session is analyzed on its first
+  1000 trials at most, and its donors are the other-mouse sessions holding at
+  least as many trials as that analyzed stretch, each contributing its first
+  trials of the same count. The code as it stands instead cuts the focal
+  session to a shorter donor's length for the swapped fit alone, so chance is
+  measured on fewer trials, and on an earlier part of the session, than the
+  observed value is. The cap shortens about 8% of sessions and removes about
+  1% of trials, and leaves every session roughly 40 donors or more. That is
+  enough because a session's donors supply only its chance level and the
+  values the system-level resampling picks from; the test's resolution is set
+  by the number of resamples, not by the donor count.
+  Harris KD (2020). Nonsense correlations in neuroscience. *bioRxiv*.
+  doi:10.1101/2020.11.29.402719
+- **The tested statistic is the likelihood ratio; ΔR² is the reported effect
+  size** (*pending*). For least squares the likelihood ratio
+  of the full model over the reduced one is n · log(RSS reduced / RSS full),
+  with n the trial count and RSS the residual sum of squares. Within one
+  recording it ranks the null draws exactly as ΔR² and F do, so a recording's
+  p-value does not depend on the choice. Across recordings it does: under no
+  effect ΔR² is larger and more scattered in a short or noisy session, while
+  the likelihood ratio has about the same distribution in every session.
+  Adjusted R² removes the first of those, the raised chance level, and not the
+  second. A statistic whose null distribution does not depend on such
+  session-specific quantities is called pivotal, and Winkler et al. recommend
+  one for permutation tests. Likelihood ratios from independent sessions also
+  add, the sum being the likelihood ratio for the term across those sessions
+  with a separate coefficient in each. ΔR² stays the plotted quantity because
+  it states how much variance a term explains, which the likelihood ratio does
+  not.
+  Winkler AM, Ridgway GR, Webster MA, Smith SM, Nichols TE (2014). Permutation
+  inference for the general linear model. *NeuroImage* 92:381-397.
+  doi:10.1016/j.neuroimage.2014.01.060
+- **One formal test per system, and an interval beside it** (*pending*;
+  replaces the three significance grains described below). No
+  single-session and no single-mouse significance is computed. A session
+  supplies a likelihood ratio and its swapped values, and is otherwise only
+  the unit the model is fitted on.
+
+  Both parts describe one number per target x event x term: the sessions'
+  values pooled across mice by random-effects meta-analysis, with a mouse in
+  the place of a study. Each mouse's mean over its sessions is weighted by
+  1 / (v + tau2), where v is the variance of that mean and tau2 the variance
+  between mice. A mouse with more sessions has a smaller v and so counts for
+  more, but never for more than 1 / tau2, so no mouse dominates once mice
+  differ. With tau2 at zero the weights follow session count; with tau2 large
+  every mouse counts the same. tau2 is estimated by the Paule-Mandel method,
+  one of
+  the two that the Cochrane Handbook and Veroniki et al. recommend over the
+  original DerSimonian-Laird formula. The other, restricted maximum
+  likelihood, gave the same pooled values on simulated data shaped like these
+  cohorts but failed to converge in up to 0.8% of datasets with five or six
+  mice, and it assumes normally distributed mouse values. Only
+  the pooled value is taken from the method; its formula-based p-value and
+  interval are not used, which is where its documented weakness with few
+  studies lies. What remains of that weakness is that tau2, and so the
+  weights, are imprecise with five to nine mice.
+
+  v departs from the textbook in one respect. Meta-analysis takes each study's
+  variance from that study's own data. Here v is the session variance pooled
+  over all of a target's mice, each session measured from its own mouse's
+  mean, divided by that mouse's session count. The assumption is that sessions
+  vary by about the same amount within every mouse of a target. The reason is
+  that mice enter with as few as three sessions, and a variance from three
+  values is not an estimate: three sessions that happen to agree would make
+  that mouse look more certain than one with fifty, and a bootstrap resample
+  that draws one session three times gives a variance of zero and an infinite
+  weight. With the pooled variance a mouse's certainty depends on its session
+  count alone.
+
+  | | Test | Interval |
+  |---|---|---|
+  | Says | these sessions carry the term beyond chance | how far the effect size moves under another draw of mice and sessions |
+  | Pooled over | the likelihood ratios | delta-R2, unadjusted, as plotted |
+  | Resampled | one swapped value per session | the real data: mice with replacement, then each drawn mouse's sessions with replacement |
+  | Read off | p-value: fraction of resamples at or above the observed pooled value | the middle 95% of the resampled pooled values |
+
+  The pooling, weights included, is recomputed in every resample of either
+  kind. The swap resampling is a null distribution. The hierarchical bootstrap
+  is not: it holds the real data, effect included. Consistency across mice is
+  therefore shown and not tested, by the interval and by one dot per mouse.
+  The interval is somewhat narrow with few animals.
+
+  The figure for one target x event x term is a violin over sessions, one dot
+  per mouse, a marker at the pooled value colored by the test, and the
+  interval.
+  DerSimonian R, Laird N (1986). Meta-analysis in clinical trials. *Controlled
+  Clinical Trials* 7:177-188.
+  Veroniki AA, Jackson D, Viechtbauer W, et al. (2016). Methods to estimate the
+  between-study variance and its uncertainty in meta-analysis. *Research
+  Synthesis Methods* 7:55-79. doi:10.1002/jrsm.1164
+  Saravanan V, Berman GJ, Sober SJ (2020). Application of the hierarchical
+  bootstrap to multi-level data in neuroscience. *Neurons, Behavior, Data
+  Analysis, and Theory* 3(5):1-25. arXiv:2007.07797
+- **Correction is light and reporting is complete** (*pending*; replaces
+  `config.PERSESSION_FDR_GROUP_COLS`). The test's p-values
+  are corrected by the Benjamini-Hochberg false discovery rate within each
+  target x event, the six main effects as one family and the twelve
+  interactions as another. A family is what one figure shows and what one
+  conclusion rests on: which main effects, or which interactions, matter for
+  one system at one event. The code as it stands corrects one term at a time
+  across the targets, which never corrects terms against each other. Targets are
+  not corrected against each other because they are different mice answering
+  different questions, as separate experiments are. Events are not corrected
+  against each other either. Across the twenty families a few false positives
+  are therefore expected among the 180 tests, and nothing here controls their
+  number. What makes that acceptable is that every test is reported, passed or
+  not, with its exact p-value, its corrected value and its effect size, so a
+  small effect at p = 0.03 is visible as such. The family was fixed before any
+  result was seen. The smallest reportable p-value is 1 / (resamples + 1).
+  Benjamini Y, Hochberg Y (1995). Controlling the false discovery rate: a
+  practical and powerful approach to multiple testing. *Journal of the Royal
+  Statistical Society, Series B* 57:289-300.
+- **Single-term models are a check held in reserve, not run.** A term that is
+  not significant may contribute nothing, or its contribution may be shared
+  with a correlated term and so appear in neither drop. The two are told apart
+  by fitting the term without its competitors: for a main effect, the R² of a
+  model holding that regressor alone; for an interaction, the R² gained by
+  adding that one interaction to the main-effects-only model. A term that
+  explains variance there but not in its drop is shared, not absent. Run it
+  for a term whose absence is itself a claim, `side` and `choice_side` first,
+  since they overlap most. The value is not a strict upper bound, and it
+  credits the term with whatever its correlates explain, which is why it is
+  not the reported measure. Grömping (2007, section 3.1) gives the algebra: a
+  regressor alone in the model captures its unique variance and the whole of
+  the variance it shares.
+
 #### Significance grains
 
 Each recording's delta-R2 is scored against its own cross-session swap null.
