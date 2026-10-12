@@ -219,6 +219,39 @@ def compute_response_magnitude(response, tpts, window):
     return np.nanmean(response[..., i0:i1], axis=-1)
 
 
+def compute_response_slope(response, tpts, window):
+    """Least-squares slope of the response against time within a window.
+
+    Takes the window over exactly the samples :func:`compute_response_magnitude`
+    averages, so the two reductions are interchangeable. Each trial is fit on
+    its own finite samples, so a masked tail shortens the fit rather than
+    voiding it.
+
+    Parameters
+    ----------
+    response : np.ndarray
+        Shape (n_samples,) or (n_trials, n_samples).
+    tpts : np.ndarray
+        Shape (n_samples,). Time points corresponding to the last axis.
+    window : tuple of float
+        (start, end) in seconds.
+
+    Returns
+    -------
+    float or np.ndarray
+        Signal units per second — scalar for 1D input, shape (n_trials,) for
+        2D. NaN where fewer than two finite samples remain.
+    """
+    i0 = np.searchsorted(tpts, window[0])
+    i1 = np.searchsorted(tpts, window[1])
+    y = response[..., i0:i1]
+    t = np.where(np.isnan(y), np.nan, tpts[i0:i1])
+    dt = t - np.nanmean(t, axis=-1, keepdims=True)
+    dy = y - np.nanmean(y, axis=-1, keepdims=True)
+    slope = np.nansum(dt * dy, axis=-1) / np.nansum(dt ** 2, axis=-1)
+    return np.where(np.isfinite(y).sum(axis=-1) >= 2, slope, np.nan)[()]
+
+
 def compute_masked_fraction(response, tpts, window):
     """Fraction of a response window that carries no sample.
 

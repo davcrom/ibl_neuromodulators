@@ -8,6 +8,7 @@ from scipy.stats import sem as scipy_sem
 from iblnm.analysis import (
     add_fdr_qvalues,
     align_traces_at_transitions,
+    compute_response_slope,
     first_component_scores,
     fit_lagged_kernels,
     transition_delta_stats,
@@ -296,6 +297,36 @@ class TestComputeResponseMagnitude:
         response[mask] = np.nan
         result = compute_response_magnitude(response, tpts, window=(0.1, 0.35))
         np.testing.assert_allclose(result, 4.0)
+
+
+class TestComputeResponseSlope:
+    """Least-squares slope of each trial's window samples against time."""
+
+    def test_linear_signal_returns_its_slope(self):
+        tpts = np.linspace(-1, 1, 61)
+        response = 3 * tpts + 1
+        assert compute_response_slope(
+            response, tpts, window=(0.01, 0.2)) == pytest.approx(3.0)
+        np.testing.assert_allclose(
+            compute_response_slope(np.stack([response, response]), tpts,
+                                   window=(0.01, 0.2)),
+            [3.0, 3.0])
+
+    def test_nan_samples_ignored_per_trial(self):
+        """A row masked after its first window sample keeps one sample and has
+        no slope; a row with NaNs but several finite samples keeps its slope."""
+        tpts = np.linspace(-1, 1, 61)
+        in_window = np.flatnonzero((tpts >= 0.01) & (tpts < 0.2))
+        one_left = 3 * tpts + 1
+        one_left[in_window[1]:] = np.nan
+        gappy = 3 * tpts + 1
+        gappy[in_window[[0, 2]]] = np.nan
+
+        result = compute_response_slope(np.stack([one_left, gappy]), tpts,
+                                        window=(0.01, 0.2))
+
+        assert np.isnan(result[0])
+        assert result[1] == pytest.approx(3.0)
 
 
 class TestComputeMaskedFraction:
