@@ -989,7 +989,7 @@ class TestClearErrors:
         return ps
 
     def test_one_product_is_cleared_and_the_rest_stand(self, mock_session_series):
-        """`rebuild_responses` re-attempts two products, not the other two."""
+        """A pass re-attempting one product leaves the others' entries alone."""
         ps = self._session_with_two_products_failed(mock_session_series)
 
         ps.clear_errors('photometry')

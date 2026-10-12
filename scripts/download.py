@@ -258,8 +258,7 @@ def build_session(ps: PhotometrySession) -> None:
     The error log is cleared before the blocks run. A session arrives holding
     every entry read out of its file, and this pass rebuilds every product, so
     the log it writes is this attempt's alone — a product that failed last run
-    and builds cleanly now leaves no entry behind. `rebuild_responses` clears
-    per product instead, because it re-attempts only two of them.
+    and builds cleanly now leaves no entry behind.
     """
     ps.clear_errors()
     build_trials(ps)

@@ -103,36 +103,6 @@ The three flags all narrow which sessions run, never what is built within one.
 `--target-NM` restrict the pass to the named `config.SESSION_TYPES` and
 `config.VALID_TARGETNMS`.
 
-### Re-cutting the responses alone
-
-`scripts/rebuild_responses.py` is the exception to the all-or-nothing build. It
-re-cuts `photometry/{region}/responses` and `wheel/velocity/responses` for every
-stored session — plus `wheel/velocity/peak_velocity`, which is reduced from the
-wheel's cut — and touches nothing else, which is what a change to
-`config.RESPONSE_EVENTS`, `config.RESPONSE_WINDOW`,
-`config.WHEEL_RESPONSE_EVENTS`, `config.WHEEL_RESPONSE_WINDOW` or the cut
-itself calls for — a full `download.py` run would rebuild every other product
-and re-download the raw data to no purpose.
-
-```bash
-python scripts/rebuild_responses.py                  # every stored session
-python scripts/rebuild_responses.py --workers 4      # in parallel
-python scripts/rebuild_responses.py --session-type biased
-python scripts/rebuild_responses.py --target-NM LC-NE
-```
-
-It reads its session list from the store's own `metadata` groups rather than
-from Alyx or `sessions.pqt`, and each session's trials table, preprocessed band
-and preprocessed wheel velocity from its H5 file. The stale event's dataset
-goes when the group is replaced, so a rebuild after an event was renamed leaves
-no orphan behind. Each modality is re-cut in its own `try`, as the download
-build does, so a session whose photometry cannot be cut still has its wheel
-re-cut and logs the error against the modality that raised. A session whose
-file holds no preprocessed signal is the one case that reaches Alyx:
-`load_photometry` fetches its raw bands and preprocesses them, and `load_wheel`
-its raw encoder samples, as the download pass would. The three flags narrow
-which sessions run, as they do there.
-
 ### Importing DDM-HMM fits
 
 `scripts/import_ddm_hmm.py` writes a collaborator's per-mouse DDM-HMM fits from

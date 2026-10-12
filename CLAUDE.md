@@ -55,7 +55,6 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Session build, one block per modality | `scripts/download.py → build_session, build_trials, build_photometry, build_wheel, build_video` |
 | Download CLI (`--workers`, `--session-type`, `--target-NM`) | `scripts/download.py → parse_args, main` |
 | Session catalog (`sessions.pqt`) | `scripts/download.py → fetch_catalog` |
-| Response re-cut, the cut products alone | `scripts/rebuild_responses.py → rebuild_responses, main` |
 | DDM-HMM fit import into `hmm/ddm-k{K}` | `scripts/import_ddm_hmm.py → read_fits, check_alignment, import_session, main` |
 | Legacy old-format DDM-HMM import (`data/ddm-hmm.old/`) | `scripts/import_ddm_hmm_old.py → read_fit, align_session, import_session, select_subjects, main` |
 | DDM-HMM per-mouse behavioral figure (`{subject}_behavior.svg`) | `scripts/ddm_hmm_overview.py → load_session_states, behavioral_frame, behavior_panels, main`; drawers `vis.py → plot_state_behavior, draw_state_*, draw_lag_lines` |
@@ -177,8 +176,8 @@ log parquets to keep in sync.
 **Only a pass that builds a product writes that product's errors.** `log_error`
 puts an entry on the session; persisting it is a separate act, and a build
 persists by naming `errors` in the same `save_h5` that writes what it built —
-`download.py → build_session` and `scripts/rebuild_responses.py` are the two
-that do. `PhotometrySessionGroup.process` writes nothing: it runs the function,
+`download.py → build_session` is the one that does.
+`PhotometrySessionGroup.process` writes nothing: it runs the function,
 catches what escapes it, logs it against the session and returns `None` for
 that session. An analysis pass therefore reads the store and leaves it as it
 found it, and a session that failed carries its error in memory only.
@@ -191,8 +190,8 @@ Three rules keep the stored log honest, all of them in `PhotometrySession`:
   the same type and message raised in two places are two faults.
 - `clear_errors(product=None)` drops the entries a previous attempt left, so a
   product that failed last run and builds cleanly now leaves nothing behind.
-  `build_session` clears the whole log, since it rebuilds every product;
-  `rebuild_responses` clears `photometry` and `wheel`, the two it re-attempts.
+  `build_session` clears the whole log, since it rebuilds every product; a
+  pass re-attempting only some products names each one it clears.
 - `_save_errors` replaces the `errors` tree rather than merging into it: what
   the session holds is the whole log. A cleared product loses its group instead
   of keeping a stale one. The corollary is that a session constructed fresh —
@@ -333,9 +332,7 @@ The CLI narrows which sessions run:
 fibers that survived `filter_sessions` and `build_session` builds the fibers the
 session names. The file is rewritten whole, so a mixed-fiber session built
 under it loses the products of the fibers not named. Build the whole store, or
-name every target the session carries. `scripts/rebuild_responses.py` shares
-the flag and the consequence, less destructively: the fibers not named keep the
-responses their last run wrote, stale if the cut changed.
+name every target the session carries.
 
 `main` runs `fetch_catalog` first, then `filter_sessions` with every analysis
 filter switched off — those are the criteria a session must clear to be
@@ -345,46 +342,6 @@ a session in `config.EIDS_TO_DROP` is dropped from analysis for a signal
 artifact and is still built. `exclude_subjects` stays on, so the test mice and
 the mice outside the project in `config.SUBJECTS_TO_EXCLUDE` are catalogued,
 since `fetch_catalog` runs before any filter, but never built.
-
-### 2c. The Response Rebuild
-
-`scripts/rebuild_responses.py` is the one pass that rebuilds the cut products
-alone. It re-cuts `photometry/{region}/responses` and `wheel/velocity/
-responses`, plus the `wheel/velocity/peak_velocity` reduced from that cut, and
-nothing else, for the case a full download would answer wastefully:
-`config.RESPONSE_EVENTS`, `config.RESPONSE_WINDOW`,
-`config.WHEEL_RESPONSE_EVENTS`, `config.WHEEL_RESPONSE_WINDOW` or the cut
-changed, and every other product in the store is still current.
-
-It is the mirror image of the download path in what it reads. `main` builds the
-group with `from_h5_dir(scan_h5=False)` and `fix_catalog`, so the session list
-comes from the store's own `metadata` groups rather than from Alyx or
-`sessions.pqt`, and it turns the analysis filters off for the same reason
-`download.main` does. `rebuild_responses(ps)` then goes through `load_trials`,
-`load_photometry` and `load_wheel` — the `load_*` tier the download pass never
-touches, because here the store is the input rather than the output. Those
-loads read the file; their fallbacks are the only things that can reach Alyx,
-when a session holds no preprocessed band or velocity at all.
-
-One `try` per modality, the boundary `build_session` draws: a session whose
-photometry cannot be cut still has its wheel re-cut, and the error is logged
-against the modality that raised. Each block calls `load_trials` itself, so a
-session with no trials table logs against both; the second call answers from
-the attribute the first one set. Each block also opens with
-`clear_errors('photometry')` or `clear_errors('wheel')` — per product, not
-blanket, because this pass re-attempts two of the four and the others keep the
-entries their last build left. The log is written once at the end, by a
-`save_h5(groups=['errors'])` outside both blocks, since `process` persists
-nothing.
-
-`ps.complete_events()` is shared with `build_photometry`, and
-`save_h5(groups=[...])` replaces each region's and the wheel's `responses`
-subgroup — so a renamed event leaves no orphan dataset behind — while
-round-tripping the preprocessed signals and the QC beside them through the
-handler pairs that read them. `peak_velocity` is rebuilt in the same block
-because it is reduced from the cut: leave it and a re-cut store carries a
-reduction of the old one. The CLI flags are the download's three, with the same
-meaning.
 
 ### 3. PhotometrySession Lifecycle
 
@@ -762,7 +719,6 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_dataset_overview.py` | Dataset flag construction |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
 | `test_download.py` | Catalog fixups, the per-modality build pass, the download CLI |
-| `test_rebuild_responses.py` | The photometry and wheel response re-cut, its Alyx fallback, its CLI |
 | `test_import_ddm_hmm.py` | DDM-HMM fit reading, trial alignment, the per-session `hmm` write |
 | `test_ddm_hmm_overview.py` | Stored-fit join, no-response-state stripping, state curves and transition traces, per-state parameter table, response-measure join, per-mouse behavioral and neural figure loops |
 | `test_import_ddm_hmm_old.py` | Old-format fit reading and renames, reaction-time alignment, subject skip, the per-session `hmm` write |
