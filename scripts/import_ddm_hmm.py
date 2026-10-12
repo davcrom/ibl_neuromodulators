@@ -2,15 +2,17 @@
 Import DDM-HMM Fits
 
 Writes a collaborator's per-mouse DDM-HMM fits (drift-diffusion observation
-model, hidden-Markov latent states) into the session store, one
-`hmm/ddm-k{K}` group per fitted K. Every K of every fit is imported; which K
-to analyse is the overview's choice, not this script's.
+model, hidden-Markov latent states) into the session store, as
+`hmm/ddm-k{K}`. Each mouse carries one fit, whose K is its number of DDM
+states in `params.csv`; which K to analyse is the overview's choice, not this
+script's.
 
 Run after every `scripts/download.py`, whose whole-file rewrite erases `hmm`,
 and whenever new fits arrive.
 
-Input: data/ddm-hmm/model_comparison.csv, data/ddm-hmm/{subject}/trials_K{K}.csv,
-       data/ddm-hmm/{subject}/params_K{K}.csv
+Input: data/ddm-hmm/fit_summary.csv,
+       data/ddm-hmm/subjects/{subject}/posteriors.csv,
+       data/ddm-hmm/subjects/{subject}/params.csv
 Output: hmm/ddm-k{K} in data/sessions/{eid}.h5
 
 Usage:
@@ -43,7 +45,7 @@ def check_alignment(fit_trials: pd.DataFrame, trials: pd.DataFrame) -> None:
     Parameters
     ----------
     fit_trials : pandas.DataFrame
-        That session's rows of a `trials_K{K}.csv`: `trial_n`, `c`, `choice`.
+        That session's rows of a `posteriors.csv`: `trial_n`, `c`, `choice`.
     trials : pandas.DataFrame
         The session's stored `trials/table`: `trial`, `contrast`, `choice`.
 
@@ -67,41 +69,37 @@ def check_alignment(fit_trials: pd.DataFrame, trials: pd.DataFrame) -> None:
         raise ValueError("fit choice is not the sign-flipped stored choice")
 
 
-def read_fits(subject_dir: Path, comparison: pd.DataFrame) -> dict[int, dict]:
-    """Read every K of one mouse's fit into the form `ps.hmm` holds.
+def read_fits(subject_dir: Path, summary: pd.DataFrame) -> dict[int, dict]:
+    """Read one mouse's fit into the form `ps.hmm` holds.
 
     Parameters
     ----------
     subject_dir : pathlib.Path
-        `DDM_HMM_DIR / subject`, holding `trials_K{K}.csv` and
-        `params_K{K}.csv` per K. The directory name is the subject.
-    comparison : pandas.DataFrame
-        `model_comparison.csv`, one row per subject x `K_ddm`: the run summary
-        of the restart the fit files came from.
+        `DDM_HMM_DIR / 'subjects' / subject`, holding `posteriors.csv` and
+        `params.csv`. The directory name is the subject.
+    summary : pandas.DataFrame
+        `fit_summary.csv`, one row per subject: the run summary of the restart
+        the fit files came from.
 
     Returns
     -------
     dict
-        K -> ``{'trials': DataFrame, 'attrs': dict}``. `trials` is every
-        fitted session's rows, unsplit. `attrs` is every field of the
-        comparison row plus one array per `params` column, indexed by state
-        (K+1 entries, the no-response state last), with the Unicode parameter
-        names made ASCII so they are addressable in code.
+        ``{K: {'trials': DataFrame, 'attrs': dict}}``, K the number of DDM
+        states in `params.csv`. `trials` is every fitted session's rows,
+        unsplit. `attrs` is every field of the summary row plus one array per
+        `params` column, indexed by state (K+1 entries, the no-response state
+        last), with the Unicode parameter names made ASCII so they are
+        addressable in code.
     """
-    fits = {}
-    for trials_fpath in sorted(subject_dir.glob('trials_K*.csv')):
-        k = int(trials_fpath.stem.removeprefix('trials_K'))
-        params = pd.read_csv(subject_dir / f'params_K{k}.csv').rename(
-            columns=PARAM_NAMES)
-        row = comparison[(comparison['subject'] == subject_dir.name)
-                         & (comparison['K_ddm'] == k)].squeeze(axis=0)
-        attrs = row.to_dict()
-        # Object columns (`kind`) become str arrays, which the attr pair stores.
-        attrs |= {column: values.to_numpy(dtype=str if values.dtype == object
-                                          else values.dtype)
-                  for column, values in params.items()}
-        fits[k] = {'trials': pd.read_csv(trials_fpath), 'attrs': attrs}
-    return fits
+    params = pd.read_csv(subject_dir / 'params.csv').rename(columns=PARAM_NAMES)
+    k = int((params['kind'] == 'ddm').sum())
+    attrs = summary[summary['subject'] == subject_dir.name].squeeze(axis=0).to_dict()
+    # Object columns (`kind`) become str arrays, which the attr pair stores.
+    attrs |= {column: values.to_numpy(dtype=str if values.dtype == object
+                                      else values.dtype)
+              for column, values in params.items()}
+    return {k: {'trials': pd.read_csv(subject_dir / 'posteriors.csv'),
+                'attrs': attrs}}
 
 
 def import_session(ps: PhotometrySession, fits: dict[int, dict]) -> list[int]:
@@ -149,14 +147,14 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--subject', nargs='+',
                         help='import only these subjects (default: every '
-                             'subject directory in DDM_HMM_DIR)')
+                             'subject directory in DDM_HMM_DIR/subjects)')
     return parser.parse_args(argv)
 
 
 def main(argv=None) -> None:
     args = parse_args(argv)
-    comparison = pd.read_csv(DDM_HMM_DIR / 'model_comparison.csv')
-    subject_dirs = sorted(path for path in DDM_HMM_DIR.iterdir()
+    summary = pd.read_csv(DDM_HMM_DIR / 'fit_summary.csv')
+    subject_dirs = sorted(path for path in (DDM_HMM_DIR / 'subjects').iterdir()
                           if path.is_dir()
                           and (args.subject is None or path.name in args.subject))
 
@@ -177,7 +175,7 @@ def main(argv=None) -> None:
             required_contrasts=False,
         )
         results = group.process(import_session,
-                                fits=read_fits(subject_dir, comparison))
+                                fits=read_fits(subject_dir, summary))
         written = [ks for ks in results if ks is not None]
         print(f"{subject}: {len(written)} sessions written "
               f"({sum(bool(ks) for ks in written)} holding a fit), "

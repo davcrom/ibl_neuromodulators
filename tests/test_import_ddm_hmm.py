@@ -66,9 +66,9 @@ class TestCheckAlignment:
 
 
 def _write_fit_files(subject_dir, k=3):
-    """Synthetic `trials_K{k}.csv` and `params_K{k}.csv`, with Unicode names."""
+    """Synthetic `posteriors.csv` and `params.csv`, with Unicode names."""
     subject_dir.mkdir(parents=True, exist_ok=True)
-    _fit_trials().to_csv(subject_dir / f'trials_K{k}.csv', index=False)
+    _fit_trials().to_csv(subject_dir / 'posteriors.csv', index=False)
     n_states = k + 1
     pd.DataFrame({
         'state': range(1, n_states + 1),
@@ -79,36 +79,37 @@ def _write_fit_files(subject_dir, k=3):
         'init': [1 / n_states] * n_states,
         **{f'trans_to_{j}': [1 / n_states] * n_states
            for j in range(1, n_states + 1)},
-    }).to_csv(subject_dir / f'params_K{k}.csv', index=False)
+    }).to_csv(subject_dir / 'params.csv', index=False)
 
 
-def _comparison(subject='ZFM-00001', k=3):
+def _summary(subject='ZFM-00001'):
+    """`fit_summary.csv`: one row per subject."""
     return pd.DataFrame({
-        'subject': [subject, subject, 'ZFM-99999'], 'K_ddm': [k, k + 1, k],
-        'BIC': [10.0, 20.0, 30.0], 'converged': [True, False, True],
-        'host': ['scc-a', 'scc-b', 'scc-c'],
+        'subject': [subject, 'ZFM-99999'], 'BIC': [10.0, 30.0],
+        'converged': [False, True], 'best_restart': [7, 2],
     })
 
 
 class TestReadFits:
 
-    def test_reads_each_k_with_ascii_params(self, tmp_path):
+    def test_reads_k_from_params_with_ascii_names(self, tmp_path):
         subject_dir = tmp_path / 'ZFM-00001'
-        _write_fit_files(subject_dir, k=3)
+        _write_fit_files(subject_dir, k=4)
 
-        fits = import_ddm_hmm.read_fits(subject_dir, _comparison())
+        fits = import_ddm_hmm.read_fits(subject_dir, _summary())
 
-        assert set(fits) == {3}
-        attrs = fits[3]['attrs']
+        assert set(fits) == {4}
+        attrs = fits[4]['attrs']
         assert not {'α', 'a₀', 'τ'} & set(attrs)
         for name in ('alpha', 'a0', 'tau'):
-            assert isinstance(attrs[name], np.ndarray) and len(attrs[name]) == 4
+            assert isinstance(attrs[name], np.ndarray) and len(attrs[name]) == 5
         assert attrs['BIC'] == 10.0
-        assert attrs['host'] == 'scc-a'
-        assert list(attrs['kind']) == ['ddm'] * 3 + ['omission']
+        assert not attrs['converged']
+        assert attrs['best_restart'] == 7
+        assert list(attrs['kind']) == ['ddm'] * 4 + ['omission']
         assert attrs['kind'].dtype.kind == 'U'
-        assert len(attrs['trans_to_4']) == 4
-        pd.testing.assert_frame_equal(fits[3]['trials'], _fit_trials())
+        assert len(attrs['trans_to_5']) == 5
+        pd.testing.assert_frame_equal(fits[4]['trials'], _fit_trials())
 
 
 def _fit(eids, k=3):
