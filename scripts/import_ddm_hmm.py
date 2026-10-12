@@ -35,7 +35,10 @@ def check_alignment(fit_trials: pd.DataFrame, trials: pd.DataFrame) -> None:
     The fit is keyed by `trial_n`, which must name the stored `trial` column
     one-to-one. Two task columns are then compared trial by trial, because
     each is coded differently in the fit: contrast is a fraction there and a
-    percentage in the store, and choice carries the opposite sign.
+    percentage in the store, and choice carries the opposite sign. Choice is
+    compared only where the fit holds a response: the fit codes a response
+    logged at the edge of the response window as an omission, while the store
+    keeps its choice.
 
     Parameters
     ----------
@@ -47,8 +50,8 @@ def check_alignment(fit_trials: pd.DataFrame, trials: pd.DataFrame) -> None:
     Raises
     ------
     ValueError
-        Row counts differ, the trial identities differ, or any trial's contrast
-        or sign-flipped choice disagrees.
+        Row counts differ, the trial identities differ, any trial's contrast
+        disagrees, or any response trial's sign-flipped choice disagrees.
     """
     if len(fit_trials) != len(trials):
         raise ValueError(f"fit holds {len(fit_trials)} trials, "
@@ -59,7 +62,8 @@ def check_alignment(fit_trials: pd.DataFrame, trials: pd.DataFrame) -> None:
                               suffixes=('_fit', ''))
     if not np.isclose(joined['c'] * 100, joined['contrast']).all():
         raise ValueError("fit contrast does not match stored contrast")
-    if not (joined['choice_fit'] == -joined['choice']).all():
+    responded = joined[joined['choice_fit'] != 0]
+    if not (responded['choice_fit'] == -responded['choice']).all():
         raise ValueError("fit choice is not the sign-flipped stored choice")
 
 

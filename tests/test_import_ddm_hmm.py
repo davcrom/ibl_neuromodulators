@@ -58,6 +58,12 @@ class TestCheckAlignment:
         with pytest.raises(ValueError, match='choice'):
             import_ddm_hmm.check_alignment(fit, _stored_trials())
 
+    def test_fit_omission_with_stored_choice_passes(self):
+        # A response at the window edge: the fit calls it an omission.
+        stored = _stored_trials()
+        stored.loc[2, 'choice'] = 1.0
+        import_ddm_hmm.check_alignment(_fit_trials(), stored)
+
 
 def _write_fit_files(subject_dir, k=3):
     """Synthetic `trials_K{k}.csv` and `params_K{k}.csv`, with Unicode names."""
