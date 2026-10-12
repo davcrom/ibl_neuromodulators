@@ -2773,6 +2773,13 @@ class TestPauleMandelTau2:
         from iblnm.analysis import paule_mandel_tau2
         assert paule_mandel_tau2([1.0, 1.1, 0.9], np.full(3, 1.0)) == 0.0
 
+    def test_one_group_gives_zero(self):
+        """One group has no between-group variance. Its mean, 7.0, is where
+        the weighted mean's round-off once left a positive sum to solve for
+        with zero degrees of freedom."""
+        from iblnm.analysis import paule_mandel_tau2
+        assert paule_mandel_tau2([7.0], [20 / 12]) == 0.0
+
 
 class TestRandomEffectsWeights:
     def test_weights_rise_with_group_size_and_stay_below_one_over_tau2(self):

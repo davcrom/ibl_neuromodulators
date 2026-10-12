@@ -1051,9 +1051,9 @@ def paule_mandel_tau2(means, variances) -> float:
     Returns
     -------
     float
-        τ² ≥ 0. Zero when the sum is already at or below ``n_groups - 1`` at
-        τ² = 0: the group means then differ no more than their sampling
-        variances account for.
+        τ² ≥ 0. Zero for one group, and when the sum is already at or below
+        ``n_groups - 1`` at τ² = 0: the group means then differ no more than
+        their sampling variances account for.
     """
     means = np.asarray(means, dtype=float)
     variances = np.asarray(variances, dtype=float)
@@ -1062,7 +1062,9 @@ def paule_mandel_tau2(means, variances) -> float:
     def excess(tau2: float) -> float:
         return _weighted_squared_deviations(tau2, means, variances) - expected
 
-    if excess(0.0) <= 0:
+    # One group has nothing to vary between; checked before `excess`, whose
+    # round-off can leave a positive sum with no degrees of freedom to absorb.
+    if expected == 0 or excess(0.0) <= 0:
         return 0.0
     # Every weight is below 1 / τ², so the sum is below SS / τ² and has reached
     # its expectation by τ² = SS / (n_groups - 1).
