@@ -2659,6 +2659,7 @@ def permutation_null_likelihood_ratio(
     *,
     rng: np.random.Generator,
     swapped: list[str] | None = None,
+    engine: type[SubstitutableModel] = SubstitutableOLS,
 ) -> dict[str, np.ndarray]:
     """Cross-session swap null likelihood ratio for one focal recording-event.
 
@@ -2667,7 +2668,7 @@ def permutation_null_likelihood_ratio(
     columns of those terms are rebuilt in the label's reference model with the
     donor's first ``len(focal_df)`` values for the swapped variables and the
     focal values for every other token, categorical dummies included, and the
-    reference is refit via ``SubstitutableOLS`` engines built once from the
+    reference is refit via ``engine`` instances built once from the
     focal frame — one engine per distinct formula, shared by every label that
     names it. The label's null statistic is the likelihood ratio of that
     swapped reference over the label's reduced model (:func:`likelihood_ratio`).
@@ -2707,6 +2708,10 @@ def permutation_null_likelihood_ratio(
         named here and keeps the focal values of the rest — ``['b']`` on a
         ``b:C(c)`` label writes donor ``b`` against the focal contrast dummies.
         ``None`` swaps every token of the label.
+    engine : type[SubstitutableModel]
+        The model family refit: :class:`SubstitutableOLS` for a continuous
+        response, :class:`SubstitutableLogit` for a 0/1 one, whose ratio is
+        twice the penalized log-likelihood gain.
 
     Returns
     -------
@@ -2714,13 +2719,12 @@ def permutation_null_likelihood_ratio(
         The scorable-donor likelihood ratios per ``formulas`` key, one entry
         per donor long enough, in ``donor_dfs`` order and nothing resampled. A
         donor whose swapped reference or reduced fit is
-        degenerate (``SubstitutableOLS.loglik`` returns ``None``) is skipped for
+        degenerate (the engine's ``loglik`` returns ``None``) is skipped for
         that predictor alone, shortening its null by one. A predictor with no
         scorable donor gets an empty array (the caller drops such a session).
     """
     engines = {
-        formula: SubstitutableOLS(formula.format(response=response_col),
-                                  focal_df)
+        formula: engine(formula.format(response=response_col), focal_df)
         for formula in {formula for pair in formulas.values()
                         for formula in pair}
     }

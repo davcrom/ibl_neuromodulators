@@ -3581,6 +3581,32 @@ class TestPermutationNullLikelihoodRatio:
             rng=np.random.default_rng(0), swapped=['b'])
         assert nulls['b:C(c)'] == pytest.approx([expected])
 
+    def test_logit_engine_scores_a_binary_outcome(self):
+        """`engine=SubstitutableLogit` refits a 0/1 outcome by Firth logistic
+        regression: each donor's ratio is twice the penalized log-likelihood
+        gain of the swapped reference over the reduced model, finite and
+        non-negative."""
+        from iblnm.analysis import (SubstitutableLogit,
+                                    permutation_null_likelihood_ratio)
+        rng = np.random.default_rng(16)
+        n = 200
+        focal = pd.DataFrame({'x': rng.normal(0, 1, n), 'z': rng.normal(0, 1, n)})
+        focal['response'] = (rng.uniform(size=n)
+                             < 1 / (1 + np.exp(-2 * focal['x']))).astype(float)
+        donors = [self._donor_frame(n, rng) for _ in range(3)]
+        reduced_llf = SubstitutableLogit('response ~ z', focal).fit().llf
+        expected = [
+            2 * (SubstitutableLogit('response ~ x + z', focal.assign(
+                x=donor['x'].to_numpy())).fit().llf - reduced_llf)
+            for donor in donors]
+
+        nulls = permutation_null_likelihood_ratio(
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
+            rng=np.random.default_rng(0), engine=SubstitutableLogit)
+
+        assert nulls['x'] == pytest.approx(expected)
+        assert np.isfinite(nulls['x']).all() and (nulls['x'] >= 0).all()
+
     def test_reduced_fit_is_computed_once_per_label(self, monkeypatch):
         """The reduced fit ignores the donor, so it is one donor-free `loglik`
         call however many donors are scored."""
