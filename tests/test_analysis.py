@@ -2949,16 +2949,6 @@ class TestSubstitutableOLS:
         assert got.params['x'] == pytest.approx(want.params['x'], abs=1e-10)
         assert got.params['s'] == pytest.approx(want.params['s'], abs=1e-10)
 
-    def test_n_rows_fits_leading_prefix(self):
-        """r2(n_rows=L) equals a fit_ols on the first L rows only."""
-        from iblnm.analysis import SubstitutableOLS, fit_ols
-        rng = np.random.default_rng(2)
-        df = self._frame(200, rng)
-        formula = 'response ~ x + s + x:s'
-        got = SubstitutableOLS(formula, df).r2(n_rows=80)
-        assert got == pytest.approx(
-            fit_ols(formula, df.iloc[:80]).rsquared, abs=1e-10)
-
     def test_rank_deficient_substitution_returns_none(self):
         """A constant substituted column collapses x and x:s, making the design
         rank-deficient; r2 returns None rather than raising."""
@@ -3018,15 +3008,14 @@ class TestPermutationNullDeltaR2:
     @staticmethod
     def _scorable_deltas(focal, donors, predictor='x',
                          full='response ~ x + z', reduced='response ~ z'):
-        """Hand-built scorable-donor ΔR² set: for each donor, swap its
-        ``predictor`` into the first ``L = min`` focal rows and take the
-        full−reduced ΔR²."""
+        """Hand-built scorable-donor ΔR² set: for each donor, swap the first
+        ``len(focal)`` values of its ``predictor`` into the focal frame and
+        take the full−reduced ΔR²."""
         from iblnm.analysis import fit_ols
         deltas = []
         for donor in donors:
-            length = min(len(focal), len(donor))
-            swapped = focal.iloc[:length].copy()
-            swapped[predictor] = donor[predictor].iloc[:length].to_numpy()
+            swapped = focal.copy()
+            swapped[predictor] = donor[predictor].iloc[:len(focal)].to_numpy()
             deltas.append(fit_ols(full, swapped).rsquared
                           - fit_ols(reduced, swapped).rsquared)
         return deltas
@@ -3118,19 +3107,21 @@ class TestPermutationNullDeltaR2:
             rng=np.random.default_rng(0))
         assert len(built) == 3
 
-    def test_truncates_to_min_length(self):
-        """A donor longer and a donor shorter than the focal both fit on the
-        first L = min rows: each returned value matches a scorable delta built
-        on those L rows (proving the fit saw exactly L rows, no length error)."""
+    def test_every_swapped_fit_uses_all_focal_rows(self):
+        """Donors of 200, 300 and 400 rows against a 300-row focal frame: the
+        200-row donor cannot cover the focal trials and is not used, and each
+        of the other two is a fit on all 300 focal rows with the donor's first
+        300 values swapped in."""
         from iblnm.analysis import permutation_null_delta_r2
         rng = np.random.default_rng(1)
-        focal = self._focal_frame(100, rng)
-        donors = [pd.DataFrame({'x': rng.normal(0, 1, 160)}),
-                  pd.DataFrame({'x': rng.normal(0, 1, 40)})]
-        expected = self._scorable_deltas(focal, donors)
+        focal = self._focal_frame(300, rng)
+        donors = [pd.DataFrame({'x': rng.normal(0, 1, n)})
+                  for n in (200, 300, 400)]
+        expected = self._scorable_deltas(focal, donors[1:])
         nulls = permutation_null_delta_r2(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
+        assert nulls['x'].shape == (2,)
         assert nulls['x'] == pytest.approx(expected)
 
     def test_unrelated_donors_give_small_null_well_below_focal(self):
@@ -3192,16 +3183,15 @@ class TestPermutationNullDeltaR2:
 
     def test_interaction_key_swaps_the_donor_product(self):
         """The values swapped in for an interaction key are the elementwise
-        product of the donor's constituent columns, truncated to the shorter
-        length: the null matches a delta hand-built by writing that product
-        into the focal design's `x:z` column."""
+        product of the donor's constituent columns, cut to the focal length:
+        the null matches a delta hand-built by writing that product into the
+        focal design's `x:z` column."""
         from iblnm.analysis import fit_ols, permutation_null_delta_r2
         rng = np.random.default_rng(4)
         focal = self._focal_frame(100, rng)
-        donor = self._donor_frame(60, rng)
-        length = len(donor)
-        hand = focal.iloc[:length].assign(
-            xz=(donor['x'] * donor['z']).to_numpy())
+        donor = self._donor_frame(140, rng)
+        hand = focal.assign(
+            xz=(donor['x'] * donor['z']).to_numpy()[:len(focal)])
         expected = (fit_ols('response ~ x + z + xz', hand).rsquared
                     - fit_ols('response ~ x + z', hand).rsquared)
         nulls = permutation_null_delta_r2(
@@ -3210,28 +3200,27 @@ class TestPermutationNullDeltaR2:
             rng=np.random.default_rng(0))
         assert nulls['x:z'] == pytest.approx(expected)
 
-    def test_interaction_reduced_fit_cached_per_length(self, monkeypatch):
-        """The reduced fit for an interaction key ignores the donor, so it is
-        computed once per row count however many donors share it: three donors
-        of two distinct lengths cost two donor-free `r2` calls."""
+    def test_reduced_fit_is_computed_once_per_label(self, monkeypatch):
+        """The reduced fit ignores the donor, so it is one donor-free `r2`
+        call however many donors are scored."""
         from iblnm import analysis
         rng = np.random.default_rng(11)
         focal = self._focal_frame(100, rng)
-        donors = [self._donor_frame(n, rng) for n in (60, 60, 40)]
+        donors = [self._donor_frame(n, rng) for n in (100, 100, 140)]
         donor_free = []
         real_r2 = analysis.SubstitutableOLS.r2
 
-        def counting_r2(self, substitution=None, n_rows=None):
+        def counting_r2(self, substitution=None):
             if substitution is None:
-                donor_free.append(n_rows)
-            return real_r2(self, substitution, n_rows)
+                donor_free.append(self)
+            return real_r2(self, substitution)
 
         monkeypatch.setattr(analysis.SubstitutableOLS, 'r2', counting_r2)
         analysis.permutation_null_delta_r2(
             focal, donors,
             {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
-        assert donor_free == [60, 40]
+        assert len(donor_free) == 1
 
     def test_each_label_is_swapped_into_its_own_reference(self):
         """Two labels naming different references: `x` is scored in the
