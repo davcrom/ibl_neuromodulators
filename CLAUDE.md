@@ -42,7 +42,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | QC thresholds and metrics | `config.py → QC_RAW_METRICS, QC_SLIDING_METRICS, PHOTOMETRY_QC_THRESHOLDS` |
 | Preprocessing pipeline steps | `config.py → PREPROCESSING_PIPELINES` |
 | Analysis windows | `config.py → RESPONSE_WINDOW, BASELINE_WINDOW, RESPONSE_MAGNITUDE_WINDOW` |
-| Response OLS model, drop-one labels | `config.py → RESPONSE_MODEL_FORMULA, RESPONSE_MAIN_EFFECTS_FORMULA, RESPONSE_DROPPED_TERMS` (label → reference formula and dropped terms), `PREDICTOR_TRANSFORMS`; interpretation in `README.md`; per-target figures `scripts/responses.py → plot_persession_figures`, drawer `vis.py → plot_ols_dropone_target_violin` |
+| Response OLS model, drop-one labels | `config.py → RESPONSE_MODEL_FORMULA, RESPONSE_MAIN_EFFECTS_FORMULA, RESPONSE_DROPPED_TERMS` (label → reference formula and dropped terms), `PREDICTOR_TRANSFORMS`; `wheel_speed` is the in-window movement control, in every model and never a label; interpretation in `README.md`; per-target figures `scripts/responses.py → plot_persession_figures`, drawer `vis.py → plot_ols_dropone_target_violin` |
 | Colors and plot params | `config.py → NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR` |
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |

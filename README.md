@@ -652,8 +652,9 @@ ones whose window was masked end to end and whose magnitude is therefore NaN.
 ### The per-session response model
 
 `scripts/responses.py` fits one OLS model per recording x event: the window
-mean of the GCaMP response against six trial-level regressors and twelve of
-their two-way interactions (`config.RESPONSE_MODEL_FORMULA`). Coding comes from
+mean of the GCaMP response against five trial-level regressors, seven of their
+two-way interactions and one movement control (`config.RESPONSE_MODEL_FORMULA`).
+Coding comes from
 `config.PREDICTOR_TRANSFORMS`, with the two lateralized columns derived by
 `iblnm.task.add_relative_contrast` relative to the recording fiber's
 hemisphere.
@@ -665,7 +666,7 @@ hemisphere.
 | `reward` | `feedbackType`: correct +0.5, error -0.5 |
 | `choice_side` | chosen side: contra +0.5, ipsi -0.5 |
 | `log_reaction_time` | log10(`firstMovement_times` - stimOn), mean-centered |
-| `peak_velocity` | max absolute wheel speed over the trial, mean-centered |
+| `wheel_speed` | control: mean absolute wheel velocity over the response window, z-scored; never tested |
 
 Centering is within the frame handed to `code_predictors`, one recording-event
 for these fits, so every main effect is read at that cell's own mean rather
@@ -691,9 +692,9 @@ code loops over labels without knowing how many distinct references there are;
 each distinct formula is fitted once per recording x event.
 
 - A **main-effect label** (`contrast`) names the main-effects model
-  (`config.RESPONSE_MAIN_EFFECTS_FORMULA`, the six regressors and no
-  interaction) and drops itself. Its delta-R2 is what that regressor adds to
-  the other five.
+  (`config.RESPONSE_MAIN_EFFECTS_FORMULA`, the five regressors, the wheel-speed
+  control and no interaction) and drops itself. Its delta-R2 is what that
+  regressor adds to the other four and the control.
 - An **interaction label** is spelled exactly as the term (`contrast:reward`),
   names the full model (`config.RESPONSE_MODEL_FORMULA`) and drops that one
   term, leaving both of its mains standing. Its delta-R2 is therefore the
@@ -702,7 +703,7 @@ each distinct formula is fitted once per recording x event.
 Every quantity on a row of the OLS output table comes from that row's own pair
 of models. `r2_reference` and `r2_reference_adj` are the R2 of the label's
 reference, so they hold the main-effects model's R2 on a main-effect row and
-the 18-term model's on an interaction row; `coef` and `coef_se` are the label's
+the 13-term model's on an interaction row; `coef` and `coef_se` are the label's
 weight in its reference.
 
 The table is `results/responses/{window}/ols_persession.parquet`, one row per
@@ -733,6 +734,24 @@ dict.
 
 Each entry is a settled choice and the source it rests on.
 
+- **An encoding model tests only task terms that have already happened by its
+  response window.** A window's calcium can encode a stimulus that has been
+  shown or a choice that has been made, but a term that comes later can only
+  correlate with the window through something that precedes both. The movement
+  inside the window is that kind of shared cause: it shapes the calcium signal
+  and predicts the choice and its timing. In-window wheel speed (`wheel_speed`,
+  the mean absolute wheel velocity over the window) is therefore held in every
+  model, reference and reduced alike, as a control. It is never dropped, never
+  swapped and never scored. It is fitted together with the task terms rather
+  than regressed out of the signal first, because regressing it out first
+  would credit to the movement all the variance it shares with the task terms,
+  and the drop-one values would then understate those terms by the overlap.
+  It is speed rather than signed velocity so that turns in opposite directions
+  do not cancel. The window it is measured over, and the response averaged
+  over, is `config.RESPONSE_MAGNITUDE_WINDOW`, 10 to 350 ms after the event.
+  TODO: remove `log_reaction_time`, `reward` and `choice_side` from the
+  `stimOnTrigger_times` formulas. All three are decided after the stimulus
+  window opens, so under this rule they should not be tested there.
 - **ΔR² is a unique contribution.** A label's drop-one ΔR² is the variance no
   other term in the model can explain, what Darlington (1968) called a
   regressor's "usefulness" (Grömping 2007, section 1). Variance two correlated
@@ -752,8 +771,8 @@ Each entry is a settled choice and the source it rests on.
 - **Every estimable two-way interaction stays in the full model.** An
   interaction left out does not lose its variance; the interactions correlated
   with it absorb it. Each interaction is therefore scored against the model
-  holding all twelve, whether or not it carries a hypothesis. The twelve are
-  the complete set: the three absent products repeat terms already present,
+  holding all seven, whether or not it carries a hypothesis. The seven are
+  the complete set among the five task regressors: the three absent products repeat terms already present,
   because `choice_side` equals `side` times `reward` on go trials. No source
   cited; this is omitted-variable bias as any regression text states it.
 - **The p-value comes from the cross-session swap null, never from a
@@ -872,14 +891,14 @@ Each entry is a settled choice and the source it rests on.
 - **Correction is light and reporting is complete**
   (`config.PERSESSION_FDR_GROUP_COLS`). The test's p-values
   are corrected by the Benjamini-Hochberg false discovery rate within each
-  target x event, the six main effects as one family and the twelve
+  target x event, the five main effects as one family and the seven
   interactions as another. A family is what one figure shows and what one
   conclusion rests on: which main effects, or which interactions, matter for
   one system at one event. Targets are
   not corrected against each other because they are different mice answering
   different questions, as separate experiments are. Events are not corrected
   against each other either. Across the twenty families a few false positives
-  are therefore expected among the 180 tests, and nothing here controls their
+  are therefore expected among the 120 tests, and nothing here controls their
   number. What makes that acceptable is that every test is reported, passed or
   not, with its exact p-value, its corrected value and its effect size, so a
   small effect at p = 0.03 is visible as such. The family was fixed before any
@@ -941,8 +960,8 @@ written to `results/responses/{window}/ols_persession_target.csv`:
 | `n_mice`, `n_recordings` | units pooled |
 
 The table feeds the drop-one figures in `figures/responses/{window}/persession/`,
-two per target: `{target_NM}_main.svg` with the six main effects along x and
-`{target_NM}_interaction.svg` with the twelve interactions, one column per
+two per target: `{target_NM}_main.svg` with the five main effects along x and
+`{target_NM}_interaction.svg` with the seven interactions, one column per
 event. Each label is a violin over the target's recordings, one black dot per
 mouse at that mouse's mean, and a diamond at the table's pooled `delta_r2` on a
 bar spanning `delta_r2_low` to `delta_r2_high`. The diamond and bar take the
@@ -960,14 +979,9 @@ figure from that target's recordings of that term class. Beside them,
 | `contrast:side` | Lateralized visual drive. | |
 | `contrast:choice_side` | Marking the action with the evidence behind it, before the outcome arrives. | Credit is assigned in proportion to the evidence behind the action: strongly-supported choices get updated more than guesses. |
 | `contrast:log_reaction_time` | Confidence in the action being taken. | Confidence scaling the update: an error after a confident choice is informative, an error after a guess is not. |
-| `contrast:peak_velocity` | Effort spent in proportion to expected payoff: move fast when the evidence says the reward is likely, conserve effort when it's a guess. | |
 | `side:log_reaction_time` | Spatial attention: gain applied to one hemifield, so stimuli there are detected sooner. | |
-| `side:peak_velocity` | Orienting: a stimulus in one hemifield mobilizes a more vigorous movement. | |
 | `reward:log_reaction_time` | | Payoff of deliberation; speed-accuracy tradeoff; a signal that could drive post-error slowing. |
-| `reward:peak_velocity` | | Payoff of vigor: the outcome weighed against how hard the animal worked. |
 | `choice_side:log_reaction_time` | Motor preparation: gain applied to one turn direction, so movements that way are released sooner. | |
-| `choice_side:peak_velocity` | Direction-specific vigor: the signal scales movement energy for one turn direction. | |
-| `log_reaction_time:peak_velocity` | Engagement: fast commits paired with hard turns give more than the sum of each, marking one whole-trial movement state rather than two. | |
 
 Why signed and unsigned coding separate here: expected value rises with
 contrast, so with p = p(correct | contrast), a signed prediction error is
