@@ -823,8 +823,8 @@ Each entry is a settled choice and the source it rests on. An entry marked
   Winkler AM, Ridgway GR, Webster MA, Smith SM, Nichols TE (2014). Permutation
   inference for the general linear model. *NeuroImage* 92:381-397.
   doi:10.1016/j.neuroimage.2014.01.060
-- **One formal test per system, and an interval beside it** (the interval
-  is *pending*; the test is implemented, see "Significance grains" below). No
+- **One formal test per system, and an interval beside it** (see
+  "Significance grains" below). No
   single-session and no single-mouse significance is computed. A session
   supplies a likelihood ratio and its swapped values, and is otherwise only
   the unit the model is fitted on.
@@ -931,6 +931,14 @@ weights recomputed; `config.PERSESSION_N_RESAMPLES` resamples, seeded by
 null drops out of its cell. No refit is needed, so the test runs on every run
 of the script, from either branch.
 
+Beside the test, the cell's effect size is the same pooling over its
+recordings' unadjusted `delta_r2`, unresampled, with an interval from
+`analysis.hierarchical_bootstrap`: one resample draws mice with replacement,
+then each drawn mouse's recordings with replacement, and pools them, a mouse
+drawn twice counting as two. The bounds are the 2.5th and 97.5th percentiles
+over the same number of resamples, from the same seeded generator. A cell with
+one mouse resamples its recordings alone.
+
 `q_value` is corrected within `config.PERSESSION_FDR_GROUP_COLS`: target x
 event x `term_class`, `'main'` for a `config.PERSESSION_REGRESSORS` label and
 `'interaction'` otherwise. The table, `data.RESPONSE_OLS_PVAL_COLUMNS`, is
@@ -943,6 +951,8 @@ written to `results/responses/{window}/ols_persession_target.csv`:
 | `likelihood_ratio` | pooled observed likelihood ratio |
 | `p_value` | swap-test p, floored at 1 / (resamples + 1) |
 | `q_value` | Benjamini-Hochberg q within the family |
+| `delta_r2` | pooled unadjusted ΔR², the effect size |
+| `delta_r2_low`, `delta_r2_high` | 2.5th and 97.5th percentiles of its hierarchical bootstrap; not a test, not corrected |
 | `n_mice`, `n_recordings` | units pooled |
 
 Only `--persession-display pooled` reads the table, to color its median bars;

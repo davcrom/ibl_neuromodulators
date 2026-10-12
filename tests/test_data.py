@@ -8901,6 +8901,40 @@ class TestAssemblePvalueTable:
         assert list(table['target_NM']) == ['VTA-DA']
         assert table.iloc[0]['n_recordings'] == 1
 
+    def test_pooled_delta_r2_and_its_bootstrap_interval(self):
+        """Three mice with 4, 3 and 2 recordings: ``delta_r2`` is the
+        random-effects pooled value of the recordings' unadjusted ΔR² grouped
+        by subject, unresampled, and the hierarchical-bootstrap bounds bracket
+        it."""
+        from iblnm.analysis import random_effects_pooled_value
+        from iblnm.data import assemble_pvalue_table
+        lrs = np.array([10., 12., 11., 13., 20., 22., 21., 5., 6.])
+        subjects = ['a'] * 4 + ['b'] * 3 + ['c'] * 2
+        observed = self._observed(
+            [(f'e{i}', subject, 'VTA-DA', 'reward', lr, [1.0, 2.0])
+             for i, (subject, lr) in enumerate(zip(subjects, lrs))])
+
+        row = assemble_pvalue_table(observed, n_bootstrap=200,
+                                    random_state=0).iloc[0]
+
+        assert row['delta_r2'] == pytest.approx(
+            random_effects_pooled_value(lrs / 100, subjects))
+        assert row['delta_r2_low'] < row['delta_r2'] < row['delta_r2_high']
+
+    def test_single_mouse_interval_resamples_its_recordings(self):
+        """One mouse: the interval comes from resampling its recordings alone,
+        finite and of positive width."""
+        from iblnm.data import assemble_pvalue_table
+        observed = self._observed(
+            [(f'e{i}', 'm1', 'VTA-DA', 'reward', lr, [1.0])
+             for i, lr in enumerate([4., 8., 6., 10.])])
+
+        row = assemble_pvalue_table(observed, n_bootstrap=200,
+                                    random_state=0).iloc[0]
+
+        assert np.isfinite([row['delta_r2_low'], row['delta_r2_high']]).all()
+        assert row['delta_r2_low'] < row['delta_r2_high']
+
 
 class TestFitResponsesPermutation:
     """The swap null `PhotometrySession.fit_responses` scores its fits against."""

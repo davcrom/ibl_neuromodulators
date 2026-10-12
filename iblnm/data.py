@@ -72,6 +72,7 @@ from iblnm.validation import (
 _PVALUE_CELL_KEYS = ['target_NM', 'event', 'predictor']
 RESPONSE_OLS_PVAL_COLUMNS = [*_PVALUE_CELL_KEYS, 'term_class',
                              'likelihood_ratio', 'p_value', 'q_value',
+                             'delta_r2', 'delta_r2_low', 'delta_r2_high',
                              'n_mice', 'n_recordings']
 
 # One recording's magnitude rows, before the trial regressors are merged onto
@@ -150,6 +151,14 @@ def assemble_pvalue_table(
     null vectors — each is an arbitrarily ordered donor set — so the pooling
     resamples one draw per recording rather than aligning columns.
 
+    Beside the test, each cell reports its effect size: the same pooling over
+    the recordings' unadjusted ``delta_r2``, with the middle 95% of its
+    hierarchical bootstrap (:func:`iblnm.analysis.hierarchical_bootstrap`:
+    mice with replacement, then each drawn mouse's recordings). The interval
+    is not a test and holds the real data, effect included. It is drawn from
+    the same rng and the same number of resamples as the test, over the same
+    scorable recordings.
+
     Parameters
     ----------
     observed : pd.DataFrame
@@ -173,7 +182,9 @@ def assemble_pvalue_table(
     pd.DataFrame
         ``RESPONSE_OLS_PVAL_COLUMNS``, one row per scorable cell.
         ``likelihood_ratio`` is the pooled observed likelihood ratio,
-        ``p_value`` its one-sided (greater) swap-test p, and ``term_class``
+        ``p_value`` its one-sided (greater) swap-test p, ``delta_r2`` the
+        pooled ΔR² unresampled, ``delta_r2_low`` and ``delta_r2_high`` the
+        2.5th and 97.5th percentiles of its bootstrap, and ``term_class``
         'main' for a `config.PERSESSION_REGRESSORS` label, 'interaction'
         otherwise. ``q_value`` is present but NaN — the caller fills it with
         :func:`iblnm.analysis.add_fdr_qvalues`, which chooses the correction
@@ -191,6 +202,11 @@ def assemble_pvalue_table(
             scorable['subject'].to_numpy(),
             analysis.random_effects_pooled_value, rng=rng,
             n_bootstrap=n_bootstrap, alternative='greater')
+        delta_r2 = scorable['delta_r2'].to_numpy()
+        subjects = scorable['subject'].to_numpy()
+        low, high = np.percentile(analysis.hierarchical_bootstrap(
+            delta_r2, subjects, analysis.random_effects_pooled_value, rng=rng,
+            n_bootstrap=n_bootstrap), [2.5, 97.5])
         predictor = cell[_PVALUE_CELL_KEYS.index('predictor')]
         rows.append({
             **dict(zip(_PVALUE_CELL_KEYS, cell)),
@@ -198,6 +214,9 @@ def assemble_pvalue_table(
                            else 'interaction'),
             'likelihood_ratio': pooled,
             'p_value': p_value,
+            'delta_r2': analysis.random_effects_pooled_value(delta_r2, subjects),
+            'delta_r2_low': low,
+            'delta_r2_high': high,
             'n_mice': scorable['subject'].nunique(),
             'n_recordings': len(scorable),
         })
