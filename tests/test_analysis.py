@@ -2980,24 +2980,34 @@ class TestDroponeDeltaR2:
         full = fit_ols('y ~ x1 + x2', df)
         reduced = {'x1': fit_ols('y ~ x2', df), 'x2': fit_ols('y ~ x1', df)}
         out = dropone_delta_r2(
-            {label: ((full.rsquared, full.df_model, full.ssr),
-                     (fit.rsquared, fit.df_model, fit.ssr))
+            {label: ((full.rsquared, full.df_model, full.llf),
+                     (fit.rsquared, fit.df_model, fit.llf))
              for label, fit in reduced.items()},
             n_obs=len(df))
         assert (out['delta_r2'] >= 0).all()
 
-    def test_likelihood_ratio_is_n_log_of_the_rss_ratio(self):
-        """likelihood_ratio = n · log(RSS reduced / RSS reference), each
+    def test_likelihood_ratio_is_twice_the_log_likelihood_gap(self):
+        """likelihood_ratio = 2 · (log L reference − log L reduced), each
         label against its own reference."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'contrast': ((0.4, 6, 60.0), (0.1, 5, 90.0)),
-             'contrast:side': ((0.5, 18, 50.0), (0.45, 17, 55.0))},
+            {'contrast': ((0.4, 6, -120.0), (0.1, 5, -135.0)),
+             'contrast:side': ((0.5, 18, -110.0), (0.45, 17, -112.5))},
             n_obs=100).set_index('predictor')
-        assert out.loc['contrast', 'likelihood_ratio'] == pytest.approx(
-            100 * np.log(90.0 / 60.0))
+        assert out.loc['contrast', 'likelihood_ratio'] == pytest.approx(30.0)
         assert out.loc['contrast:side', 'likelihood_ratio'] == pytest.approx(
-            100 * np.log(55.0 / 50.0))
+            5.0)
+
+    def test_likelihood_ratio_of_ols_fits_is_n_log_of_the_rss_ratio(self):
+        """For nested least-squares fits the log-likelihood gap is the
+        profile form n · log(RSS reduced / RSS reference)."""
+        from iblnm.analysis import fit_ols, likelihood_ratio
+        rng = np.random.default_rng(4)
+        df = pd.DataFrame(rng.normal(0, 1, (150, 2)), columns=['a', 'b'])
+        df['y'] = 0.5 * df['a'] + rng.normal(0, 1, 150)
+        reference, reduced = fit_ols('y ~ a + b', df), fit_ols('y ~ b', df)
+        assert likelihood_ratio(reference.llf, reduced.llf) == pytest.approx(
+            len(df) * np.log(reduced.ssr / reference.ssr))
 
     def test_likelihood_ratio_ranks_labels_of_one_reference_as_delta_r2(self):
         """Labels sharing a reference differ only in their reduced model, so
@@ -3011,8 +3021,8 @@ class TestDroponeDeltaR2:
         reduced = {'a': fit_ols('y ~ b + c', df), 'b': fit_ols('y ~ a + c', df),
                    'c': fit_ols('y ~ a + b', df)}
         out = dropone_delta_r2(
-            {label: ((full.rsquared, full.df_model, full.ssr),
-                     (fit.rsquared, fit.df_model, fit.ssr))
+            {label: ((full.rsquared, full.df_model, full.llf),
+                     (fit.rsquared, fit.df_model, fit.llf))
              for label, fit in reduced.items()},
             n_obs=len(df))
         assert (out.sort_values('likelihood_ratio')['predictor'].tolist()
@@ -3155,10 +3165,29 @@ class TestSubstitutableOLS:
         assert got.params['x'] == pytest.approx(want.params['x'], abs=1e-10)
         assert got.params['s'] == pytest.approx(want.params['s'], abs=1e-10)
 
-    def test_rss_matches_statsmodels_with_and_without_a_swap(self):
-        """rss() is statsmodels' residual sum of squares for the same design,
-        the stored one and the one with a column swapped in, and `fit` reports
-        the same number under statsmodels' own name."""
+    def test_fit_ssr_matches_statsmodels(self):
+        """`fit` reports statsmodels' residual sum of squares under its own
+        name."""
+        from iblnm.analysis import SubstitutableOLS, fit_ols
+        rng = np.random.default_rng(13)
+        df = self._frame(200, rng)
+        formula = 'response ~ x + s + x:s'
+        assert SubstitutableOLS(formula, df).fit().ssr == pytest.approx(
+            fit_ols(formula, df).ssr)
+
+    def test_llf_matches_statsmodels(self):
+        """`fit().llf` is statsmodels' Gaussian log-likelihood for the same
+        design."""
+        from iblnm.analysis import SubstitutableOLS, fit_ols
+        rng = np.random.default_rng(13)
+        df = self._frame(200, rng)
+        formula = 'response ~ x + s + x:s'
+        assert SubstitutableOLS(formula, df).fit().llf == pytest.approx(
+            fit_ols(formula, df).llf)
+
+    def test_loglik_matches_statsmodels_with_and_without_a_swap(self):
+        """loglik() is statsmodels' log-likelihood for the same design, the
+        stored one and the one with a column swapped in."""
         from iblnm.analysis import SubstitutableOLS, fit_ols
         rng = np.random.default_rng(13)
         df = self._frame(200, rng)
@@ -3166,18 +3195,17 @@ class TestSubstitutableOLS:
         formula = 'response ~ x + s + x:s'
         engine = SubstitutableOLS(formula, df)
 
-        assert engine.rss() == pytest.approx(fit_ols(formula, df).ssr)
-        assert engine.rss(substitution={'x': vals}) == pytest.approx(
-            fit_ols(formula, df.assign(x=vals)).ssr)
-        assert engine.fit().ssr == pytest.approx(fit_ols(formula, df).ssr)
+        assert engine.loglik() == pytest.approx(fit_ols(formula, df).llf)
+        assert engine.loglik(substitution={'x': vals}) == pytest.approx(
+            fit_ols(formula, df.assign(x=vals)).llf)
 
-    def test_rank_deficient_rss_returns_none(self):
-        """rss mirrors r2 on a degenerate swap: None, not a number."""
+    def test_rank_deficient_loglik_returns_none(self):
+        """loglik mirrors r2 on a degenerate swap: None, not a number."""
         from iblnm.analysis import SubstitutableOLS
         rng = np.random.default_rng(3)
         df = self._frame(120, rng)
         engine = SubstitutableOLS('response ~ x + s + x:s', df)
-        assert engine.rss(substitution={'x': np.ones(120)}) is None
+        assert engine.loglik(substitution={'x': np.ones(120)}) is None
 
     def test_rank_deficient_substitution_returns_none(self):
         """A constant substituted column collapses x and x:s, making the design
@@ -3434,21 +3462,22 @@ class TestPermutationNullLikelihoodRatio:
         assert nulls['x:z'] == pytest.approx(expected)
 
     def test_reduced_fit_is_computed_once_per_label(self, monkeypatch):
-        """The reduced fit ignores the donor, so it is one donor-free `rss`
+        """The reduced fit ignores the donor, so it is one donor-free `loglik`
         call however many donors are scored."""
         from iblnm import analysis
         rng = np.random.default_rng(11)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(n, rng) for n in (100, 100, 140)]
         donor_free = []
-        real_rss = analysis.SubstitutableOLS.rss
+        real_loglik = analysis.SubstitutableOLS.loglik
 
-        def counting_rss(self, substitution=None):
+        def counting_loglik(self, substitution=None):
             if substitution is None:
                 donor_free.append(self)
-            return real_rss(self, substitution)
+            return real_loglik(self, substitution)
 
-        monkeypatch.setattr(analysis.SubstitutableOLS, 'rss', counting_rss)
+        monkeypatch.setattr(analysis.SubstitutableOLS, 'loglik',
+                            counting_loglik)
         analysis.permutation_null_likelihood_ratio(
             focal, donors,
             {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},

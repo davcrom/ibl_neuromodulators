@@ -2206,6 +2206,15 @@ def fit_ols(formula: str, df: pd.DataFrame):
     return result
 
 
+def gaussian_loglik(ssr: float, n_obs: int) -> float:
+    """Gaussian log-likelihood of a least-squares fit at its fitted variance.
+
+    ``−n/2 · (log(2π · RSS / n) + 1)``, statsmodels' ``OLSResults.llf``: the
+    error variance is profiled out at its maximum-likelihood value RSS / n.
+    """
+    return -n_obs / 2 * (np.log(2 * np.pi * ssr / n_obs) + 1)
+
+
 @dataclass
 class OLSResult:
     """One ordinary-least-squares fit, as much of it as the callers read.
@@ -2222,6 +2231,9 @@ class OLSResult:
         Centered on the response mean where the design has an intercept.
     ssr : float
         Residual sum of squares.
+    llf : float
+        Gaussian log-likelihood at the fitted error variance
+        (:func:`gaussian_loglik`).
     df_model : float
         Design columns excluding the intercept.
     nobs : int
@@ -2232,6 +2244,7 @@ class OLSResult:
     bse: pd.Series
     rsquared: float
     ssr: float
+    llf: float
     df_model: float
     nobs: int
 
@@ -2307,17 +2320,21 @@ class SubstitutableOLS:
         solved = self._solve(substitution or {})
         return None if solved is None else solved[2]
 
-    def rss(
+    def loglik(
         self,
         substitution: dict[str, np.ndarray] | None = None,
     ) -> float | None:
-        """Residual sum of squares of the model with columns swapped.
+        """Gaussian log-likelihood of the model with columns swapped.
 
         ``substitution`` is as :meth:`r2`; ``None`` is returned for a
-        rank-deficient design, as there.
+        rank-deficient design, as there. The value is :meth:`fit`'s ``llf``
+        without building the standard errors.
         """
         solved = self._solve(substitution or {})
-        return None if solved is None else float(solved[1] @ solved[1])
+        if solved is None:
+            return None
+        resid = solved[1]
+        return gaussian_loglik(float(resid @ resid), len(resid))
 
     def _design(self, substitution: dict[str, np.ndarray]) -> np.ndarray:
         """The design matrix with `substitution` written in.
@@ -2413,6 +2430,7 @@ class SubstitutableOLS:
             bse=pd.Series(errors, index=self._column_names),
             rsquared=r2,
             ssr=ssr,
+            llf=gaussian_loglik(ssr, n_obs),
             df_model=float(n_columns - self._has_intercept),
             nobs=n_obs,
         )
@@ -2428,14 +2446,15 @@ def adjusted_r2(r2: float, n_obs: int, n_params: int) -> float:
     return 1 - (1 - r2) * (n_obs - 1) / (n_obs - n_params - 1)
 
 
-def likelihood_ratio(rss_reference: float, rss_reduced: float,
-                     n_obs: int) -> float:
-    """Likelihood ratio of two nested least-squares fits on the same rows.
+def likelihood_ratio(llf_reference: float, llf_reduced: float) -> float:
+    """Likelihood ratio of two nested fits on the same rows.
 
-    ``n_obs · log(RSS reduced / RSS reference)``: twice the gap between the
-    models' Gaussian log-likelihoods, each at its own fitted error variance.
+    ``2 · (log L reference − log L reduced)``, read from each fit's
+    log-likelihood so any model family that reports one feeds the same test.
+    For least-squares fits (:func:`gaussian_loglik`) it equals
+    ``n · log(RSS reduced / RSS reference)``.
     """
-    return n_obs * np.log(rss_reduced / rss_reference)
+    return 2 * (llf_reference - llf_reduced)
 
 
 def dropone_formulas(
@@ -2493,10 +2512,9 @@ def dropone_delta_r2(r2_by_label: dict, n_obs: int) -> pd.DataFrame:
     Parameters
     ----------
     r2_by_label : dict
-        Label → ``((r2, n_params, rss), (r2, n_params, rss))``, the label's
+        Label → ``((r2, n_params, llf), (r2, n_params, llf))``, the label's
         reference model then its reduced model, where ``n_params`` counts
-        regressors excluding the intercept and ``rss`` is the residual sum of
-        squares.
+        regressors excluding the intercept and ``llf`` is the log-likelihood.
     n_obs : int
         Rows every model in ``r2_by_label`` was fit on — they share one
         complete-case design, which is what makes their R² comparable.
@@ -2512,14 +2530,14 @@ def dropone_delta_r2(r2_by_label: dict, n_obs: int) -> pd.DataFrame:
     """
     rows = []
     for label, (reference, reduced) in r2_by_label.items():
-        r2_ref, n_params_ref, rss_ref = reference
-        r2, n_params, rss = reduced
+        r2_ref, n_params_ref, llf_ref = reference
+        r2, n_params, llf = reduced
         r2_adj_ref = adjusted_r2(r2_ref, n_obs, n_params_ref)
         rows.append(
             {'predictor': label, 'r2': r2_ref, 'r2_adj': r2_adj_ref,
              'delta_r2': r2_ref - r2,
              'delta_r2_adj': r2_adj_ref - adjusted_r2(r2, n_obs, n_params),
-             'likelihood_ratio': likelihood_ratio(rss_ref, rss, n_obs)})
+             'likelihood_ratio': likelihood_ratio(llf_ref, llf)})
     return pd.DataFrame(
         rows,
         columns=['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj',
@@ -2585,7 +2603,7 @@ def permutation_null_likelihood_ratio(
         The scorable-donor likelihood ratios per ``formulas`` key, one entry
         per donor long enough, in ``donor_dfs`` order and nothing resampled. A
         donor whose swapped reference or reduced fit is
-        degenerate (``SubstitutableOLS.rss`` returns ``None``) is skipped for
+        degenerate (``SubstitutableOLS.loglik`` returns ``None``) is skipped for
         that predictor alone, shortening its null by one. A predictor with no
         scorable donor gets an empty array (the caller drops such a session).
     """
@@ -2597,7 +2615,7 @@ def permutation_null_likelihood_ratio(
     }
 
     n_focal = len(focal_df)
-    reduced_rss = {predictor: engines[reduced].rss()
+    reduced_llf = {predictor: engines[reduced].loglik()
                    for predictor, (_, reduced) in formulas.items()}
     null_ratios = {predictor: [] for predictor in formulas}
     for donor_df in donor_dfs:
@@ -2609,12 +2627,12 @@ def permutation_null_likelihood_ratio(
             donor_values = np.prod(
                 [donor_df[token].iloc[:n_focal].to_numpy()
                  for token in predictor.split(':')], axis=0)
-            reference_rss = engines[reference].rss(
+            reference_llf = engines[reference].loglik(
                 substitution={predictor: donor_values})
-            if reference_rss is None or reduced_rss[predictor] is None:
+            if reference_llf is None or reduced_llf[predictor] is None:
                 continue
             null_ratios[predictor].append(likelihood_ratio(
-                reference_rss, reduced_rss[predictor], n_focal))
+                reference_llf, reduced_llf[predictor]))
     return {predictor: np.asarray(ratios, dtype=float)
             for predictor, ratios in null_ratios.items()}
 

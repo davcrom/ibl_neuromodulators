@@ -282,7 +282,7 @@ def _dropone_rows(fits: dict, n_trials: int) -> pd.DataFrame:
         weight for.
     """
     scores = analysis.dropone_delta_r2(
-        {label: tuple((fit.rsquared, fit.df_model, fit.ssr) for fit in pair)
+        {label: tuple((fit.rsquared, fit.df_model, fit.llf) for fit in pair)
          for label, pair in fits.items()},
         n_trials)
     return (scores.rename(columns={'r2': 'r2_reference',
