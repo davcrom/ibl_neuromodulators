@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import patsy
+from scipy.optimize import brentq
 from scipy.stats import sem as scipy_sem
 from tqdm import tqdm
 
@@ -975,6 +976,94 @@ def bootstrap_pooled_pvalue(
     ])
     pooled_null = reduce(draws, axis=1)
     return observed_stat, permutation_pvalue(observed_stat, pooled_null, alternative)
+
+
+def _weighted_squared_deviations(
+    tau2: float, means: np.ndarray, variances: np.ndarray,
+) -> float:
+    """Σ w (y − ȳ_w)² with w = 1 / (v + τ²), ȳ_w the mean weighted by w."""
+    weights = 1 / (variances + tau2)
+    return float(np.sum(weights * (means - np.average(means, weights=weights)) ** 2))
+
+
+def paule_mandel_tau2(means, variances) -> float:
+    """Between-group variance τ² of a random-effects model, by Paule-Mandel.
+
+    τ² is the value at which the weighted sum of squared deviations of the
+    group means from their weighted mean, weights 1 / (v + τ²), equals its
+    expectation, the number of groups less one. That sum falls as τ² grows,
+    so the root is unique.
+
+    Parameters
+    ----------
+    means : 1-D array-like, shape (n_groups,)
+        One mean per group.
+    variances : 1-D array-like, shape (n_groups,)
+        Sampling variance v of each group's mean. Each must be positive.
+
+    Returns
+    -------
+    float
+        τ² ≥ 0. Zero when the sum is already at or below ``n_groups - 1`` at
+        τ² = 0: the group means then differ no more than their sampling
+        variances account for.
+    """
+    means = np.asarray(means, dtype=float)
+    variances = np.asarray(variances, dtype=float)
+    expected = len(means) - 1
+
+    def excess(tau2: float) -> float:
+        return _weighted_squared_deviations(tau2, means, variances) - expected
+
+    if excess(0.0) <= 0:
+        return 0.0
+    # Every weight is below 1 / τ², so the sum is below SS / τ² and has reached
+    # its expectation by τ² = SS / (n_groups - 1).
+    upper = np.sum((means - means.mean()) ** 2) / expected
+    return float(brentq(excess, 0.0, upper))
+
+
+def random_effects_weights(values, groups) -> tuple[np.ndarray, np.ndarray]:
+    """Group means and their random-effects weights 1 / (v + τ²).
+
+    v is a group's sampling variance: the within-group variance pooled over
+    every group, each value measured from its own group's mean, over that
+    group's size. Pooling keeps v positive for a group of one value, or one
+    whose values are all equal. τ² is :func:`paule_mandel_tau2` of the means.
+
+    When no group varies within itself — every group holds one value, or
+    repeats of one — there is no variance to pool and the groups weigh
+    equally.
+
+    Parameters
+    ----------
+    values : 1-D array-like, shape (n_values,)
+        One value per unit.
+    groups : 1-D array-like, shape (n_values,)
+        The group each value belongs to; any hashable labels.
+
+    Returns
+    -------
+    means : np.ndarray, shape (n_groups,)
+        Group means, in sorted label order.
+    weights : np.ndarray, shape (n_groups,)
+        Unnormalized weights, parallel to ``means``.
+    """
+    values = np.asarray(values, dtype=float)
+    _, codes, sizes = np.unique(groups, return_inverse=True, return_counts=True)
+    means = np.bincount(codes, weights=values) / sizes
+    within_ss = np.sum((values - means[codes]) ** 2)
+    if within_ss == 0:
+        return means, np.ones_like(means)
+    variances = within_ss / (len(values) - len(sizes)) / sizes
+    return means, 1 / (variances + paule_mandel_tau2(means, variances))
+
+
+def random_effects_pooled_value(values, groups) -> float:
+    """Random-effects pooled value: the group means averaged with the weights
+    of :func:`random_effects_weights`, whose arguments these are."""
+    means, weights = random_effects_weights(values, groups)
+    return float(np.average(means, weights=weights))
 
 
 def add_fdr_qvalues(

@@ -2690,6 +2690,118 @@ class TestBootstrapPooledPvalue:
         assert p_value == pytest.approx(1 / 100)
 
 
+class TestPauleMandelTau2:
+    def test_equal_variances_give_the_closed_form(self):
+        """With one sampling variance v shared by every group the weights are
+        equal, so the defining equation reduces to SS / (v + τ²) = k - 1 and
+        τ² is the sample variance of the means less v. Five means 0..4 have
+        sample variance 2.5; with v = 0.5, τ² = 2.0."""
+        from iblnm.analysis import paule_mandel_tau2
+        tau2 = paule_mandel_tau2([0., 1., 2., 3., 4.], np.full(5, 0.5))
+        assert tau2 == pytest.approx(2.0)
+
+    def test_unequal_variances_solve_the_defining_equation(self):
+        """Hand-worked five-group example with unequal sampling variances: at
+        the returned τ² the weighted squared deviations of the means from
+        their weighted mean sum to k - 1 = 4."""
+        from iblnm.analysis import paule_mandel_tau2
+        means = np.array([0.2, 1.5, -0.7, 2.4, 0.9])
+        variances = np.array([0.05, 0.10, 0.02, 0.40, 0.20])
+        tau2 = paule_mandel_tau2(means, variances)
+        weights = 1 / (variances + tau2)
+        weighted_mean = np.sum(weights * means) / np.sum(weights)
+        assert tau2 > 0
+        assert np.sum(weights * (means - weighted_mean) ** 2) == pytest.approx(4.0)
+
+    def test_means_closer_than_their_sampling_variance_give_zero(self):
+        """Means that differ by less than their sampling variances explain put
+        the weighted sum below k - 1 at τ² = 0, and τ² is clamped there rather
+        than going negative."""
+        from iblnm.analysis import paule_mandel_tau2
+        assert paule_mandel_tau2([1.0, 1.1, 0.9], np.full(3, 1.0)) == 0.0
+
+
+class TestRandomEffectsWeights:
+    def test_weights_rise_with_group_size_and_stay_below_one_over_tau2(self):
+        """Six groups of sizes 49, 44, 11, 4, 4, 3 drawn with between-group and
+        within-group standard deviation both 1 (τ²/σ² = 1). A larger group has
+        a smaller sampling variance and so a larger weight, equal sizes weigh
+        the same, and no group outweighs 1 / τ² however large it is."""
+        from iblnm.analysis import paule_mandel_tau2, random_effects_weights
+        rng = np.random.default_rng(0)
+        sizes = np.array([49, 44, 11, 4, 4, 3])
+        groups = np.repeat(np.arange(6), sizes)
+        values = rng.normal(0, 1, 6)[groups] + rng.normal(0, 1, sizes.sum())
+
+        means, weights = random_effects_weights(values, groups)
+
+        expected_means = np.array([values[groups == g].mean() for g in range(6)])
+        np.testing.assert_allclose(means, expected_means)
+        assert np.all(np.diff(weights) <= 0)
+        assert weights[0] > weights[1] > weights[2] > weights[3] > weights[5]
+        assert weights[3] == pytest.approx(weights[4])
+        pooled_variance = (
+            np.sum((values - expected_means[groups]) ** 2) / (sizes.sum() - 6)
+        )
+        tau2 = paule_mandel_tau2(expected_means, pooled_variance / sizes)
+        assert tau2 > 0
+        assert np.all(weights < 1 / tau2)
+
+
+class TestRandomEffectsPooledValue:
+    def test_identical_group_means_give_the_flat_mean(self):
+        """Three groups of sizes 4, 2 and 6, each with mean 2: nothing varies
+        between groups, so τ² = 0, each group weighs in proportion to its size
+        and the pooled value is the mean of all twelve values."""
+        from iblnm.analysis import random_effects_pooled_value, random_effects_weights
+        values = np.array([1., 3., 1., 3., 0., 4., 2., 2., 1., 3., 0., 4.])
+        groups = np.repeat(['a', 'b', 'c'], [4, 2, 6])
+        _, weights = random_effects_weights(values, groups)
+        np.testing.assert_allclose(weights / weights.sum(), [4 / 12, 2 / 12, 6 / 12])
+        assert random_effects_pooled_value(values, groups) == pytest.approx(values.mean())
+
+    def test_distant_group_means_weigh_nearly_equally(self):
+        """Groups of 50 and 3 values whose means sit 10 apart with unit spread
+        within: τ² dwarfs both sampling variances, so the pooled value lies
+        within 5% of the plain mean of the two group means, not at the
+        size-weighted mean the large group would dominate."""
+        from iblnm.analysis import random_effects_pooled_value
+        rng = np.random.default_rng(1)
+        large, small = rng.normal(0, 1, 50), rng.normal(10, 1, 3)
+        pooled = random_effects_pooled_value(
+            np.concatenate([large, small]), np.repeat([0, 1], [50, 3]))
+        mean_of_means = (large.mean() + small.mean()) / 2
+        assert pooled == pytest.approx(mean_of_means, rel=0.05)
+
+    def test_one_group_returns_its_mean(self):
+        from iblnm.analysis import random_effects_pooled_value
+        assert random_effects_pooled_value([1., 2., 6.], ['a'] * 3) == pytest.approx(3.0)
+
+    def test_groups_of_one_value_weigh_equally(self):
+        """With one value per group there is no within-group variance to pool,
+        so the groups weigh equally and the pooled value is the plain mean."""
+        from iblnm.analysis import random_effects_pooled_value
+        pooled = random_effects_pooled_value([1., 2., 6.], ['a', 'b', 'c'])
+        assert pooled == pytest.approx(3.0)
+
+    def test_zero_within_group_variance_weighs_groups_equally(self):
+        """Groups whose values are all equal — one value drawn repeatedly by a
+        bootstrap — pool to zero variance; the groups then weigh equally
+        whatever their sizes."""
+        from iblnm.analysis import random_effects_pooled_value
+        values = [1., 1., 1., 1., 5., 5., 9.]
+        groups = np.repeat(['a', 'b', 'c'], [4, 2, 1])
+        assert random_effects_pooled_value(values, groups) == pytest.approx(5.0)
+
+    def test_group_repeated_verbatim_gives_a_finite_value(self):
+        """A bootstrap draws one group twice; under two labels its values are
+        two groups with identical means, and the pooled value stays finite."""
+        from iblnm.analysis import random_effects_pooled_value
+        values = [1., 2., 4., 1., 2., 4., 7., 9.]
+        groups = np.repeat(['a', 'a_again', 'b'], [3, 3, 2])
+        assert np.isfinite(random_effects_pooled_value(values, groups))
+
+
 class TestFitOls:
     def test_recovers_high_r2_on_linear_signal(self):
         """y = 2x + small noise: the fit's R² is high and params are exposed."""
