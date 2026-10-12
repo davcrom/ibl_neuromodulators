@@ -107,33 +107,20 @@ The three flags all narrow which sessions run, never what is built within one.
 ### Importing DDM-HMM fits
 
 `scripts/import_ddm_hmm.py` writes a collaborator's per-mouse DDM-HMM fits from
-`data/ddm-hmm/` into each session's `hmm/ddm-k{K}`, every K the fit carries.
-Run it after every `download.py`, whose whole-file rewrite erases `hmm`, and
-whenever new fits arrive. Each session's `hmm` group is replaced whole, so a
-session its mouse's fit no longer holds ends with none. A session with no stored
-trials, or whose fit rows disagree with its trials (count, `trial`, contrast,
-sign-flipped choice), raises and is skipped with its file untouched; nothing is
-logged to the store.
+`data/ddm-hmm/` into each session's `hmm/ddm-k{K}`. The directory holds the
+collaborator's archive unpacked as delivered: `fit_summary.csv` (one run
+summary per mouse) and `subjects/{subject}/posteriors.csv` and `params.csv`.
+K is the number of `ddm` states in `params.csv`. Run it after every
+`download.py`, whose whole-file rewrite erases `hmm`, and whenever new fits
+arrive. Each session's `hmm` group is replaced whole, so a session its mouse's
+fit no longer holds ends with none. A session with no stored trials, or whose
+fit rows disagree with its trials (count, `trial`, contrast, sign-flipped
+choice on trials the fit does not call omissions), raises and is skipped with
+its file untouched; nothing is logged to the store.
 
 ```bash
 python scripts/import_ddm_hmm.py                        # every fitted mouse
 python scripts/import_ddm_hmm.py --subject ZFM-04019
-```
-
-`scripts/import_ddm_hmm_old.py` is the legacy counterpart for the first-round
-fits in `data/ddm-hmm.old/`, kept until those mice are refit. It writes each
-mouse's best K, renamed to the new format's names (`state_{i}` →
-`p_state_{i}`, `pi0` → `init`, `to_{j}` → `trans_to_{j}`, `K` → `K_ddm`,
-`logL` → `loglik`, `bic` → `BIC`; new-format summary fields the old fit lacks
-are NaN). `map_state` keeps its own name: it is not `viterbi_state`. The old fit
-dropped trials without naming the ones it kept, so its rows are matched to the
-stored trials by ordered reaction time and checked by absolute contrast; only
-matched trials are written. Any mouse with a directory in `data/ddm-hmm/` is
-skipped, even when named. Run both importers after every download.
-
-```bash
-python scripts/import_ddm_hmm_old.py                    # every old-only mouse
-python scripts/import_ddm_hmm_old.py --subject ZFM-06271
 ```
 
 **Analysis scripts build nothing in bulk.** A session missing a product builds
