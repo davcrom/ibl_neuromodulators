@@ -9190,3 +9190,19 @@ class TestExtractResponseMagnitudes:
         magnitudes = ps.extract_response_magnitudes(**_measurement())
 
         assert set(magnitudes['brain_region']) == {ps.brain_region[1]}
+
+    def test_slope_reduction_measures_the_rate_of_change(self):
+        """The signal is three times its sample time, so the slope over any
+        window is 3.0 where the mean would be the window's mean level."""
+        from iblnm.analysis import compute_response_slope
+        ps = _session_with_planted_trials()
+        ps.photometry_responses = {
+            region: responses * 0 + 3 * responses.coords['time']
+            for region, responses in ps.photometry_responses.items()}
+
+        magnitudes = ps.extract_response_magnitudes(
+            window=(0.01, 0.2), masking_events=[], baseline_correct=False,
+            reduction=compute_response_slope)
+
+        np.testing.assert_allclose(magnitudes['response'].values, 3.0)
+        np.testing.assert_allclose(magnitudes['masked_fraction'].values, 0.0)

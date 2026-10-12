@@ -2,7 +2,7 @@ import itertools
 import operator
 import warnings
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -3732,7 +3732,8 @@ class PhotometrySession(PhotometrySessionLoader):
             window: tuple[float, float],
             masking_events: Sequence[str],
             baseline_correct: bool,
-            events: Sequence[str] = RESPONSE_EVENTS) -> pd.DataFrame:
+            events: Sequence[str] = RESPONSE_EVENTS,
+            reduction: Callable = compute_response_magnitude) -> pd.DataFrame:
         """Measure every fiber x event x trial response magnitude, once.
 
         The measurement half of the session's state: identity columns and the
@@ -3750,7 +3751,7 @@ class PhotometrySession(PhotometrySessionLoader):
         Parameters
         ----------
         window : tuple of float
-            Seconds relative to the event, averaged into ``response``, and the
+            Seconds relative to the event, reduced into ``response``, and the
             support ``masked_fraction`` is scored over.
         masking_events : Sequence[str]
             Events past which each trial's samples are blanked, so a window
@@ -3762,6 +3763,10 @@ class PhotometrySession(PhotometrySessionLoader):
         events : Sequence[str]
             Events to measure, in the order the rows are emitted. A fiber whose
             stored cut holds none of them contributes nothing.
+        reduction : Callable
+            ``(response, tpts, window) -> per-trial value``, collapsing each
+            trial's window into ``response``: the mean by default,
+            ``analysis.compute_response_slope`` for the rate of change.
 
         Returns
         -------
@@ -3771,7 +3776,7 @@ class PhotometrySession(PhotometrySessionLoader):
         """
         self.response_magnitudes = _concat_frames(
             [self._recording_magnitudes(recording, window, masking_events,
-                                        baseline_correct, events)
+                                        baseline_correct, events, reduction)
              for recording in zip(self.brain_region, self.hemisphere,
                                   self.target_NM)
              if recording[0] in self.photometry_responses],
@@ -3782,11 +3787,12 @@ class PhotometrySession(PhotometrySessionLoader):
                               window: tuple[float, float],
                               masking_events: Sequence[str],
                               baseline_correct: bool,
-                              events: Sequence[str]) -> pd.DataFrame:
+                              events: Sequence[str],
+                              reduction: Callable) -> pd.DataFrame:
         """One region's per-trial response magnitudes, one row per event x trial.
 
         The stored cut is masked at ``masking_events`` and, where the entry
-        asks for it, baseline-subtracted before the ``window`` mean is taken.
+        asks for it, baseline-subtracted before the ``window`` is reduced.
         Empty when the region's cut holds none of ``events``, so a region the
         analysis does not model drops out of the concatenation rather than
         raising.
@@ -3803,6 +3809,9 @@ class PhotometrySession(PhotometrySessionLoader):
         events : Sequence[str]
             Events to cut, in the order the rows are emitted. Events the stored
             cut does not carry are skipped.
+        reduction : Callable
+            Collapses each trial's window, as
+            :meth:`extract_response_magnitudes` documents it.
 
         Returns
         -------
@@ -3838,7 +3847,7 @@ class PhotometrySession(PhotometrySessionLoader):
                     'hemisphere': hemisphere,
                     'event': event,
                     'trial': trials,
-                    'response': compute_response_magnitude(
+                    'response': reduction(
                         responses.sel(event=event).values, tpts, window),
                     'masked_fraction': compute_masked_fraction(
                         responses.sel(event=event).values, tpts, window),
