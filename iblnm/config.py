@@ -537,7 +537,7 @@ PHOTOMETRY_QC_THRESHOLDS = {
 # Event-based analyses
 RESPONSE_WINDOW = (-1, 1)          # the stored peri-event cut
 BASELINE_WINDOW = (-0.1, 0)        # pre-event baseline, subtracted per trial
-RESPONSE_MAGNITUDE_WINDOW = (0.1, 0.35)  # averaged for a scalar magnitude
+RESPONSE_MAGNITUDE_WINDOW = (0.01, 0.35)  # averaged for a scalar magnitude
 
 # One entry per analysis window, keyed by the analysis unit downstream. `event`
 # is the trials-table column the cut is aligned to, `window` the interval
