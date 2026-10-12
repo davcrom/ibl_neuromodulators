@@ -818,13 +818,15 @@ class TestTargetPvalueTable:
     @staticmethod
     def _ols(rows):
         """Per-recording OLS rows from (eid, subject, target_NM, delta_r2),
-        each carrying a constant null vector so its p-value is deterministic."""
+        each carrying a likelihood ratio a hundred times its ΔR² and a
+        constant null vector so its p-value is deterministic."""
         return pd.DataFrame([
             {'eid': eid, 'subject': subject, 'target_NM': target_NM,
              'brain_region': target_NM.split('-')[0],
              'event': 'stimOnTrigger_times', 'predictor': 'contrast',
              'n_trials': 100, 'delta_r2': delta_r2, 'delta_r2_adj': delta_r2,
-             'null': np.full(5, 0.01), 'n_donors': 5}
+             'likelihood_ratio': 100 * delta_r2,
+             'null': np.full(5, 1.0), 'n_donors': 5}
             for eid, subject, target_NM, delta_r2 in rows
         ])
 
@@ -843,7 +845,7 @@ class TestTargetPvalueTable:
         assert set(by_target.index) == {'VTA-DA', 'DR-5HT'}
         assert by_target.loc['VTA-DA', 'median_delta_r2'] == pytest.approx(0.20)
         assert by_target.loc['VTA-DA', 'n_recordings'] == 3
-        # Every observed median beats the constant 0.01 null, so both cells sit
+        # Every observed median ratio beats the constant 1.0 null, so both cells sit
         # at the bootstrap floor and their q-values are finite, not NaN.
         assert by_target['q_value'].notna().all()
         assert (by_target['q_value'] < 0.05).all()

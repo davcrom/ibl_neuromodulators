@@ -2082,6 +2082,8 @@ class OLSResult:
         Coefficients and their standard errors, indexed by design column name.
     rsquared : float
         Centered on the response mean where the design has an intercept.
+    ssr : float
+        Residual sum of squares.
     df_model : float
         Design columns excluding the intercept.
     nobs : int
@@ -2091,6 +2093,7 @@ class OLSResult:
     params: pd.Series
     bse: pd.Series
     rsquared: float
+    ssr: float
     df_model: float
     nobs: int
 
@@ -2165,6 +2168,18 @@ class SubstitutableOLS:
         """
         solved = self._solve(substitution or {})
         return None if solved is None else solved[2]
+
+    def rss(
+        self,
+        substitution: dict[str, np.ndarray] | None = None,
+    ) -> float | None:
+        """Residual sum of squares of the model with columns swapped.
+
+        ``substitution`` is as :meth:`r2`; ``None`` is returned for a
+        rank-deficient design, as there.
+        """
+        solved = self._solve(substitution or {})
+        return None if solved is None else float(solved[1] @ solved[1])
 
     def _design(self, substitution: dict[str, np.ndarray]) -> np.ndarray:
         """The design matrix with `substitution` written in.
@@ -2252,12 +2267,14 @@ class SubstitutableOLS:
             return None
         beta, resid, r2, ym, Xm = solved
         n_obs, n_columns = Xm.shape
-        sigma2 = resid @ resid / (n_obs - n_columns)
+        ssr = float(resid @ resid)
+        sigma2 = ssr / (n_obs - n_columns)
         errors = np.sqrt(np.diag(np.linalg.inv(Xm.T @ Xm)) * sigma2)
         return OLSResult(
             params=pd.Series(beta, index=self._column_names),
             bse=pd.Series(errors, index=self._column_names),
             rsquared=r2,
+            ssr=ssr,
             df_model=float(n_columns - self._has_intercept),
             nobs=n_obs,
         )
@@ -2271,6 +2288,16 @@ def adjusted_r2(r2: float, n_obs: int, n_params: int) -> float:
     model has as many parameters as it has rows.
     """
     return 1 - (1 - r2) * (n_obs - 1) / (n_obs - n_params - 1)
+
+
+def likelihood_ratio(rss_reference: float, rss_reduced: float,
+                     n_obs: int) -> float:
+    """Likelihood ratio of two nested least-squares fits on the same rows.
+
+    ``n_obs · log(RSS reduced / RSS reference)``: twice the gap between the
+    models' Gaussian log-likelihoods, each at its own fitted error variance.
+    """
+    return n_obs * np.log(rss_reduced / rss_reference)
 
 
 def dropone_formulas(
@@ -2322,12 +2349,16 @@ def dropone_delta_r2(r2_by_label: dict, n_obs: int) -> pd.DataFrame:
     ``delta_r2_adj`` is negative where the regressor buys less than its degrees
     of freedom cost.
 
+    The likelihood ratio (:func:`likelihood_ratio`) is the statistic the swap
+    test reads; the two ΔR² are the effect sizes reported beside it.
+
     Parameters
     ----------
     r2_by_label : dict
-        Label → ``((r2, n_params), (r2, n_params))``, the label's reference
-        model then its reduced model, where ``n_params`` counts regressors
-        excluding the intercept.
+        Label → ``((r2, n_params, rss), (r2, n_params, rss))``, the label's
+        reference model then its reduced model, where ``n_params`` counts
+        regressors excluding the intercept and ``rss`` is the residual sum of
+        squares.
     n_obs : int
         Rows every model in ``r2_by_label`` was fit on — they share one
         complete-case design, which is what makes their R² comparable.
@@ -2336,24 +2367,28 @@ def dropone_delta_r2(r2_by_label: dict, n_obs: int) -> pd.DataFrame:
     -------
     pd.DataFrame
         One row per label, columns
-        ``predictor, r2, r2_adj, delta_r2, delta_r2_adj``. ``r2`` and ``r2_adj``
-        carry that label's reference model's values; the two deltas are the
-        reference's value less the reduced model's. Empty frame with those
-        columns for an empty mapping.
+        ``predictor, r2, r2_adj, delta_r2, delta_r2_adj, likelihood_ratio``.
+        ``r2`` and ``r2_adj`` carry that label's reference model's values; the
+        two deltas are the reference's value less the reduced model's. Empty
+        frame with those columns for an empty mapping.
     """
     rows = []
-    for label, ((r2_ref, n_params_ref), (r2, n_params)) in r2_by_label.items():
+    for label, (reference, reduced) in r2_by_label.items():
+        r2_ref, n_params_ref, rss_ref = reference
+        r2, n_params, rss = reduced
         r2_adj_ref = adjusted_r2(r2_ref, n_obs, n_params_ref)
         rows.append(
             {'predictor': label, 'r2': r2_ref, 'r2_adj': r2_adj_ref,
              'delta_r2': r2_ref - r2,
-             'delta_r2_adj': r2_adj_ref - adjusted_r2(r2, n_obs, n_params)})
+             'delta_r2_adj': r2_adj_ref - adjusted_r2(r2, n_obs, n_params),
+             'likelihood_ratio': likelihood_ratio(rss_ref, rss, n_obs)})
     return pd.DataFrame(
         rows,
-        columns=['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj'])
+        columns=['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj',
+                 'likelihood_ratio'])
 
 
-def permutation_null_delta_r2(
+def permutation_null_likelihood_ratio(
     focal_df: pd.DataFrame,
     donor_dfs: list[pd.DataFrame],
     formulas: dict[str, tuple[str, str]],
@@ -2361,14 +2396,15 @@ def permutation_null_delta_r2(
     *,
     rng: np.random.Generator,
 ) -> dict[str, np.ndarray]:
-    """Cross-session swap null drop-one ΔR² for one focal recording-event.
+    """Cross-session swap null likelihood ratio for one focal recording-event.
 
     Variable-agnostic permutation primitive. For each donor session and each
     label, the focal frame's column of that name is swapped for the donor's
     first ``len(focal_df)`` values for it, and the label's reference model is
     refit via ``SubstitutableOLS`` engines built once from the focal frame —
     one engine per distinct formula, shared by every label that names it. The
-    label's null unique contribution is ΔR²* = R²_reference* − R²_reduced*.
+    label's null statistic is the likelihood ratio of that swapped reference
+    over the label's reduced model (:func:`likelihood_ratio`).
     Every swapped fit runs on all the focal rows, the ones the observed fit
     used, so a donor holding fewer rows than the focal frame cannot cover them
     and is not used. Substituting only the raw column makes the engine
@@ -2408,11 +2444,10 @@ def permutation_null_delta_r2(
     Returns
     -------
     dict[str, np.ndarray]
-        The scorable-donor ΔR² set per ``formulas`` key, one entry per donor
-        long enough, in ``donor_dfs`` order and nothing resampled, so the
-        p-value floor 1 / (n + 1) from :func:`permutation_pvalue` is the
-        resolution the pool actually supports. A donor whose swapped reference or reduced fit is
-        degenerate (``SubstitutableOLS.r2`` returns ``None``) is skipped for
+        The scorable-donor likelihood ratios per ``formulas`` key, one entry
+        per donor long enough, in ``donor_dfs`` order and nothing resampled. A
+        donor whose swapped reference or reduced fit is
+        degenerate (``SubstitutableOLS.rss`` returns ``None``) is skipped for
         that predictor alone, shortening its null by one. A predictor with no
         scorable donor gets an empty array (the caller drops such a session).
     """
@@ -2424,9 +2459,9 @@ def permutation_null_delta_r2(
     }
 
     n_focal = len(focal_df)
-    reduced_r2 = {predictor: engines[reduced].r2()
-                  for predictor, (_, reduced) in formulas.items()}
-    null_deltas = {predictor: [] for predictor in formulas}
+    reduced_rss = {predictor: engines[reduced].rss()
+                   for predictor, (_, reduced) in formulas.items()}
+    null_ratios = {predictor: [] for predictor in formulas}
     for donor_df in donor_dfs:
         if len(donor_df) < n_focal:
             continue
@@ -2436,14 +2471,14 @@ def permutation_null_delta_r2(
             donor_values = np.prod(
                 [donor_df[token].iloc[:n_focal].to_numpy()
                  for token in predictor.split(':')], axis=0)
-            reference_r2 = engines[reference].r2(
+            reference_rss = engines[reference].rss(
                 substitution={predictor: donor_values})
-            if reference_r2 is None or reduced_r2[predictor] is None:
+            if reference_rss is None or reduced_rss[predictor] is None:
                 continue
-            null_deltas[predictor].append(
-                reference_r2 - reduced_r2[predictor])
-    return {predictor: np.asarray(deltas, dtype=float)
-            for predictor, deltas in null_deltas.items()}
+            null_ratios[predictor].append(likelihood_ratio(
+                reference_rss, reduced_rss[predictor], n_focal))
+    return {predictor: np.asarray(ratios, dtype=float)
+            for predictor, ratios in null_ratios.items()}
 
 
 def compute_feature_dispersion(

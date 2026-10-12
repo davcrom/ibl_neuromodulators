@@ -716,10 +716,26 @@ reference, so they hold the main-effects model's R2 on a main-effect row and
 the 18-term model's on an interaction row; `coef` and `coef_se` are the label's
 weight in its reference.
 
+The table is `results/responses/{window}/ols_persession.parquet`, one row per
+recording x event x label, with the columns of `config.OLS_PERSESSION_COLUMNS`:
+
+| Column | Holds |
+|---|---|
+| `eid`, `subject`, `target_NM`, `brain_region`, `event`, `predictor` | the row's identity; `predictor` is the drop-one label |
+| `n_trials` | trials fitted |
+| `r2_reference`, `r2_reference_adj` | R2 of the label's reference model |
+| `delta_r2`, `delta_r2_adj` | reference less reduced, raw and adjusted |
+| `likelihood_ratio` | the tested statistic, n · log(RSS reduced / RSS reference) |
+| `null` | the swapped likelihood ratio from every scorable donor, a list column |
+| `coef`, `coef_se` | the label's weight in its reference |
+| `n_donors` | donors admitted, by scope and by length |
+
+It holds no `p_value` and no `q_value`: nothing is tested per recording.
+
 The key and the value do different jobs, which is why a label cannot be renamed
 to something biological. The value names the reference and lists the terms
 deleted from it, so it defines the two fits. The key names the column swapped
-out in the permutation test: `analysis.permutation_null_delta_r2` splits it on
+out in the permutation test: `analysis.permutation_null_likelihood_ratio` splits it on
 `':'` and reads the donor session's columns of those names, so it must be an
 exact regressor name. A biological name belongs in a display lookup, not in this
 dict.
@@ -787,7 +803,7 @@ Each entry is a settled choice and the source it rests on. An entry marked
   Harris KD (2020). Nonsense correlations in neuroscience. *bioRxiv*.
   doi:10.1101/2020.11.29.402719
 - **The tested statistic is the likelihood ratio; ΔR² is the reported effect
-  size** (*pending*). For least squares the likelihood ratio
+  size.** For least squares the likelihood ratio
   of the full model over the reduced one is n · log(RSS reduced / RSS full),
   with n the trial count and RSS the residual sum of squares. Within one
   recording it ranks the null draws exactly as ΔR² and F do, so a recording's
@@ -901,21 +917,24 @@ Each entry is a settled choice and the source it rests on. An entry marked
 
 #### Significance grains
 
-Each recording's delta-R2 is scored against its own cross-session swap null.
-Two coarser grains pool those stored nulls by drawing one value per recording
-and reducing the draws the same way as the observed values
-(`data.assemble_pvalue_table`), so neither costs a refit:
+Each recording stores its likelihood ratio beside its own cross-session swap
+null of it, and is not tested on its own. Two coarser grains pool those stored
+nulls by drawing one value per recording and reducing the draws the same way
+as the observed likelihood ratios (`data.assemble_pvalue_table`), so neither
+costs a refit:
 
 | Grain | Cell | Statistic | What it colors |
 |---|---|---|---|
-| recording | `(eid, brain_region, event, predictor)` | the fit's own delta-R2 | every dot |
 | mouse | `(target_NM, event, predictor, subject)` | mean over that mouse's recordings | the subject mean dash (`--persession-display session`) |
 | target | `(target_NM, event, predictor)` | median over every recording of the cohort | the pooled median bar (`--persession-display pooled`) |
 
-Every grain is FDR-corrected within `config.PERSESSION_FDR_GROUP_COLS`. All
-three pool the raw `delta_r2` the nulls were built from, while the figures plot
-`delta_r2_adj`, so a bar's height and the statistic behind its color differ by
-the parameter-count charge.
+Both grains are FDR-corrected within `config.PERSESSION_FDR_GROUP_COLS`. Each
+tests the pooled likelihood ratio and reports the pooled raw `delta_r2` beside
+it, while the figures plot `delta_r2_adj`, so a bar's height and the statistic
+behind its color are different quantities. The `session`, `subject` and
+`pooled` displays also color each recording's dot by a per-recording `q_value`
+the table no longer holds, so only `--persession-display target` runs until
+the figures are replaced.
 
 The target grain pools recordings, not mice: a mouse contributing ten sessions
 weighs ten times one contributing a single session, and its pooled null of

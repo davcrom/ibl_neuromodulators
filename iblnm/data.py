@@ -170,8 +170,10 @@ def assemble_pvalue_table(
     """Pool per-recording drop-one ΔR² into a coarser permutation p-value table.
 
     Pure assembler: groups the observed drop-one frame by the grain's cell keys
-    and tests each cell's pooled ΔR² against its recordings' donor null vectors
-    by bootstrap resampling (:func:`iblnm.analysis.bootstrap_pooled_pvalue`).
+    and tests each cell's pooled likelihood ratio against its recordings'
+    donor null vectors, which hold swapped likelihood ratios, by bootstrap
+    resampling (:func:`iblnm.analysis.bootstrap_pooled_pvalue`). The statistic
+    it reports beside that p-value is the cell's pooled ΔR².
     A cell's recordings can carry different-length null vectors — each is an
     arbitrarily ordered donor set — so the pooling resamples one draw per
     recording rather than aligning columns; the vectors need not share a length.
@@ -188,8 +190,9 @@ def assemble_pvalue_table(
     observed : pd.DataFrame
         Per-recording fits (``config.OLS_PERSESSION_COLUMNS``), one row per
         ``(eid, target_NM, brain_region, event, predictor)`` carrying the
-        in-sample ``delta_r2`` beside the ``null`` vector it was scored against
-        and the ``n_donors`` that null was built from. Vector lengths may differ
+        in-sample ``delta_r2`` and ``likelihood_ratio`` beside the ``null``
+        vector of swapped likelihood ratios and the ``n_donors`` that null was
+        built from. Vector lengths may differ
         across recordings — each is an arbitrarily ordered donor set — and a row
         whose ``null`` is empty was not scorable and is dropped from its group.
         Each recording's null holds its whole donor pool, unresampled, so a
@@ -209,8 +212,8 @@ def assemble_pvalue_table(
     pd.DataFrame
         One row per scorable cell in the grain's ``columns`` order. The
         statistic column (``mean_delta_r2`` or ``median_delta_r2``) is the
-        pooled observed statistic, ``p_value`` the one-sided (greater) bootstrap
-        p, and the count column the number of recordings pooled. ``q_value`` is
+        pooled observed ΔR², ``p_value`` the one-sided (greater) bootstrap
+        p of the likelihood ratio pooled the same way, and the count column the number of recordings pooled. ``q_value`` is
         present but NaN — the caller fills it with
         :func:`iblnm.analysis.add_fdr_qvalues`, which chooses the correction
         families.
@@ -218,23 +221,19 @@ def assemble_pvalue_table(
     spec = PVALUE_TABLE_GRAINS[grain]
     rng = np.random.default_rng(random_state)
     rows = []
+    reduce = analysis.BOOTSTRAP_POOLED_STATISTICS[spec.statistic]
     for cell, group in observed.groupby(spec.group_keys, sort=True):
-        scorable = [
-            (row['delta_r2'], np.asarray(row['null']))
-            for _, row in group.iterrows()
-            if np.size(row['null'])
-        ]
-        if not scorable:
+        scorable = group[group['null'].map(np.size) > 0]
+        if scorable.empty:
             continue
-        observed_by_stratum = [delta_r2 for delta_r2, _ in scorable]
-        null_by_stratum = [null for _, null in scorable]
-        pooled_delta_r2, p_value = analysis.bootstrap_pooled_pvalue(
-            observed_by_stratum, null_by_stratum, rng=rng,
+        _, p_value = analysis.bootstrap_pooled_pvalue(
+            scorable['likelihood_ratio'].to_numpy(),
+            [np.asarray(null) for null in scorable['null']], rng=rng,
             n_bootstrap=n_bootstrap, alternative='greater',
             statistic=spec.statistic)
         rows.append({
             **dict(zip(spec.group_keys, cell)),
-            spec.statistic_col: pooled_delta_r2,
+            spec.statistic_col: float(reduce(scorable['delta_r2'])),
             'p_value': p_value,
             spec.count_col: len(scorable),
         })
@@ -271,19 +270,11 @@ def _concat_frames(frames: list[pd.DataFrame], columns: list[str]) -> pd.DataFra
     return pd.concat(populated, ignore_index=True)[columns]
 
 
-# `config.OLS_PERSESSION_COLUMNS` less `q_value`: a session scores its own rows
-# against its own null, but the false-discovery-rate correction pools every
-# session of an (event, predictor) family, so the group fills that column after
-# collecting these frames.
-_SESSION_OLS_COLUMNS = [column for column in OLS_PERSESSION_COLUMNS
-                        if column != 'q_value']
-
-
 def _dropone_rows(fits: dict, n_trials: int) -> pd.DataFrame:
-    """One cell's drop-one ΔR² carrying each dropped regressor's own weight.
+    """One cell's drop-one scores carrying each dropped regressor's own weight.
 
     Every quantity on a row comes from that row's own pair of models: the
-    label's ΔR² is differenced off its reference
+    label's ΔR² and likelihood ratio are taken against its reference
     (:func:`iblnm.analysis.dropone_delta_r2`), ``r2_reference`` /
     ``r2_reference_adj`` are that reference's, and the weight is read off that
     reference's design column of the label's name — patsy renders an
@@ -302,12 +293,13 @@ def _dropone_rows(fits: dict, n_trials: int) -> pd.DataFrame:
     -------
     pandas.DataFrame
         ``predictor, r2_reference, r2_reference_adj, delta_r2, delta_r2_adj,
-        coef, coef_se, n_trials``, one row per label. ``n_trials`` is the
-        cell's, so every row carries it; ``coef`` and ``coef_se`` are blank
-        for a label its reference model reports no weight for.
+        likelihood_ratio, coef, coef_se, n_trials``, one row per label.
+        ``n_trials`` is the cell's, so every row carries it; ``coef`` and
+        ``coef_se`` are blank for a label its reference model reports no
+        weight for.
     """
     scores = analysis.dropone_delta_r2(
-        {label: tuple((fit.rsquared, fit.df_model) for fit in pair)
+        {label: tuple((fit.rsquared, fit.df_model, fit.ssr) for fit in pair)
          for label, pair in fits.items()},
         n_trials)
     return (scores.rename(columns={'r2': 'r2_reference',
@@ -319,19 +311,18 @@ def _dropone_rows(fits: dict, n_trials: int) -> pd.DataFrame:
                     n_trials=n_trials))
 
 
-def _score_against_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
-                        n_donors: int) -> pd.DataFrame:
-    """Score one cell's observed drop-one ΔR² against its own donor null.
+def _attach_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
+                 n_donors: int) -> pd.DataFrame:
+    """Put one cell's swap null on its fitted rows.
 
     Parameters
     ----------
     rows : pandas.DataFrame
-        One cell's fitted rows, one per dropped ``predictor``, carrying the
-        observed ``delta_r2``.
+        One cell's fitted rows, one per dropped ``predictor``.
     nulls : dict[str, numpy.ndarray]
-        That cell's null ΔR² vector per predictor, from
-        :func:`iblnm.analysis.permutation_null_delta_r2`. A predictor no donor
-        was scorable for has an empty vector.
+        That cell's swapped likelihood ratios per predictor, from
+        :func:`iblnm.analysis.permutation_null_likelihood_ratio`. A predictor
+        no donor was scorable for has an empty vector.
     n_donors : int
         Donors admitted for this cell, by scope and by length, recorded on
         every row. A predictor's own null is one entry shorter for each of
@@ -341,22 +332,17 @@ def _score_against_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
     Returns
     -------
     pandas.DataFrame
-        ``rows`` with ``null``, ``p_value`` and ``n_donors`` added. ``null`` is
-        an object column of float32 arrays — parquet stores it as a list column
-        and the per-mouse pooling reads it back rather than refitting.
-        ``p_value`` is the one-sided (greater) permutation p, NaN where the null
-        is empty: an unscorable cell keeps its fit rather than dropping out.
+        ``rows`` with ``null`` and ``n_donors`` added. ``null`` is an object
+        column of float32 arrays — parquet stores it as a list column and the
+        pooled tests read it back rather than refitting. It is empty where no
+        donor was scorable: such a cell keeps its fit rather than dropping
+        out.
     """
     null = [np.asarray(nulls[predictor], dtype=np.float32)
             for predictor in rows['predictor']]
-    p_value = [
-        analysis.permutation_pvalue(delta_r2, vector, 'greater')
-        if vector.size else np.nan
-        for delta_r2, vector in zip(rows['delta_r2'], null)
-    ]
     return rows.assign(
         null=pd.Series(null, index=rows.index, dtype=object),
-        p_value=p_value, n_donors=n_donors)
+        n_donors=n_donors)
 
 
 def _replace_group(parent, name):
@@ -4008,8 +3994,8 @@ class PhotometrySession(PhotometrySessionLoader):
         differenced off that label's own reference
         (:func:`iblnm.analysis.dropone_delta_r2`), the label's weight read off
         the same reference fit (:func:`_dropone_rows`), and the cross-session
-        swap null each label is scored against
-        (:func:`iblnm.analysis.permutation_null_delta_r2`). A model is
+        swap null of each label's likelihood ratio
+        (:func:`iblnm.analysis.permutation_null_likelihood_ratio`). A model is
         identified by its formula, and each distinct one is fitted once
         however many labels name it.
 
@@ -4058,8 +4044,8 @@ class PhotometrySession(PhotometrySessionLoader):
         Returns
         -------
         pandas.DataFrame
-            `_SESSION_OLS_COLUMNS`, one row per ``dropped_terms`` label,
-            tagged with this cell's identity. Empty when the design of any
+            `config.OLS_PERSESSION_COLUMNS`, one row per ``dropped_terms``
+            label, tagged with this cell's identity. Empty when the design of any
             model any label names is degenerate. Assigns nothing.
 
         Raises
@@ -4094,7 +4080,7 @@ class PhotometrySession(PhotometrySessionLoader):
         fits = {formula: self.fit_response_model(frame, formula, response_col)
                 for formula in dict.fromkeys(itertools.chain(*pairs.values()))}
         if any(fit is None for fit in fits.values()):
-            return pd.DataFrame(columns=_SESSION_OLS_COLUMNS)
+            return pd.DataFrame(columns=OLS_PERSESSION_COLUMNS)
 
         if rng is None:
             rng = np.random.default_rng(PERSESSION_PVAL_SEED)
@@ -4103,18 +4089,18 @@ class PhotometrySession(PhotometrySessionLoader):
         donor_frames = [donor
                         for donor in self.select_donors(donors, donor_scope)
                         if len(donor) >= len(frame)]
-        nulls = analysis.permutation_null_delta_r2(
+        nulls = analysis.permutation_null_likelihood_ratio(
             frame, donor_frames, pairs, response_col, rng=rng)
         rows = _dropone_rows(
             {label: (fits[reference], fits[reduced])
              for label, (reference, reduced) in pairs.items()},
             len(frame))
-        return (_score_against_null(rows, nulls, len(donor_frames))
+        return (_attach_null(rows, nulls, len(donor_frames))
                 .assign(eid=self.eid, subject=self.subject,
                         target_NM=dict(zip(self.brain_region,
                                            self.target_NM))[region],
                         brain_region=region, event=event)
-                [_SESSION_OLS_COLUMNS])
+                [OLS_PERSESSION_COLUMNS])
 
     def fit_responses(self,
                       dropped_terms: dict[str, tuple[str, list[str]]],
@@ -4172,10 +4158,8 @@ class PhotometrySession(PhotometrySessionLoader):
         Returns
         -------
         pandas.DataFrame
-            `_SESSION_OLS_COLUMNS`, one row per (region, event,
-            ``dropped_terms`` label); the FDR correction spans sessions, so
-            the group adds
-            ``q_value`` after collecting these. A combination the mask leaves
+            `config.OLS_PERSESSION_COLUMNS`, one row per (region, event,
+            ``dropped_terms`` label). A combination the mask leaves
             under `config.MIN_TRIALS_PERSESSION` rows contributes none, as does
             one whose design is degenerate for any model a label names.
             Assigns nothing.
@@ -4201,7 +4185,7 @@ class PhotometrySession(PhotometrySessionLoader):
             fits.append(self.fit_region_responses(
                 region, event, dropped_terms, donors,
                 response_col=response_col, donor_scope=donor_scope, rng=rng))
-        return _concat_frames(fits, _SESSION_OLS_COLUMNS)
+        return _concat_frames(fits, OLS_PERSESSION_COLUMNS)
 
     @staticmethod
     def fit_response_model(df: pd.DataFrame, formula: str,
@@ -5084,16 +5068,16 @@ class PhotometrySessionGroup:
                      ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Assemble the fitting pass's returns into the population tables.
 
-        A session scores its own rows against its own null, but the
-        false-discovery-rate correction and the per-mouse pooling both span
-        sessions, so they are the group's work: this is where `q_value` is
-        filled and where a mouse's sessions are pooled into one p-value.
+        A session fits its own rows and builds its own null, but the per-mouse
+        pooling spans sessions, so it is the group's work: this is where a
+        mouse's sessions are pooled into one p-value. No significance is
+        computed per recording.
 
         Parameters
         ----------
         fits : list[pandas.DataFrame or None]
             Per-session returns of `PhotometrySession.fit_responses`
-            (`config.OLS_PERSESSION_COLUMNS` less `q_value`), in
+            (`config.OLS_PERSESSION_COLUMNS`), in
             `self.sessions` order. `process` returns None for a session whose
             function raised; it contributes no rows.
         n_bootstrap : int
@@ -5107,23 +5091,20 @@ class PhotometrySessionGroup:
         -------
         ols : pandas.DataFrame
             `config.OLS_PERSESSION_COLUMNS`, one row per (recording, event,
-            dropped predictor), `q_value` corrected within each
-            `config.PERSESSION_FDR_GROUP_COLS` family.
+            dropped predictor).
         mouse : pandas.DataFrame
             `RESPONSE_OLS_MOUSE_PVAL_COLUMNS`, one row per (target_NM, event,
             predictor, subject), pooled from those rows' own `null` vectors
-            (:func:`assemble_pvalue_table`) and corrected over the same
-            families at that coarser grain.
+            (:func:`assemble_pvalue_table`) and corrected within each
+            `config.PERSESSION_FDR_GROUP_COLS` family.
         """
-        ols = analysis.add_fdr_qvalues(
-            _concat_frames([fit for fit in fits if fit is not None],
-                           _SESSION_OLS_COLUMNS),
-            group_cols=PERSESSION_FDR_GROUP_COLS)
+        ols = _concat_frames([fit for fit in fits if fit is not None],
+                             OLS_PERSESSION_COLUMNS)
         mouse = analysis.add_fdr_qvalues(
             assemble_pvalue_table(ols, n_bootstrap=n_bootstrap,
                                   random_state=random_state),
             group_cols=PERSESSION_FDR_GROUP_COLS)
-        return ols[OLS_PERSESSION_COLUMNS], mouse
+        return ols, mouse
 
     def filter_to_recordings(self, df: pd.DataFrame) -> pd.DataFrame:
         """Narrow a saved frame to the group's current recordings.

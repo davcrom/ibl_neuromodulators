@@ -2735,15 +2735,16 @@ class TestDroponeFormulas:
 
 
 class TestDroponeDeltaR2:
-    _COLUMNS = ['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj']
+    _COLUMNS = ['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj',
+                'likelihood_ratio']
 
     def test_each_label_is_differenced_off_its_own_reference(self):
         """One row per label; delta_r2 = its reference − its reduced model; the
         r2 column carries that label's reference R²."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'contrast': ((0.4, 6), (0.1, 5)),
-             'contrast:side': ((0.5, 18), (0.45, 17))},
+            {'contrast': ((0.4, 6, 60.0), (0.1, 5, 90.0)),
+             'contrast:side': ((0.5, 18, 50.0), (0.45, 17, 55.0))},
             n_obs=100)
         assert list(out.columns) == self._COLUMNS
         out = out.set_index('predictor')
@@ -2758,7 +2759,7 @@ class TestDroponeDeltaR2:
         from iblnm.analysis import dropone_delta_r2
         n = 100
         out = dropone_delta_r2(
-            {'contrast': ((0.5, 8), (0.3, 4))}, n_obs=n
+            {'contrast': ((0.5, 8, 50.0), (0.3, 4, 70.0))}, n_obs=n
         ).set_index('predictor')
         adj_full = 1 - (1 - 0.5) * (n - 1) / (n - 8 - 1)
         adj_reduced = 1 - (1 - 0.3) * (n - 1) / (n - 4 - 1)
@@ -2771,7 +2772,7 @@ class TestDroponeDeltaR2:
         onto the raw ones."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'contrast': ((0.5, 0), (0.3, 0))}, n_obs=100
+            {'contrast': ((0.5, 0, 50.0), (0.3, 0, 70.0))}, n_obs=100
         ).set_index('predictor')
         assert out.loc['contrast', 'r2_adj'] == pytest.approx(0.5)
         assert out.loc['contrast', 'delta_r2_adj'] == pytest.approx(
@@ -2782,7 +2783,7 @@ class TestDroponeDeltaR2:
         bias case: the raw delta is 0 but the adjusted delta is negative."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'contrast': ((0.3, 18), (0.3, 12))}, n_obs=200
+            {'contrast': ((0.3, 18, 70.0), (0.3, 12, 70.0))}, n_obs=200
         ).set_index('predictor')
         assert out.loc['contrast', 'delta_r2'] == pytest.approx(0.0)
         assert out.loc['contrast', 'delta_r2_adj'] < 0
@@ -2807,11 +2808,44 @@ class TestDroponeDeltaR2:
         full = fit_ols('y ~ x1 + x2', df)
         reduced = {'x1': fit_ols('y ~ x2', df), 'x2': fit_ols('y ~ x1', df)}
         out = dropone_delta_r2(
-            {label: ((full.rsquared, full.df_model),
-                     (fit.rsquared, fit.df_model))
+            {label: ((full.rsquared, full.df_model, full.ssr),
+                     (fit.rsquared, fit.df_model, fit.ssr))
              for label, fit in reduced.items()},
             n_obs=len(df))
         assert (out['delta_r2'] >= 0).all()
+
+    def test_likelihood_ratio_is_n_log_of_the_rss_ratio(self):
+        """likelihood_ratio = n · log(RSS reduced / RSS reference), each
+        label against its own reference."""
+        from iblnm.analysis import dropone_delta_r2
+        out = dropone_delta_r2(
+            {'contrast': ((0.4, 6, 60.0), (0.1, 5, 90.0)),
+             'contrast:side': ((0.5, 18, 50.0), (0.45, 17, 55.0))},
+            n_obs=100).set_index('predictor')
+        assert out.loc['contrast', 'likelihood_ratio'] == pytest.approx(
+            100 * np.log(90.0 / 60.0))
+        assert out.loc['contrast:side', 'likelihood_ratio'] == pytest.approx(
+            100 * np.log(55.0 / 50.0))
+
+    def test_likelihood_ratio_ranks_labels_of_one_reference_as_delta_r2(self):
+        """Labels sharing a reference differ only in their reduced model, so
+        the likelihood ratio and ΔR² order them identically."""
+        from iblnm.analysis import dropone_delta_r2, fit_ols
+        rng = np.random.default_rng(5)
+        df = pd.DataFrame(rng.normal(0, 1, (300, 3)), columns=['a', 'b', 'c'])
+        df['y'] = (0.9 * df['a'] + 0.4 * df['b'] + 0.1 * df['c']
+                   + rng.normal(0, 1, 300))
+        full = fit_ols('y ~ a + b + c', df)
+        reduced = {'a': fit_ols('y ~ b + c', df), 'b': fit_ols('y ~ a + c', df),
+                   'c': fit_ols('y ~ a + b', df)}
+        out = dropone_delta_r2(
+            {label: ((full.rsquared, full.df_model, full.ssr),
+                     (fit.rsquared, fit.df_model, fit.ssr))
+             for label, fit in reduced.items()},
+            n_obs=len(df))
+        assert (out.sort_values('likelihood_ratio')['predictor'].tolist()
+                == out.sort_values('delta_r2')['predictor'].tolist()
+                == ['c', 'b', 'a'])
 
 
 class TestSubstitutableOLS:
@@ -2949,6 +2983,30 @@ class TestSubstitutableOLS:
         assert got.params['x'] == pytest.approx(want.params['x'], abs=1e-10)
         assert got.params['s'] == pytest.approx(want.params['s'], abs=1e-10)
 
+    def test_rss_matches_statsmodels_with_and_without_a_swap(self):
+        """rss() is statsmodels' residual sum of squares for the same design,
+        the stored one and the one with a column swapped in, and `fit` reports
+        the same number under statsmodels' own name."""
+        from iblnm.analysis import SubstitutableOLS, fit_ols
+        rng = np.random.default_rng(13)
+        df = self._frame(200, rng)
+        vals = rng.normal(0, 1, 200)
+        formula = 'response ~ x + s + x:s'
+        engine = SubstitutableOLS(formula, df)
+
+        assert engine.rss() == pytest.approx(fit_ols(formula, df).ssr)
+        assert engine.rss(substitution={'x': vals}) == pytest.approx(
+            fit_ols(formula, df.assign(x=vals)).ssr)
+        assert engine.fit().ssr == pytest.approx(fit_ols(formula, df).ssr)
+
+    def test_rank_deficient_rss_returns_none(self):
+        """rss mirrors r2 on a degenerate swap: None, not a number."""
+        from iblnm.analysis import SubstitutableOLS
+        rng = np.random.default_rng(3)
+        df = self._frame(120, rng)
+        engine = SubstitutableOLS('response ~ x + s + x:s', df)
+        assert engine.rss(substitution={'x': np.ones(120)}) is None
+
     def test_rank_deficient_substitution_returns_none(self):
         """A constant substituted column collapses x and x:s, making the design
         rank-deficient; r2 returns None rather than raising."""
@@ -2991,7 +3049,7 @@ class TestSubstitutableOLS:
             engine.r2(substitution={'x': rng.normal(0, 1, 100)})
 
 
-class TestPermutationNullDeltaR2:
+class TestPermutationNullLikelihoodRatio:
     @staticmethod
     def _focal_frame(n, rng):
         """Focal frame where response is a strong linear function of x."""
@@ -3006,60 +3064,61 @@ class TestPermutationNullDeltaR2:
         return pd.DataFrame({'x': rng.normal(0, 1, n), 'z': rng.normal(0, 1, n)})
 
     @staticmethod
-    def _scorable_deltas(focal, donors, predictor='x',
+    def _scorable_ratios(focal, donors, predictor='x',
                          full='response ~ x + z', reduced='response ~ z'):
-        """Hand-built scorable-donor ΔR² set: for each donor, swap the first
-        ``len(focal)`` values of its ``predictor`` into the focal frame and
-        take the full−reduced ΔR²."""
+        """Hand-built scorable-donor likelihood ratios: for each donor, swap
+        the first ``len(focal)`` values of its ``predictor`` into the focal
+        frame and take n · log(RSS reduced / RSS full) from two statsmodels
+        fits."""
         from iblnm.analysis import fit_ols
-        deltas = []
+        ratios = []
         for donor in donors:
             swapped = focal.copy()
             swapped[predictor] = donor[predictor].iloc[:len(focal)].to_numpy()
-            deltas.append(fit_ols(full, swapped).rsquared
-                          - fit_ols(reduced, swapped).rsquared)
-        return deltas
+            ratios.append(len(focal) * np.log(
+                fit_ols(reduced, swapped).ssr / fit_ols(full, swapped).ssr))
+        return ratios
 
     def test_null_is_one_entry_per_donor(self):
         """Two scorable donors give a length-2 null holding those two donors'
-        ΔR² in donor order — the pool as computed, unresampled."""
-        from iblnm.analysis import permutation_null_delta_r2
+        likelihood ratios in donor order — the pool as computed, unresampled."""
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(0)
         focal = self._focal_frame(100, rng)
         donors = [pd.DataFrame({'x': rng.normal(0, 1, 100)}) for _ in range(2)]
-        expected = self._scorable_deltas(focal, donors)
-        nulls = permutation_null_delta_r2(
+        expected = self._scorable_ratios(focal, donors)
+        nulls = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(5))
         assert nulls['x'] == pytest.approx(expected)
 
     def test_returns_one_null_per_predictor(self):
         """Two dropped predictors scored over one donor list: one key each,
-        each holding that predictor's own three donor deltas."""
-        from iblnm.analysis import permutation_null_delta_r2
+        each holding that predictor's own three donor ratios."""
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(6)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(100, rng) for _ in range(3)]
-        nulls = permutation_null_delta_r2(
+        nulls = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
             rng=np.random.default_rng(0))
         assert set(nulls) == {'x', 'z'}
         for predictor, reduced in [('x', 'response ~ z'), ('z', 'response ~ x')]:
-            assert nulls[predictor] == pytest.approx(self._scorable_deltas(
+            assert nulls[predictor] == pytest.approx(self._scorable_ratios(
                 focal, donors, predictor, reduced=reduced))
 
     def test_degenerate_donor_is_skipped_per_predictor(self):
         """A donor whose x is constant is rank-deficient for the dropped x and
         skipped there, while its z still donates to the dropped z."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(7)
         focal = self._focal_frame(120, rng)
         donors = [self._donor_frame(120, rng),
                   self._donor_frame(120, rng).assign(x=np.ones(120)),
                   self._donor_frame(120, rng)]
-        nulls = permutation_null_delta_r2(
+        nulls = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
@@ -3070,12 +3129,12 @@ class TestPermutationNullDeltaR2:
     def test_predictor_without_scorable_donor_is_empty_alone(self):
         """Every donor's x is constant, so the dropped x gets an empty null
         while the dropped z, scorable on the same donors, is filled."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(8)
         focal = self._focal_frame(120, rng)
         donors = [self._donor_frame(120, rng).assign(x=np.full(120, fill))
                   for fill in (1.0, 3.0)]
-        nulls = permutation_null_delta_r2(
+        nulls = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
@@ -3100,7 +3159,7 @@ class TestPermutationNullDeltaR2:
 
         monkeypatch.setattr(analysis.SubstitutableOLS, '__init__',
                             counting_init)
-        analysis.permutation_null_delta_r2(
+        analysis.permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
@@ -3112,13 +3171,13 @@ class TestPermutationNullDeltaR2:
         200-row donor cannot cover the focal trials and is not used, and each
         of the other two is a fit on all 300 focal rows with the donor's first
         300 values swapped in."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(1)
         focal = self._focal_frame(300, rng)
         donors = [pd.DataFrame({'x': rng.normal(0, 1, n)})
                   for n in (200, 300, 400)]
-        expected = self._scorable_deltas(focal, donors[1:])
-        nulls = permutation_null_delta_r2(
+        expected = self._scorable_ratios(focal, donors[1:])
+        nulls = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (2,)
@@ -3126,29 +3185,30 @@ class TestPermutationNullDeltaR2:
 
     def test_unrelated_donors_give_small_null_well_below_focal(self):
         """Donors whose x is unrelated to the focal response yield a null whose
-        every value is far below the focal in-sample ΔR²."""
-        from iblnm.analysis import fit_ols, permutation_null_delta_r2
+        every value is far below the focal in-sample likelihood ratio."""
+        from iblnm.analysis import fit_ols, permutation_null_likelihood_ratio
         rng = np.random.default_rng(0)
         focal = self._focal_frame(200, rng)
         donors = [pd.DataFrame({'x': rng.normal(0, 1, 200)}) for _ in range(3)]
-        focal_delta = (fit_ols('response ~ x + z', focal).rsquared
-                       - fit_ols('response ~ z', focal).rsquared)
-        nulls = permutation_null_delta_r2(
+        focal_ratio = len(focal) * np.log(
+            fit_ols('response ~ z', focal).ssr
+            / fit_ols('response ~ x + z', focal).ssr)
+        nulls = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (3,)
-        assert (nulls['x'] < 0.1 * focal_delta).all()
+        assert (nulls['x'] < 0.1 * focal_ratio).all()
 
     def test_degenerate_donor_adds_no_value(self):
         """A donor whose swapped predictor column is constant is rank-deficient
         and dropped, so the null holds the two scorable donors alone."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(2)
         focal = self._focal_frame(120, rng)
         scorable = [pd.DataFrame({'x': rng.normal(0, 1, 120)}) for _ in range(2)]
         donors = [scorable[0], pd.DataFrame({'x': np.ones(120)}), scorable[1]]
-        expected = self._scorable_deltas(focal, scorable)
-        nulls = permutation_null_delta_r2(
+        expected = self._scorable_ratios(focal, scorable)
+        nulls = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'] == pytest.approx(expected)
@@ -3156,12 +3216,12 @@ class TestPermutationNullDeltaR2:
     def test_no_scorable_donor_returns_empty(self):
         """When every donor's swapped column is constant (all rank-deficient),
         no donor is scorable and the returned vector is empty."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(2)
         focal = self._focal_frame(120, rng)
         donors = [pd.DataFrame({'x': np.ones(120)}),
                   pd.DataFrame({'x': np.full(120, 3.0)})]
-        nulls = permutation_null_delta_r2(
+        nulls = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (0,)
@@ -3170,11 +3230,11 @@ class TestPermutationNullDeltaR2:
         """A `formulas` key naming an interaction term is scorable: its donor
         values are built from the term's constituent columns, so the returned
         null has the same length as a main-effect key's."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(3)
         focal = self._focal_frame(120, rng)
         donors = [self._donor_frame(120, rng) for _ in range(3)]
-        nulls = permutation_null_delta_r2(
+        nulls = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
@@ -3184,39 +3244,40 @@ class TestPermutationNullDeltaR2:
     def test_interaction_key_swaps_the_donor_product(self):
         """The values swapped in for an interaction key are the elementwise
         product of the donor's constituent columns, cut to the focal length:
-        the null matches a delta hand-built by writing that product into the
+        the null matches a ratio hand-built by writing that product into the
         focal design's `x:z` column."""
-        from iblnm.analysis import fit_ols, permutation_null_delta_r2
+        from iblnm.analysis import fit_ols, permutation_null_likelihood_ratio
         rng = np.random.default_rng(4)
         focal = self._focal_frame(100, rng)
         donor = self._donor_frame(140, rng)
         hand = focal.assign(
             xz=(donor['x'] * donor['z']).to_numpy()[:len(focal)])
-        expected = (fit_ols('response ~ x + z + xz', hand).rsquared
-                    - fit_ols('response ~ x + z', hand).rsquared)
-        nulls = permutation_null_delta_r2(
+        expected = len(focal) * np.log(
+            fit_ols('response ~ x + z', hand).ssr
+            / fit_ols('response ~ x + z + xz', hand).ssr)
+        nulls = permutation_null_likelihood_ratio(
             focal, [donor],
             {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
         assert nulls['x:z'] == pytest.approx(expected)
 
     def test_reduced_fit_is_computed_once_per_label(self, monkeypatch):
-        """The reduced fit ignores the donor, so it is one donor-free `r2`
+        """The reduced fit ignores the donor, so it is one donor-free `rss`
         call however many donors are scored."""
         from iblnm import analysis
         rng = np.random.default_rng(11)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(n, rng) for n in (100, 100, 140)]
         donor_free = []
-        real_r2 = analysis.SubstitutableOLS.r2
+        real_rss = analysis.SubstitutableOLS.rss
 
-        def counting_r2(self, substitution=None):
+        def counting_rss(self, substitution=None):
             if substitution is None:
                 donor_free.append(self)
-            return real_r2(self, substitution)
+            return real_rss(self, substitution)
 
-        monkeypatch.setattr(analysis.SubstitutableOLS, 'r2', counting_r2)
-        analysis.permutation_null_delta_r2(
+        monkeypatch.setattr(analysis.SubstitutableOLS, 'rss', counting_rss)
+        analysis.permutation_null_likelihood_ratio(
             focal, donors,
             {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
@@ -3224,19 +3285,19 @@ class TestPermutationNullDeltaR2:
 
     def test_each_label_is_swapped_into_its_own_reference(self):
         """Two labels naming different references: `x` is scored in the
-        interaction-free model, so its null matches a delta hand-built there
+        interaction-free model, so its null matches a ratio hand-built there
         and not one built in the model `x:z` names."""
-        from iblnm.analysis import permutation_null_delta_r2
+        from iblnm.analysis import permutation_null_likelihood_ratio
         rng = np.random.default_rng(12)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(100, rng) for _ in range(3)]
-        nulls = permutation_null_delta_r2(
+        nulls = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
-        assert nulls['x'] == pytest.approx(self._scorable_deltas(focal, donors))
-        assert nulls['x'] != pytest.approx(self._scorable_deltas(
+        assert nulls['x'] == pytest.approx(self._scorable_ratios(focal, donors))
+        assert nulls['x'] != pytest.approx(self._scorable_ratios(
             focal, donors, full='response ~ x + z + x:z'))
 
 

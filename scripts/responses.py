@@ -444,7 +444,7 @@ def prepare_donor(ps) -> DonorFrame:
     a regressor column and a trial order, never a response. So the surviving
     trials are one frame per session rather than one per fiber x event, and it
     is typically longer than the focal frames it donates to;
-    :func:`iblnm.analysis.permutation_null_delta_r2` reads its first trials of
+    :func:`iblnm.analysis.permutation_null_likelihood_ratio` reads its first trials of
     the focal frame's count and skips a donor holding fewer.
 
     The frame is coded relative to the session's first fiber's hemisphere,
@@ -684,7 +684,7 @@ def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     ----------
     ols : pandas.DataFrame
         The merged per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``),
-        carrying the ``null`` vector each ``delta_r2`` was scored against.
+        carrying each ``likelihood_ratio`` beside its ``null`` vector.
 
     Returns
     -------
@@ -1010,8 +1010,8 @@ if __name__ == '__main__':
                            if factor not in RESPONSE_MAGNITUDE_COLUMNS]
         magnitudes = magnitudes[RESPONSE_MAGNITUDE_COLUMNS + derived_factors]
 
-        # The FDR correction and the per-mouse pooling both span sessions, so
-        # they happen here rather than in either pass.
+        # The per-mouse pooling spans sessions, so it happens here rather than
+        # in either pass.
         ols, ols_mouse = group.collect_fits([frames[1] for frames in returns])
 
         magnitudes.to_parquet(paths['magnitudes'], index=False)

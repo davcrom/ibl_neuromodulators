@@ -63,21 +63,22 @@ MASKING_DIAGNOSTIC_COLUMNS = (MASKING_DIAGNOSTIC_GROUP_COLS
 RESPONSE_MATRIX_FPATH = RESPONSES_DIR / 'response_matrix.pqt'
 RESPONSE_SIMILARITY_FPATH = RESPONSES_DIR / 'response_similarity_matrix.pqt'
 # Per-recording OLS results at one grain: recording x event x dropped
-# predictor. The drop-one fits, the reference model's coefficients, the
-# permutation significance and the donor-pool size all key on that grain, so
-# they are one frame. `r2_reference` and `r2_reference_adj` are the R² of the
-# row's own reference model, which the labels sharing a reference repeat;
-# `n_trials` repeats across all of a recording-event's rows. `null` is the
-# cell's whole permutation null vector, one float32 entry per scorable donor in
-# an object-dtype column: parquet stores it as a list column, a reader naming
-# other columns pays nothing for it, and holding it makes the per-mouse
-# pooling recomputable without refitting. Its median — the old
-# `delta_r2_null_median` — is derivable from it and so is no longer stored.
+# predictor. The drop-one fits, the reference model's coefficients, the swap
+# null and the donor-pool size all key on that grain, so they are one frame.
+# `r2_reference` and `r2_reference_adj` are the R² of the row's own reference
+# model, which the labels sharing a reference repeat; `n_trials` repeats across
+# all of a recording-event's rows. `likelihood_ratio` is the tested statistic,
+# n · log(RSS reduced / RSS reference), and `null` is the cell's whole swap
+# null of it: the likelihood ratio with each scorable donor's column swapped
+# in, one float32 entry per donor in an object-dtype column. Parquet stores it
+# as a list column, a reader naming other columns pays nothing for it, and
+# holding it makes the pooled tests recomputable without refitting. No
+# significance is stored at this grain.
 OLS_PERSESSION_COLUMNS = ['eid', 'subject', 'target_NM', 'brain_region',
                           'event', 'predictor', 'n_trials', 'r2_reference',
                           'r2_reference_adj', 'delta_r2', 'delta_r2_adj',
-                          'null',
-                          'coef', 'coef_se', 'p_value', 'q_value', 'n_donors']
+                          'likelihood_ratio', 'null',
+                          'coef', 'coef_se', 'n_donors']
 # Per-mouse permutation significance — a coarser grain, so its own frame.
 TASK_ENCODING_DIR = RESULTS_DIR / 'task_encoding'
 DISPERSION_FIGURES_DIR = PROJECT_ROOT / 'figures/task_encoding/dispersion'
