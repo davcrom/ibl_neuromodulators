@@ -174,64 +174,25 @@ def _termsets(formula):
     return [frozenset(t.strip().split(':')) for t in rhs.split('+')]
 
 
-# The per-recording drop-one models, pinned as literal data: `full` carries the
-# six mains and every two-way except side:reward, choice_side:side and
-# choice_side:reward, and each main-effect label's reduced model drops that
-# regressor and every term containing it. The reduced strings are the family the
-# analysis fitted before it was represented as a formula plus a term table, so
-# they pin that representation against what it replaced.
-_EXPECTED_PERSESSION = {
-    'full':
-        '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-        ' + peak_velocity + contrast:side + contrast:reward'
-        ' + contrast:choice_side + contrast:log_reaction_time'
-        ' + contrast:peak_velocity + side:log_reaction_time'
-        ' + side:peak_velocity + reward:log_reaction_time'
-        ' + reward:peak_velocity + choice_side:log_reaction_time'
-        ' + choice_side:peak_velocity + log_reaction_time:peak_velocity',
-    'contrast':
-        '{response} ~ side + reward + choice_side + log_reaction_time'
-        ' + peak_velocity + side:log_reaction_time + side:peak_velocity'
-        ' + reward:log_reaction_time + reward:peak_velocity'
-        ' + choice_side:log_reaction_time + choice_side:peak_velocity'
-        ' + log_reaction_time:peak_velocity',
-    'side':
-        '{response} ~ contrast + reward + choice_side + log_reaction_time'
-        ' + peak_velocity + contrast:reward + contrast:choice_side'
-        ' + contrast:log_reaction_time + contrast:peak_velocity'
-        ' + reward:log_reaction_time + reward:peak_velocity'
-        ' + choice_side:log_reaction_time + choice_side:peak_velocity'
-        ' + log_reaction_time:peak_velocity',
-    'reward':
-        '{response} ~ contrast + side + choice_side + log_reaction_time'
-        ' + peak_velocity + contrast:side + contrast:choice_side'
-        ' + contrast:log_reaction_time + contrast:peak_velocity'
-        ' + side:log_reaction_time + side:peak_velocity'
-        ' + choice_side:log_reaction_time + choice_side:peak_velocity'
-        ' + log_reaction_time:peak_velocity',
-    'choice_side':
-        '{response} ~ contrast + side + reward + log_reaction_time'
-        ' + peak_velocity + contrast:side + contrast:reward'
-        ' + contrast:log_reaction_time + contrast:peak_velocity'
-        ' + side:log_reaction_time + side:peak_velocity'
-        ' + reward:log_reaction_time + reward:peak_velocity'
-        ' + log_reaction_time:peak_velocity',
-    'log_reaction_time':
-        '{response} ~ contrast + side + reward + choice_side + peak_velocity'
-        ' + contrast:side + contrast:reward + contrast:choice_side'
-        ' + contrast:peak_velocity + side:peak_velocity'
-        ' + reward:peak_velocity + choice_side:peak_velocity',
-    'peak_velocity':
-        '{response} ~ contrast + side + reward + choice_side'
-        ' + log_reaction_time + contrast:side + contrast:reward'
-        ' + contrast:choice_side + contrast:log_reaction_time'
-        ' + side:log_reaction_time + reward:log_reaction_time'
-        ' + choice_side:log_reaction_time',
-}
+# The per-recording response model, pinned as literal data: the six mains and
+# every two-way except side:reward, choice_side:side and choice_side:reward.
+_EXPECTED_RESPONSE_MODEL = (
+    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
+    ' + peak_velocity + contrast:side + contrast:reward'
+    ' + contrast:choice_side + contrast:log_reaction_time'
+    ' + contrast:peak_velocity + side:log_reaction_time'
+    ' + side:peak_velocity + reward:log_reaction_time'
+    ' + reward:peak_velocity + choice_side:log_reaction_time'
+    ' + choice_side:peak_velocity + log_reaction_time:peak_velocity')
 
 
 def test_response_model_formula():
-    assert config.RESPONSE_MODEL_FORMULA == _EXPECTED_PERSESSION['full']
+    assert config.RESPONSE_MODEL_FORMULA == _EXPECTED_RESPONSE_MODEL
+
+
+def test_main_effects_formula_holds_the_six_regressors_and_no_interaction():
+    assert (config.formula_terms(config.RESPONSE_MAIN_EFFECTS_FORMULA)
+            == config.PERSESSION_REGRESSORS)
 
 
 def test_response_model_structure():
@@ -258,29 +219,24 @@ def test_dropped_terms_label_set():
 
 
 def test_dropped_terms_per_label():
-    """A main-effect label drops itself and every two-way it enters; an
-    interaction label drops that one term."""
-    dropped = config.RESPONSE_DROPPED_TERMS
-    assert {label: len(dropped[label])
-            for label in config.PERSESSION_REGRESSORS} == {
-        'contrast': 6, 'side': 4, 'reward': 4, 'choice_side': 4,
-        'log_reaction_time': 6, 'peak_velocity': 6}
-    assert dropped['contrast:side'] == ['contrast:side']
-    for label, terms in dropped.items():
-        if ':' in label:
-            assert terms == [label]
-        else:
-            assert all(label in term.split(':') for term in terms)
+    """Every label drops itself alone: a main effect from the main-effects
+    model, an interaction from the model holding all twelve."""
+    for label, (reference, terms) in config.RESPONSE_DROPPED_TERMS.items():
+        assert terms == [label]
+        assert reference == (config.RESPONSE_MAIN_EFFECTS_FORMULA
+                             if label in config.PERSESSION_REGRESSORS
+                             else config.RESPONSE_MODEL_FORMULA), label
 
 
-def test_dropped_terms_reproduce_the_main_effect_family():
-    """The reduced formula each main-effect label builds is the string the
-    drop-one family used to hold, term order included."""
+def test_a_main_effect_label_is_scored_between_interaction_free_models():
+    """`contrast` is the six main effects against the other five: neither
+    model of the pair carries an interaction."""
     from iblnm.analysis import dropone_formulas
-    family = dropone_formulas(config.RESPONSE_MODEL_FORMULA,
-                              config.RESPONSE_DROPPED_TERMS)
-    for label, expected in _EXPECTED_PERSESSION.items():
-        assert family[label] == expected, label
+    reference, reduced = dropone_formulas(
+        config.RESPONSE_DROPPED_TERMS)['contrast']
+    assert reference == config.RESPONSE_MAIN_EFFECTS_FORMULA
+    assert reduced == ('{response} ~ side + reward + choice_side'
+                       ' + log_reaction_time + peak_velocity')
 
 
 def test_an_interaction_label_leaves_its_constituent_mains_standing():
@@ -288,32 +244,25 @@ def test_an_interaction_label_leaves_its_constituent_mains_standing():
     every other two-way, so the ΔR² is the interaction's own contribution over
     a model that already has the additive effects."""
     from iblnm.analysis import dropone_formulas
-    family = dropone_formulas(config.RESPONSE_MODEL_FORMULA,
-                              config.RESPONSE_DROPPED_TERMS)
-    terms = config.formula_terms(family['contrast:side'])
+    reference, reduced = dropone_formulas(
+        config.RESPONSE_DROPPED_TERMS)['contrast:side']
+    terms = config.formula_terms(reduced)
+    assert reference == config.RESPONSE_MODEL_FORMULA
     assert 'contrast:side' not in terms
     assert {'contrast', 'side', 'contrast:reward'} <= set(terms)
 
 
-def test_validate_dropped_terms_accepts_the_shipped_pair():
-    config.validate_dropped_terms(config.RESPONSE_MODEL_FORMULA,
-                                  config.RESPONSE_DROPPED_TERMS)
+def test_validate_dropped_terms_accepts_the_shipped_table():
+    config.validate_dropped_terms(config.RESPONSE_DROPPED_TERMS)
 
 
-def test_validate_dropped_terms_rejects_a_term_outside_the_formula():
-    with pytest.raises(ValueError, match="'side'.*'side:reward'"):
-        config.validate_dropped_terms(
-            config.RESPONSE_MODEL_FORMULA,
-            _dropped_terms(side=['side', 'side:reward']))
-
-
-def test_validate_dropped_terms_rejects_an_undropped_formula_term():
-    """Every term of the model has to be dropped under some label, or its
-    contribution is never measured."""
-    with pytest.raises(ValueError, match="'side:reward'"):
-        config.validate_dropped_terms(
-            config.RESPONSE_MODEL_FORMULA + ' + side:reward',
-            config.RESPONSE_DROPPED_TERMS)
+def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
+    """`contrast:side` is a term of the full model but not of the reference
+    this label names."""
+    with pytest.raises(ValueError, match="'side'.*'contrast:side'"):
+        config.validate_dropped_terms(_dropped_terms(
+            side=(config.RESPONSE_MAIN_EFFECTS_FORMULA,
+                  ['side', 'contrast:side'])))
 
 
 def test_persession_thresholds():

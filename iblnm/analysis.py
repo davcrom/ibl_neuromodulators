@@ -2283,52 +2283,47 @@ def adjusted_r2(r2: float, n_obs: int, n_params: int) -> float:
     return 1 - (1 - r2) * (n_obs - 1) / (n_obs - n_params - 1)
 
 
-def dropone_formulas(formula: str, dropped_terms: dict[str, list[str]],
-                     reference: str = 'full') -> dict[str, str]:
-    """The nested family one drop-one comparison is fitted over.
+def dropone_formulas(
+        dropped_terms: dict[str, tuple[str, list[str]]],
+) -> dict[str, tuple[str, str]]:
+    """The pair of models each drop-one label compares.
 
-    Variable-agnostic string operation: each label's reduced formula is
-    ``formula`` with that label's terms taken out, re-rendered in ``formula``'s
-    own term order so every member of the family builds its design columns in
-    the same sequence and their R² are comparable.
+    Variable-agnostic string operation: a label's reduced formula is its
+    reference with that label's terms taken out, re-rendered in the
+    reference's own term order so the two build their shared design columns in
+    the same sequence. A model is identified by its formula string, so labels
+    naming one reference return the same string and a caller fits it once.
 
     Parameters
     ----------
-    formula : str
-        Full-model Wilkinson formula, its placeholders (e.g. ``{response}``)
-        left unfilled — substituting into the rendered family and rendering the
-        substituted formula give the same string.
-    dropped_terms : dict[str, list[str]]
-        Label → the ``formula`` terms removed under it. A term absent from
-        ``formula`` reduces nothing; :func:`iblnm.config.validate_dropped_terms`
-        is what rejects one.
-    reference : str
-        Key the unreduced ``formula`` is returned under.
+    dropped_terms : dict[str, tuple[str, list[str]]]
+        Label → (reference formula, the terms removed from it). Placeholders
+        (e.g. ``{response}``) are left unfilled — substituting into the
+        rendered pair and rendering the substituted formula give the same
+        string. A term absent from the reference reduces nothing;
+        :func:`iblnm.config.validate_dropped_terms` is what rejects one.
 
     Returns
     -------
-    dict[str, str]
-        ``{reference: formula}`` plus one reduced formula per label.
+    dict[str, tuple[str, str]]
+        Label → ``(reference formula, reduced formula)``.
     """
-    lhs, terms = formula.split('~')[0].strip(), formula_terms(formula)
     return {
-        reference: formula,
-        **{label: f"{lhs} ~ " + ' + '.join(term for term in terms
-                                           if term not in dropped)
-           for label, dropped in dropped_terms.items()},
+        label: (reference,
+                f"{reference.split('~')[0].strip()} ~ "
+                + ' + '.join(term for term in formula_terms(reference)
+                             if term not in dropped))
+        for label, (reference, dropped) in dropped_terms.items()
     }
 
 
-def dropone_delta_r2(r2_by_name, n_obs: int,
-                     reference: str = 'full') -> pd.DataFrame:
-    """Drop-one ΔR² for one unit, differencing each reduced model off a baseline.
+def dropone_delta_r2(r2_by_label: dict, n_obs: int) -> pd.DataFrame:
+    """Drop-one ΔR² for one unit, each label differenced off its own reference.
 
-    Pure, in-sample, single-unit counterpart to ``crossval_lmm``'s differencing:
-    ``r2_by_name`` maps model name → (R², parameter count) for one
-    recording×event, where one key is the full ``reference`` model and each other
-    key is a reduced model with one regressor dropped. Each reduced model's ΔR²
-    is the R² the reference gains over it — the dropped regressor's unique
-    in-sample contribution.
+    Pure, in-sample, single-unit counterpart to ``crossval_lmm``'s
+    differencing. Each label's ΔR² is the R² its reference gains over its
+    reduced model — the dropped terms' unique in-sample contribution to that
+    reference.
 
     Raw ΔR² is biased upward by the parameters the reference spends and the
     reduced model does not: a regressor that explains nothing still raises the
@@ -2339,34 +2334,30 @@ def dropone_delta_r2(r2_by_name, n_obs: int,
 
     Parameters
     ----------
-    r2_by_name : dict or pd.Series
-        Mapping of model name → ``(r2, n_params)`` for one unit, where
-        ``n_params`` counts regressors excluding the intercept. Must contain
-        ``reference``.
+    r2_by_label : dict
+        Label → ``((r2, n_params), (r2, n_params))``, the label's reference
+        model then its reduced model, where ``n_params`` counts regressors
+        excluding the intercept.
     n_obs : int
-        Rows every model in ``r2_by_name`` was fit on — they share one
+        Rows every model in ``r2_by_label`` was fit on — they share one
         complete-case design, which is what makes their R² comparable.
-    reference : str
-        Key naming the full model each reduced model's ΔR² is measured against.
 
     Returns
     -------
     pd.DataFrame
-        One row per non-``reference`` name, columns
+        One row per label, columns
         ``predictor, r2, r2_adj, delta_r2, delta_r2_adj``. ``r2`` and ``r2_adj``
-        carry the reference model's values (the same on every row); the two
-        deltas are the reference's value less that row's reduced model. Empty
-        frame with those columns if only the reference is present.
+        carry that label's reference model's values; the two deltas are the
+        reference's value less the reduced model's. Empty frame with those
+        columns for an empty mapping.
     """
-    r2_ref, n_params_ref = r2_by_name[reference]
-    r2_adj_ref = adjusted_r2(r2_ref, n_obs, n_params_ref)
-    rows = [
-        {'predictor': name, 'r2': r2_ref, 'r2_adj': r2_adj_ref,
-         'delta_r2': r2_ref - r2,
-         'delta_r2_adj': r2_adj_ref - adjusted_r2(r2, n_obs, n_params)}
-        for name, (r2, n_params) in r2_by_name.items()
-        if name != reference
-    ]
+    rows = []
+    for label, ((r2_ref, n_params_ref), (r2, n_params)) in r2_by_label.items():
+        r2_adj_ref = adjusted_r2(r2_ref, n_obs, n_params_ref)
+        rows.append(
+            {'predictor': label, 'r2': r2_ref, 'r2_adj': r2_adj_ref,
+             'delta_r2': r2_ref - r2,
+             'delta_r2_adj': r2_adj_ref - adjusted_r2(r2, n_obs, n_params)})
     return pd.DataFrame(
         rows,
         columns=['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj'])
@@ -2375,8 +2366,7 @@ def dropone_delta_r2(r2_by_name, n_obs: int,
 def permutation_null_delta_r2(
     focal_df: pd.DataFrame,
     donor_dfs: list[pd.DataFrame],
-    full_formula: str,
-    reduced_formulas: dict[str, str],
+    formulas: dict[str, tuple[str, str]],
     response_col: str = 'response',
     *,
     rng: np.random.Generator,
@@ -2384,16 +2374,16 @@ def permutation_null_delta_r2(
     """Cross-session swap null drop-one ΔR² for one focal recording-event.
 
     Variable-agnostic permutation primitive. For each donor session and each
-    dropped key, the focal frame's column of that name is swapped for the
-    donor's values for it (truncating both to the shorter length), and
-    the full and reduced models are refit via ``SubstitutableOLS`` engines built
-    once from the focal frame — one full engine shared by every predictor, one
-    reduced engine each. The dropped predictor's null unique contribution is
-    ΔR²* = R²_full* − R²_reduced* on those rows. Substituting only the raw column
-    makes the engine recompute the predictor's interaction columns from the
-    swapped values while every other column stays at its real focal value, so
-    the reduced model remains the real baseline. The reduced fit ignores the
-    donor entirely, so it is computed once per ``(predictor, row count)`` and
+    label, the focal frame's column of that name is swapped for the donor's
+    values for it (truncating both to the shorter length), and the label's
+    reference and reduced models are refit via ``SubstitutableOLS`` engines
+    built once from the focal frame — one engine per distinct formula, shared
+    by every label that names it. The label's null unique contribution is
+    ΔR²* = R²_reference* − R²_reduced* on those rows. Substituting only the raw
+    column makes the engine recompute the predictor's interaction columns from
+    the swapped values while every other column stays at its real focal value,
+    so the reduced model remains the real baseline. The reduced fit ignores
+    the donor entirely, so it is computed once per ``(formula, row count)`` and
     reused across donors of equal length.
 
     Parameters
@@ -2405,20 +2395,18 @@ def permutation_null_delta_r2(
         first ``L`` rows.
     donor_dfs : list[pd.DataFrame]
         Donor coded frames for the same event, one per donor session. Only the
-        ``reduced_formulas`` key columns of each are read.
-    full_formula : str
-        Wilkinson formula template with a ``{response}`` placeholder for the
-        full model, shared by every dropped predictor.
-    reduced_formulas : dict[str, str]
-        Maps each swapped key to the reduced formula template dropping it. A
-        key naming a raw predictor column is swapped for the donor's column of
-        that name and propagates into every interaction it enters; a key naming
-        an interaction term — ``'contrast:side'`` — is swapped for the product
-        of the donor's ``':'``-split constituent columns and replaces that
-        design column alone, leaving the focal mains standing. The swapped
-        product is near-orthogonal to those retained mains where the real
-        product is collinear with them, so an interaction's test runs
-        conservative.
+        columns the ``formulas`` keys name are read.
+    formulas : dict[str, tuple[str, str]]
+        Maps each swapped key to its ``(reference, reduced)`` formula
+        templates, each with a ``{response}`` placeholder
+        (:func:`dropone_formulas`). A key naming a raw predictor column is
+        swapped for the donor's column of that name and propagates into every
+        interaction of its reference it enters; a key naming an interaction
+        term — ``'contrast:side'`` — is swapped for the product of the donor's
+        ``':'``-split constituent columns and replaces that design column
+        alone, leaving the focal mains standing. The swapped product is
+        near-orthogonal to those retained mains where the real product is
+        collinear with them, so an interaction's test runs conservative.
     response_col : str
         Response column substituted into every formula template.
     rng : np.random.Generator
@@ -2429,40 +2417,39 @@ def permutation_null_delta_r2(
     Returns
     -------
     dict[str, np.ndarray]
-        The scorable-donor ΔR² set per ``reduced_formulas`` key, one entry per
-        donor in ``donor_dfs`` order and nothing resampled, so the p-value
-        floor 1 / (n + 1) from :func:`permutation_pvalue` is the resolution the
-        pool actually supports. A donor whose swapped full or reduced fit is
+        The scorable-donor ΔR² set per ``formulas`` key, one entry per donor in
+        ``donor_dfs`` order and nothing resampled, so the p-value floor
+        1 / (n + 1) from :func:`permutation_pvalue` is the resolution the pool
+        actually supports. A donor whose swapped reference or reduced fit is
         degenerate (``SubstitutableOLS.r2`` returns ``None``) is skipped for
         that predictor alone, shortening its null by one. A predictor with no
         scorable donor gets an empty array (the caller drops such a session).
     """
-    full = SubstitutableOLS(full_formula.format(response=response_col),
-                            focal_df)
-    reduced = {
-        predictor: SubstitutableOLS(formula.format(response=response_col),
-                                    focal_df)
-        for predictor, formula in reduced_formulas.items()
+    engines = {
+        formula: SubstitutableOLS(formula.format(response=response_col),
+                                  focal_df)
+        for formula in {formula for pair in formulas.values()
+                        for formula in pair}
     }
 
-    null_deltas = {predictor: [] for predictor in reduced}
+    null_deltas = {predictor: [] for predictor in formulas}
     reduced_r2 = {}
     for donor_df in donor_dfs:
         length = min(len(focal_df), len(donor_df))
-        for predictor, engine in reduced.items():
-            key = (predictor, length)
+        for predictor, (reference, reduced) in formulas.items():
+            key = (reduced, length)
             if key not in reduced_r2:
-                reduced_r2[key] = engine.r2(n_rows=length)
+                reduced_r2[key] = engines[reduced].r2(n_rows=length)
             # One token is the donor's own column; several are its product, the
             # donor's values for that interaction's design column.
             donor_values = np.prod(
                 [donor_df[token].iloc[:length].to_numpy()
                  for token in predictor.split(':')], axis=0)
-            full_r2 = full.r2(substitution={predictor: donor_values},
-                              n_rows=length)
-            if full_r2 is None or reduced_r2[key] is None:
+            reference_r2 = engines[reference].r2(
+                substitution={predictor: donor_values}, n_rows=length)
+            if reference_r2 is None or reduced_r2[key] is None:
                 continue
-            null_deltas[predictor].append(full_r2 - reduced_r2[key])
+            null_deltas[predictor].append(reference_r2 - reduced_r2[key])
     return {predictor: np.asarray(deltas, dtype=float)
             for predictor, deltas in null_deltas.items()}
 

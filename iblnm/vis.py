@@ -3137,20 +3137,21 @@ def _dropone_rows(label, predictor=None):
 def _total_r2_rows():
     """Grid rows + shared y-label for the per-session full-model R² figure.
 
-    Adjusted rather than raw R², matching ``_dropone_rows``: the full model
-    spends 18 parameters and each reduced model 12, so a raw R² would put the
-    two figures on different scales — the ΔR² panel charged for its parameters
-    and the total panel not.
+    Adjusted rather than raw R², matching ``_dropone_rows``: a raw R² would
+    put the two figures on different scales — the ΔR² panel charged for its
+    parameters and the total panel not.
 
     Returns
     -------
     rows : list[tuple[str, str, str]]
-        A single ``(row_label, value_column, predictor)`` reading full-model
-        ``r2_full_adj`` off one predictor (it repeats across predictors per
-        session).
+        A single ``(row_label, value_column, predictor)`` reading
+        ``r2_reference_adj`` off one interaction label, whose reference is the
+        full 18-term model (it repeats across the interaction labels per
+        session). A main-effect label's reference is the main-effects model.
     supylabel : str
     """
-    return ([('full model R²', 'r2_full_adj', PERSESSION_REGRESSORS[0])],
+    return ([('full model R²', 'r2_reference_adj',
+              DROPONE_TERM_CLASSES['interaction'][0])],
             'adjusted R² (per-session, in-sample)')
 
 
@@ -3467,8 +3468,8 @@ def plot_ols_total_r2(df, title):
     """Per-session full-model R² — single row × event columns.
 
     Same format as ``plot_ols_dropone`` but a separate figure (its own y-axis),
-    plotting the full-model ``r2_full_adj`` (read off one predictor, since it
-    repeats across them). See ``_persession_subject_grid``.
+    plotting the full-model ``r2_reference_adj`` (read off one interaction
+    label, since it repeats across them). See ``_persession_subject_grid``.
     """
     rows, supylabel = _total_r2_rows()
     return _persession_subject_grid(df, title, rows, supylabel,

@@ -45,8 +45,7 @@ from iblnm.config import (
     RESPONSES_DIR, RESPONSE_FIGURES_DIR, RESPONSE_MAGNITUDE_COLUMNS,
     MASKING_DIAGNOSTIC_GROUP_COLS,
     MASKING_DIAGNOSTIC_STATISTICS,
-    RESPONSE_EVENTS, RESPONSES, FIGURE_DPI, RESPONSE_MODEL_FORMULA,
-    RESPONSE_DROPPED_TERMS, TRACE_INSET_TARGETNMS,
+    RESPONSE_EVENTS, RESPONSES, FIGURE_DPI, RESPONSE_DROPPED_TERMS, TRACE_INSET_TARGETNMS,
     MIN_RESPONSE_TIME, PERSESSION_FDR_GROUP_COLS, PERSESSION_PVAL_SEED,
 )
 from iblnm import task
@@ -509,7 +508,7 @@ def _join_trials(magnitudes: pd.DataFrame,
     return task.add_relative_contrast(magnitudes.merge(trials, on='trial'))
 
 
-def fit_session(ps, entry: dict, formula: str, dropped_terms: dict,
+def fit_session(ps, entry: dict, dropped_terms: dict,
                 donors: dict) -> tuple[pd.DataFrame, pd.DataFrame,
                                        pd.DataFrame]:
     """Second pass: fit one session's drop-one models against the donor pool.
@@ -531,10 +530,8 @@ def fit_session(ps, entry: dict, formula: str, dropped_terms: dict,
         subtracted, the events past which a trial's samples are blanked, and
         the ANOVA factors whose binned members are cut against this session's
         own quantiles.
-    formula : str
-        Full-model Wilkinson formula, ``config.RESPONSE_MODEL_FORMULA``.
     dropped_terms : dict
-        Drop-one label -> terms reduced out of ``formula`` under it,
+        Drop-one label -> (reference formula, terms reduced out of it),
         ``config.RESPONSE_DROPPED_TERMS``.
     donors : dict
         The whole pass's donor pool, keyed by eid; the session narrows it to
@@ -574,7 +571,7 @@ def fit_session(ps, entry: dict, formula: str, dropped_terms: dict,
         entry['window'], entry['masking_events'], entry['baseline_correct'],
         events=[entry['event']])
     unfiltered = _join_trials(ps.masking_diagnostics(), ps.trials)
-    fits = ps.fit_responses(formula, dropped_terms, donors,
+    fits = ps.fit_responses(dropped_terms, donors,
                             **PERSESSION_TRIAL_CRITERIA)
     ps.filter_trials(**PERSESSION_TRIAL_CRITERIA)
     magnitudes = _join_trials(ps.response_magnitudes, ps.trials)
@@ -995,7 +992,6 @@ if __name__ == '__main__':
         print("Fitting per-session drop-one OLS models...")
         returns = [frames for frames in
                    group.process(fit_session, entry=entry,
-                                 formula=RESPONSE_MODEL_FORMULA,
                                  dropped_terms=RESPONSE_DROPPED_TERMS,
                                  donors=donors)
                    if frames is not None]

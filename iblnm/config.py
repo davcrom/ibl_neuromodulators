@@ -65,16 +65,18 @@ RESPONSE_SIMILARITY_FPATH = RESPONSES_DIR / 'response_similarity_matrix.pqt'
 # Per-recording OLS results at one grain: recording x event x dropped
 # predictor. The drop-one fits, the reference model's coefficients, the
 # permutation significance and the donor-pool size all key on that grain, so
-# they are one frame. The reference-model quantities (n_trials, r2_full,
-# r2_full_adj) repeat across a recording-event's predictor rows. `null` is the
+# they are one frame. `r2_reference` and `r2_reference_adj` are the R² of the
+# row's own reference model, which the labels sharing a reference repeat;
+# `n_trials` repeats across all of a recording-event's rows. `null` is the
 # cell's whole permutation null vector, one float32 entry per scorable donor in
 # an object-dtype column: parquet stores it as a list column, a reader naming
 # other columns pays nothing for it, and holding it makes the per-mouse
 # pooling recomputable without refitting. Its median — the old
 # `delta_r2_null_median` — is derivable from it and so is no longer stored.
 OLS_PERSESSION_COLUMNS = ['eid', 'subject', 'target_NM', 'brain_region',
-                          'event', 'predictor', 'n_trials', 'r2_full',
-                          'r2_full_adj', 'delta_r2', 'delta_r2_adj', 'null',
+                          'event', 'predictor', 'n_trials', 'r2_reference',
+                          'r2_reference_adj', 'delta_r2', 'delta_r2_adj',
+                          'null',
                           'coef', 'coef_se', 'p_value', 'q_value', 'n_donors']
 # Per-mouse permutation significance — a coarser grain, so its own frame.
 TASK_ENCODING_DIR = RESULTS_DIR / 'task_encoding'
@@ -812,45 +814,51 @@ RESPONSE_MODEL_FORMULA = (
     ' + reward:peak_velocity + choice_side:log_reaction_time'
     ' + choice_side:peak_velocity + log_reaction_time:peak_velocity')
 
-# Drop-one labels: each maps to the RESPONSE_MODEL_FORMULA terms removed to build
-# that label's reduced model, whose ΔR² against the full model is the label's
-# unique contribution. The label is the unit of identity downstream — the
-# `predictor` value in the output tables, the figure filename and the plot label
-# — and nothing derives it from its term list, so a label may name any set of
-# terms. Written out rather than generated for that reason. A main-effect label
-# drops itself and every two-way it enters; an interaction label drops one term,
-# leaving its constituent mains standing.
+# The reference a main effect is scored against: the six PERSESSION_REGRESSORS
+# and none of their interactions, so a main effect is assessed in models that
+# carry no term it is marginal to (Nelder 1977).
+RESPONSE_MAIN_EFFECTS_FORMULA = (
+    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
+    ' + peak_velocity')
+
+# Drop-one labels: each names a pair of models, a reference and the reference
+# less the listed terms, whose ΔR² is the label's unique contribution. The
+# entry is `(reference formula, [dropped terms])`. The label is the unit of
+# identity downstream — the `predictor` value in the output tables, the figure
+# filename and the plot label — and nothing derives it from its term list, so a
+# label may name any reference and any set of its terms. Written out rather
+# than generated for that reason. A main-effect label drops itself from the
+# main-effects model; an interaction label drops one term from the model
+# holding all twelve, leaving its constituent mains standing.
 RESPONSE_DROPPED_TERMS = {
-    'contrast': ['contrast', 'contrast:side', 'contrast:reward',
-                 'contrast:choice_side', 'contrast:log_reaction_time',
-                 'contrast:peak_velocity'],
-    'side': ['side', 'contrast:side', 'side:log_reaction_time',
-             'side:peak_velocity'],
-    'reward': ['reward', 'contrast:reward', 'reward:log_reaction_time',
-               'reward:peak_velocity'],
-    'choice_side': ['choice_side', 'contrast:choice_side',
-                    'choice_side:log_reaction_time',
-                    'choice_side:peak_velocity'],
-    'log_reaction_time': ['log_reaction_time', 'contrast:log_reaction_time',
-                          'side:log_reaction_time', 'reward:log_reaction_time',
-                          'choice_side:log_reaction_time',
-                          'log_reaction_time:peak_velocity'],
-    'peak_velocity': ['peak_velocity', 'contrast:peak_velocity',
-                      'side:peak_velocity', 'reward:peak_velocity',
-                      'choice_side:peak_velocity',
-                      'log_reaction_time:peak_velocity'],
-    'contrast:side': ['contrast:side'],
-    'contrast:reward': ['contrast:reward'],
-    'contrast:choice_side': ['contrast:choice_side'],
-    'contrast:log_reaction_time': ['contrast:log_reaction_time'],
-    'contrast:peak_velocity': ['contrast:peak_velocity'],
-    'side:log_reaction_time': ['side:log_reaction_time'],
-    'side:peak_velocity': ['side:peak_velocity'],
-    'reward:log_reaction_time': ['reward:log_reaction_time'],
-    'reward:peak_velocity': ['reward:peak_velocity'],
-    'choice_side:log_reaction_time': ['choice_side:log_reaction_time'],
-    'choice_side:peak_velocity': ['choice_side:peak_velocity'],
-    'log_reaction_time:peak_velocity': ['log_reaction_time:peak_velocity'],
+    'contrast': (RESPONSE_MAIN_EFFECTS_FORMULA, ['contrast']),
+    'side': (RESPONSE_MAIN_EFFECTS_FORMULA, ['side']),
+    'reward': (RESPONSE_MAIN_EFFECTS_FORMULA, ['reward']),
+    'choice_side': (RESPONSE_MAIN_EFFECTS_FORMULA, ['choice_side']),
+    'log_reaction_time': (RESPONSE_MAIN_EFFECTS_FORMULA,
+                          ['log_reaction_time']),
+    'peak_velocity': (RESPONSE_MAIN_EFFECTS_FORMULA, ['peak_velocity']),
+    'contrast:side': (RESPONSE_MODEL_FORMULA, ['contrast:side']),
+    'contrast:reward': (RESPONSE_MODEL_FORMULA, ['contrast:reward']),
+    'contrast:choice_side': (RESPONSE_MODEL_FORMULA,
+                             ['contrast:choice_side']),
+    'contrast:log_reaction_time': (RESPONSE_MODEL_FORMULA,
+                                   ['contrast:log_reaction_time']),
+    'contrast:peak_velocity': (RESPONSE_MODEL_FORMULA,
+                               ['contrast:peak_velocity']),
+    'side:log_reaction_time': (RESPONSE_MODEL_FORMULA,
+                               ['side:log_reaction_time']),
+    'side:peak_velocity': (RESPONSE_MODEL_FORMULA, ['side:peak_velocity']),
+    'reward:log_reaction_time': (RESPONSE_MODEL_FORMULA,
+                                 ['reward:log_reaction_time']),
+    'reward:peak_velocity': (RESPONSE_MODEL_FORMULA,
+                             ['reward:peak_velocity']),
+    'choice_side:log_reaction_time': (RESPONSE_MODEL_FORMULA,
+                                      ['choice_side:log_reaction_time']),
+    'choice_side:peak_velocity': (RESPONSE_MODEL_FORMULA,
+                                  ['choice_side:peak_velocity']),
+    'log_reaction_time:peak_velocity': (RESPONSE_MODEL_FORMULA,
+                                        ['log_reaction_time:peak_velocity']),
 }
 
 
@@ -865,44 +873,35 @@ def formula_terms(formula: str) -> list[str]:
     return [term.strip() for term in formula.split('~')[1].split('+')]
 
 
-def validate_dropped_terms(formula: str,
-                           dropped_terms: dict[str, list[str]]) -> None:
-    """Check a drop-one term table against the model it drops terms from.
+def validate_dropped_terms(
+        dropped_terms: dict[str, tuple[str, list[str]]]) -> None:
+    """Check each drop-one label's terms against that label's reference model.
 
-    Raises rather than logging: a term that matches nothing in the formula
-    silently reduces nothing, and a formula term no label drops is a
-    contribution the analysis never measures. Both are configuration errors.
+    Raises rather than logging: a term that matches nothing in its reference
+    silently reduces nothing, which is a configuration error.
 
     Parameters
     ----------
-    formula : str
-        A RESPONSE_MODEL_FORMULA-shaped Wilkinson formula.
-    dropped_terms : dict[str, list[str]]
-        A RESPONSE_DROPPED_TERMS-shaped table, label → terms dropped under it.
+    dropped_terms : dict[str, tuple[str, list[str]]]
+        A RESPONSE_DROPPED_TERMS-shaped table, label → (reference formula,
+        terms dropped from it).
 
     Raises
     ------
     ValueError
         Naming the offending label and term, when a listed term is not a term
-        of `formula`; or naming the term, when a formula term appears under no
-        label.
+        of the label's reference formula.
     """
-    terms = formula_terms(formula)
-    for label, dropped in dropped_terms.items():
+    for label, (reference, dropped) in dropped_terms.items():
+        terms = formula_terms(reference)
         for term in dropped:
             if term not in terms:
                 raise ValueError(
                     f"drop-one label {label!r} drops term {term!r}, which is "
-                    'not a term of the response model formula')
-    covered = {term for dropped in dropped_terms.values() for term in dropped}
-    for term in terms:
-        if term not in covered:
-            raise ValueError(
-                f"response model term {term!r} is dropped under no drop-one "
-                'label, so its contribution is never measured')
+                    'not a term of its reference model formula')
 
 
-validate_dropped_terms(RESPONSE_MODEL_FORMULA, RESPONSE_DROPPED_TERMS)
+validate_dropped_terms(RESPONSE_DROPPED_TERMS)
 
 # False-start cutoff: a go trial whose response_time is at or below this is a
 # wheel turn already underway at stimulus onset, not a response to the stimulus.

@@ -349,8 +349,8 @@ class _LinkSession:
     def masking_diagnostics(self):
         return self._magnitudes
 
-    def fit_responses(self, formula, dropped_terms, donors, **criteria):
-        self.fitted = (formula, dropped_terms, donors, criteria)
+    def fit_responses(self, dropped_terms, donors, **criteria):
+        self.fitted = (dropped_terms, donors, criteria)
         return self.fits
 
     def filter_trials(self, **criteria):
@@ -367,15 +367,13 @@ class TestLinkFunctions:
     def test_fit_session_forwards_its_arguments_and_returns_three_frames(self):
         from scripts.responses import PERSESSION_TRIAL_CRITERIA, fit_session
         ps = _LinkSession()
-        formula = '{response} ~ contrast'
-        dropped_terms = {'contrast': ['contrast']}
+        dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
         donors = {'eid-1': 'donor'}
 
         magnitudes, fits, unfiltered = fit_session(
-            ps, RESPONSES['stimulus'], formula, dropped_terms, donors)
+            ps, RESPONSES['stimulus'], dropped_terms, donors)
 
-        assert ps.fitted == (formula, dropped_terms, donors,
-                             PERSESSION_TRIAL_CRITERIA)
+        assert ps.fitted == (dropped_terms, donors, PERSESSION_TRIAL_CRITERIA)
         assert fits is ps.fits
         # The fitting loop leaves the mask on one fiber x event; the same
         # criteria are re-applied without one before the view is read.
@@ -392,8 +390,8 @@ class TestLinkFunctions:
         ps = _LinkSession()
 
         magnitudes, _, unfiltered = fit_session(
-            ps, RESPONSES['stimulus'], '{response} ~ contrast',
-            {'contrast': ['contrast']}, {})
+            ps, RESPONSES['stimulus'],
+            {'contrast': ('{response} ~ contrast', ['contrast'])}, {})
 
         assert list(unfiltered['trial']) == [0, 1, 2]
         assert ps._MASKED_AWAY_TRIAL not in set(magnitudes['trial'])
@@ -410,8 +408,9 @@ class TestLinkFunctions:
         ps = _LinkSession()
         entry = RESPONSES[window]
 
-        fit_session(ps, entry, '{response} ~ contrast',
-                    {'contrast': ['contrast']}, {})
+        fit_session(
+            ps, entry, {'contrast': ('{response} ~ contrast', ['contrast'])},
+            {})
 
         measured = [(args, kwargs) for name, args, kwargs in ps.called
                     if name == 'extract_response_magnitudes']
@@ -437,8 +436,9 @@ class TestReactionTimeBins:
         entry = {**RESPONSES['stimulus'],
                  'ANOVA': {'side': [], 'reaction_time_bin': []}}
 
-        magnitudes, _, _ = fit_session(ps, entry, '{response} ~ contrast',
-                                       {'contrast': ['contrast']}, {})
+        magnitudes, _, _ = fit_session(
+            ps, entry, {'contrast': ('{response} ~ contrast', ['contrast'])},
+            {})
 
         assert set(magnitudes['reaction_time_bin']) <= {'low', 'mid', 'high'}
 
@@ -866,8 +866,8 @@ class TestPlotPersessionFigures:
                 rows.append({
                     'eid': f'e{s}', 'subject': f's{s}', 'target_NM': 'VTA-DA',
                     'brain_region': 'VTA', 'event': 'stimOnTrigger_times',
-                    'predictor': p, 'n_trials': 100, 'r2_full': 0.5,
-                    'r2_full_adj': 0.45, 'delta_r2': delta + 0.02,
+                    'predictor': p, 'n_trials': 100, 'r2_reference': 0.5,
+                    'r2_reference_adj': 0.45, 'delta_r2': delta + 0.02,
                     'delta_r2_adj': delta,
                     'coef': 0.2, 'coef_se': 0.05, 'p_value': 0.01,
                     'q_value': 0.02, 'n_donors': 700})
@@ -1217,7 +1217,7 @@ class TestTwoPassRun:
 
     @staticmethod
     def _run(tmp_path):
-        from tests.test_data import _persession_group, _response_model
+        from tests.test_data import _persession_group
         from scripts.responses import fit_session, prepare_donor
         group = _persession_group(
             tmp_path, [('eid-0', 'subj-0', 'VTA-r', 'r', 'VTA-DA'),
@@ -1225,11 +1225,10 @@ class TestTwoPassRun:
             unusable_trials=True)
 
         donors = group.collect_donor_frames(group.process(prepare_donor))
-        formula, dropped_terms = _response_model()
         returns = [frames for frames in
                    group.process(fit_session, entry=RESPONSES['stimulus'],
-                                 formula=formula,
-                                 dropped_terms=dropped_terms, donors=donors)
+                                 dropped_terms=RESPONSE_DROPPED_TERMS,
+                                 donors=donors)
                    if frames is not None]
         magnitudes = pd.concat([frames[0] for frames in returns],
                                ignore_index=True)

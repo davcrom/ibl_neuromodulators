@@ -279,46 +279,44 @@ _SESSION_OLS_COLUMNS = [column for column in OLS_PERSESSION_COLUMNS
                         if column != 'q_value']
 
 
-def _dropone_rows(fits: dict, n_trials: int,
-                  reference: str = 'full') -> pd.DataFrame:
+def _dropone_rows(fits: dict, n_trials: int) -> pd.DataFrame:
     """One cell's drop-one ΔR² carrying each dropped regressor's own weight.
 
-    The dropped ``predictor`` and the reference model's ``regressor`` are the
-    same names, so differencing the family
-    (:func:`iblnm.analysis.dropone_delta_r2`) and reading its weights
-    (:func:`_coefficient_rows`) give one row per predictor once joined. The
-    reference's R² repeats across those rows, which ``r2_full`` /
-    ``r2_full_adj`` say.
+    Every quantity on a row comes from that row's own pair of models: the
+    label's ΔR² is differenced off its reference
+    (:func:`iblnm.analysis.dropone_delta_r2`), ``r2_reference`` /
+    ``r2_reference_adj`` are that reference's, and the weight is read off that
+    reference's design column of the label's name — patsy renders an
+    interaction (``'contrast:side'``) exactly as the drop-one labels do.
 
     Parameters
     ----------
     fits : dict
-        Model name -> fitted ``statsmodels`` result, every member of one
-        event's family fitted on the same complete-case rows. None may be
-        ``None``; the caller drops a cell with a degenerate member before
-        calling.
+        Label -> ``(reference fit, reduced fit)``, every model of one cell
+        fitted on the same complete-case rows. None may be ``None``; the
+        caller drops a cell with a degenerate model before calling.
     n_trials : int
         Rows every model was fit on, which the adjusted R² is penalized over.
-    reference : str
-        Full-model key each reduced model's ΔR² is measured against and whose
-        weights are read.
 
     Returns
     -------
     pandas.DataFrame
-        ``predictor, r2_full, r2_full_adj, delta_r2, delta_r2_adj, coef,
-        coef_se, n_trials``, one row per dropped predictor. ``n_trials`` is
-        the cell's, so every row carries it; ``coef`` and ``coef_se`` are
-        blank for a predictor the reference model reports no weight for.
+        ``predictor, r2_reference, r2_reference_adj, delta_r2, delta_r2_adj,
+        coef, coef_se, n_trials``, one row per label. ``n_trials`` is the
+        cell's, so every row carries it; ``coef`` and ``coef_se`` are blank
+        for a label its reference model reports no weight for.
     """
     scores = analysis.dropone_delta_r2(
-        {name: (fit.rsquared, fit.df_model) for name, fit in fits.items()},
-        n_trials, reference)
-    weights = _coefficient_rows(fits[reference]).rename(
-        columns={'regressor': 'predictor'})
-    return (scores.rename(columns={'r2': 'r2_full', 'r2_adj': 'r2_full_adj'})
-            .merge(weights, on='predictor', how='left')
-            .assign(n_trials=n_trials))
+        {label: tuple((fit.rsquared, fit.df_model) for fit in pair)
+         for label, pair in fits.items()},
+        n_trials)
+    return (scores.rename(columns={'r2': 'r2_reference',
+                                   'r2_adj': 'r2_reference_adj'})
+            .assign(coef=[reference.params.get(label, np.nan)
+                          for label, (reference, _) in fits.items()],
+                    coef_se=[reference.bse.get(label, np.nan)
+                             for label, (reference, _) in fits.items()],
+                    n_trials=n_trials))
 
 
 def _score_against_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
@@ -359,24 +357,6 @@ def _score_against_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
     return rows.assign(
         null=pd.Series(null, index=rows.index, dtype=object),
         p_value=p_value, n_donors=n_donors)
-
-
-def _coefficient_rows(fit) -> pd.DataFrame:
-    """Weight and SE per fitted term, interactions included.
-
-    Reads every column of the fitted design but the intercept, so an
-    interaction's weight comes through under its patsy name
-    (``'contrast:side'``) — the same rendering the drop-one labels take, which
-    is what lets :func:`_dropone_rows` join the two on ``predictor``. A term
-    the model does not carry contributes no row. No refit — ``fit`` is the
-    already-fitted reference model.
-    """
-    terms = [name for name in fit.params.index if name != 'Intercept']
-    return pd.DataFrame({
-        'regressor': terms,
-        'coef': fit.params[terms].values,
-        'coef_se': fit.bse[terms].values,
-    })
 
 
 def _replace_group(parent, name):
@@ -4013,10 +3993,9 @@ class PhotometrySession(PhotometrySessionLoader):
         admits = _SESSION_DONOR_SCOPES[donor_scope]
         return [donor.frame for donor in donors.values() if admits(self, donor)]
 
-    def fit_region_responses(self, region: str, event: str, formula: str,
-                             dropped_terms: dict[str, list[str]],
+    def fit_region_responses(self, region: str, event: str,
+                             dropped_terms: dict[str, tuple[str, list[str]]],
                              donors: dict[str, DonorFrame],
-                             reference: str = 'full',
                              response_col: str = 'response',
                              donor_scope: str = 'exclude_subject',
                              rng: np.random.Generator | None = None,
@@ -4024,12 +4003,14 @@ class PhotometrySession(PhotometrySessionLoader):
                              ) -> pd.DataFrame:
         """Fit one fiber x event on the rows the trial mask currently selects.
 
-        The whole drop-one result for one cell: the family fitted and
-        differenced off ``reference``
-        (:func:`iblnm.analysis.dropone_delta_r2`), the reference model's
-        weights read off the same fits (:func:`_coefficient_rows`), and the
-        cross-session swap null each dropped predictor is scored against
-        (:func:`iblnm.analysis.permutation_null_delta_r2`).
+        The whole drop-one result for one cell: each label's reduced model
+        differenced off that label's own reference
+        (:func:`iblnm.analysis.dropone_delta_r2`), the label's weight read off
+        the same reference fit (:func:`_dropone_rows`), and the cross-session
+        swap null each label is scored against
+        (:func:`iblnm.analysis.permutation_null_delta_r2`). A model is
+        identified by its formula, and each distinct one is fitted once
+        however many labels name it.
 
         It drops no rows. The frame it fits is ``self.trials`` coded — this
         fiber's hemisphere-relative ``side`` and ``choice_side``
@@ -4044,20 +4025,15 @@ class PhotometrySession(PhotometrySessionLoader):
             The fiber and the event this cell measures, keying both
             ``self._response_magnitudes`` and the trials-table column
             :func:`response_column` names.
-        formula : str
-            Full-model Wilkinson formula, `{response}` unfilled
-            (`config.RESPONSE_MODEL_FORMULA`).
-        dropped_terms : dict[str, list[str]]
-            Drop-one label → the ``formula`` terms reduced out under it
-            (`config.RESPONSE_DROPPED_TERMS`). One row of the result per
-            label; :func:`iblnm.analysis.dropone_formulas` renders the family.
+        dropped_terms : dict[str, tuple[str, list[str]]]
+            Drop-one label → (reference formula, `{response}` unfilled, and
+            the terms reduced out of it) (`config.RESPONSE_DROPPED_TERMS`).
+            One row of the result per label;
+            :func:`iblnm.analysis.dropone_formulas` renders each label's pair.
         donors : dict[str, DonorFrame]
             Every prepared donor of the pass, keyed by eid, this session's own
             included; ``donor_scope`` excludes it (:meth:`select_donors`). An
             empty mapping fits without scoring.
-        reference : str
-            Key the unreduced ``formula`` is fitted under, and the baseline
-            each reduced model's ΔR² is measured against.
         response_col : str
             Name the magnitudes are modelled under, substituted into each
             formula. Not :func:`response_column`'s name, which carries the
@@ -4074,9 +4050,8 @@ class PhotometrySession(PhotometrySessionLoader):
         -------
         pandas.DataFrame
             `_SESSION_OLS_COLUMNS`, one row per ``dropped_terms`` label,
-            tagged with this cell's identity. Empty when any family member's
-            design is degenerate, since the cell's R² is then incomparable
-            across the family. Assigns nothing.
+            tagged with this cell's identity. Empty when the design of any
+            model any label names is degenerate. Assigns nothing.
 
         Raises
         ------
@@ -4105,9 +4080,9 @@ class PhotometrySession(PhotometrySessionLoader):
         frame = frame.join(self.cell_magnitudes(region, event)
                            .rename(response_col), on='trial')
 
-        family = analysis.dropone_formulas(formula, dropped_terms, reference)
-        fits = {name: self.fit_response_model(frame, member, response_col)
-                for name, member in family.items()}
+        pairs = analysis.dropone_formulas(dropped_terms)
+        fits = {formula: self.fit_response_model(frame, formula, response_col)
+                for formula in dict.fromkeys(itertools.chain(*pairs.values()))}
         if any(fit is None for fit in fits.values()):
             return pd.DataFrame(columns=_SESSION_OLS_COLUMNS)
 
@@ -4115,11 +4090,11 @@ class PhotometrySession(PhotometrySessionLoader):
             rng = np.random.default_rng(PERSESSION_PVAL_SEED)
         donor_frames = self.select_donors(donors, donor_scope)
         nulls = analysis.permutation_null_delta_r2(
-            frame, donor_frames, family[reference],
-            {name: member for name, member in family.items()
-             if name != reference},
-            response_col, rng=rng)
-        rows = _dropone_rows(fits, len(frame), reference)
+            frame, donor_frames, pairs, response_col, rng=rng)
+        rows = _dropone_rows(
+            {label: (fits[reference], fits[reduced])
+             for label, (reference, reduced) in pairs.items()},
+            len(frame))
         return (_score_against_null(rows, nulls, len(donor_frames))
                 .assign(eid=self.eid, subject=self.subject,
                         target_NM=dict(zip(self.brain_region,
@@ -4127,11 +4102,10 @@ class PhotometrySession(PhotometrySessionLoader):
                         brain_region=region, event=event)
                 [_SESSION_OLS_COLUMNS])
 
-    def fit_responses(self, formula: str,
-                      dropped_terms: dict[str, list[str]],
+    def fit_responses(self,
+                      dropped_terms: dict[str, tuple[str, list[str]]],
                       donors: dict[str, DonorFrame],
                       events: Sequence[str] = RESPONSE_EVENTS,
-                      reference: str = 'full',
                       response_col: str = 'response',
                       donor_scope: str = 'exclude_subject',
                       random_state: int = PERSESSION_PVAL_SEED,
@@ -4159,21 +4133,16 @@ class PhotometrySession(PhotometrySessionLoader):
 
         Parameters
         ----------
-        formula : str
-            Full-model Wilkinson formula, `{response}` unfilled
-            (`config.RESPONSE_MODEL_FORMULA`); shared by every event.
-        dropped_terms : dict[str, list[str]]
-            Drop-one label → the ``formula`` terms reduced out under it
-            (`config.RESPONSE_DROPPED_TERMS`).
+        dropped_terms : dict[str, tuple[str, list[str]]]
+            Drop-one label → (reference formula, `{response}` unfilled, and
+            the terms reduced out of it) (`config.RESPONSE_DROPPED_TERMS`);
+            shared by every event.
         donors : dict[str, DonorFrame]
             Every prepared donor of the pass, keyed by eid, this session's own
             included; ``donor_scope`` excludes it (:meth:`select_donors`). An
             empty mapping fits without scoring.
         events : Sequence[str]
             Events to fit, crossed with `self.brain_region`.
-        reference : str
-            Key the unreduced ``formula`` is fitted under, and the baseline
-            each reduced model's ΔR² is measured against.
         response_col : str
             Name the magnitudes are modelled under, substituted into each
             formula.
@@ -4194,8 +4163,8 @@ class PhotometrySession(PhotometrySessionLoader):
             the group adds
             ``q_value`` after collecting these. A combination the mask leaves
             under `config.MIN_TRIALS_PERSESSION` rows contributes none, as does
-            one whose design is degenerate for any family member. Assigns
-            nothing.
+            one whose design is degenerate for any model a label names.
+            Assigns nothing.
         """
         cells = list(itertools.product(self.brain_region, events))
         self.add_trial_columns(pd.DataFrame(
@@ -4216,8 +4185,7 @@ class PhotometrySession(PhotometrySessionLoader):
             if len(self.trials) < MIN_TRIALS_PERSESSION:
                 continue
             fits.append(self.fit_region_responses(
-                region, event, formula, dropped_terms, donors,
-                reference=reference,
+                region, event, dropped_terms, donors,
                 response_col=response_col, donor_scope=donor_scope, rng=rng))
         return _concat_frames(fits, _SESSION_OLS_COLUMNS)
 

@@ -2713,46 +2713,44 @@ class TestFitOls:
 
 
 class TestDroponeFormulas:
-    """The full model plus one reduced formula per dropped-term label."""
+    """One (reference, reduced) formula pair per dropped-term label."""
 
     _FULL = '{response} ~ a + b + c + a:b + a:c'
-    _DROPPED = {'a': ['a', 'a:b', 'a:c'], 'a:b': ['a:b']}
+    _MAINS = '{response} ~ a + b + c'
+    _DROPPED = {'a': (_MAINS, ['a']), 'a:b': (_FULL, ['a:b']),
+                'a:*': (_FULL, ['a:b', 'a:c'])}
 
-    def test_reference_carries_the_full_formula_unchanged(self):
+    def test_each_label_carries_its_own_reference_unchanged(self):
         from iblnm.analysis import dropone_formulas
-        family = dropone_formulas(self._FULL, self._DROPPED)
-        assert family['full'] == self._FULL
+        family = dropone_formulas(self._DROPPED)
+        assert family['a'][0] == self._MAINS
+        assert family['a:b'][0] == self._FULL
 
-    def test_a_label_drops_exactly_its_terms_in_the_full_order(self):
+    def test_a_label_drops_exactly_its_terms_in_its_references_order(self):
         from iblnm.analysis import dropone_formulas
-        family = dropone_formulas(self._FULL, self._DROPPED)
-        assert family['a'] == '{response} ~ b + c'
-        assert family['a:b'] == '{response} ~ a + b + c + a:c'
-
-    def test_the_reference_key_is_the_callers(self):
-        from iblnm.analysis import dropone_formulas
-        family = dropone_formulas(self._FULL, self._DROPPED,
-                                  reference='reference')
-        assert set(family) == {'reference', 'a', 'a:b'}
+        family = dropone_formulas(self._DROPPED)
+        assert family['a'][1] == '{response} ~ b + c'
+        assert family['a:b'][1] == '{response} ~ a + b + c + a:c'
+        assert family['a:*'][1] == '{response} ~ a + b + c'
 
 
 class TestDroponeDeltaR2:
     _COLUMNS = ['predictor', 'r2', 'r2_adj', 'delta_r2', 'delta_r2_adj']
 
-    def test_difference_against_reference(self):
-        """One row per non-reference name; delta_r2 = ref − reduced; the r2
-        column carries the reference R² on every row."""
+    def test_each_label_is_differenced_off_its_own_reference(self):
+        """One row per label; delta_r2 = its reference − its reduced model; the
+        r2 column carries that label's reference R²."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'full': (0.5, 8), 'contrast': (0.3, 4), 'side': (0.45, 6)},
+            {'contrast': ((0.4, 6), (0.1, 5)),
+             'contrast:side': ((0.5, 18), (0.45, 17))},
             n_obs=100)
         assert list(out.columns) == self._COLUMNS
-        assert set(out['predictor']) == {'contrast', 'side'}
-        assert 'full' not in out['predictor'].values
         out = out.set_index('predictor')
-        assert out.loc['contrast', 'delta_r2'] == pytest.approx(0.2)
-        assert out.loc['side', 'delta_r2'] == pytest.approx(0.05)
-        assert (out['r2'] == 0.5).all()
+        assert list(out.index) == ['contrast', 'contrast:side']
+        assert out.loc['contrast', 'delta_r2'] == pytest.approx(0.3)
+        assert out.loc['contrast:side', 'delta_r2'] == pytest.approx(0.05)
+        assert out['r2'].tolist() == [0.4, 0.5]
 
     def test_adjusted_delta_matches_hand_computed_difference(self):
         """delta_r2_adj differences the two models' adjusted R², each penalized
@@ -2760,7 +2758,7 @@ class TestDroponeDeltaR2:
         from iblnm.analysis import dropone_delta_r2
         n = 100
         out = dropone_delta_r2(
-            {'full': (0.5, 8), 'contrast': (0.3, 4)}, n_obs=n
+            {'contrast': ((0.5, 8), (0.3, 4))}, n_obs=n
         ).set_index('predictor')
         adj_full = 1 - (1 - 0.5) * (n - 1) / (n - 8 - 1)
         adj_reduced = 1 - (1 - 0.3) * (n - 1) / (n - 4 - 1)
@@ -2773,7 +2771,7 @@ class TestDroponeDeltaR2:
         onto the raw ones."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'full': (0.5, 0), 'contrast': (0.3, 0)}, n_obs=100
+            {'contrast': ((0.5, 0), (0.3, 0))}, n_obs=100
         ).set_index('predictor')
         assert out.loc['contrast', 'r2_adj'] == pytest.approx(0.5)
         assert out.loc['contrast', 'delta_r2_adj'] == pytest.approx(
@@ -2784,15 +2782,15 @@ class TestDroponeDeltaR2:
         bias case: the raw delta is 0 but the adjusted delta is negative."""
         from iblnm.analysis import dropone_delta_r2
         out = dropone_delta_r2(
-            {'full': (0.3, 18), 'contrast': (0.3, 12)}, n_obs=200
+            {'contrast': ((0.3, 18), (0.3, 12))}, n_obs=200
         ).set_index('predictor')
         assert out.loc['contrast', 'delta_r2'] == pytest.approx(0.0)
         assert out.loc['contrast', 'delta_r2_adj'] < 0
 
-    def test_reference_only_gives_empty_frame(self):
-        """No reduced models → an empty frame that still carries the columns."""
+    def test_no_labels_gives_empty_frame(self):
+        """No labels → an empty frame that still carries the columns."""
         from iblnm.analysis import dropone_delta_r2
-        out = dropone_delta_r2({'full': (0.4, 8)}, n_obs=100)
+        out = dropone_delta_r2({}, n_obs=100)
         assert len(out) == 0
         assert list(out.columns) == self._COLUMNS
 
@@ -2806,11 +2804,12 @@ class TestDroponeDeltaR2:
         df = pd.DataFrame(
             {'x1': x1, 'x2': x2,
              'y': 0.7 * x1 + 0.4 * x2 + rng.normal(0, 0.5, 200)})
-        fits = {'full': fit_ols('y ~ x1 + x2', df),
-                'x1': fit_ols('y ~ x2', df),
-                'x2': fit_ols('y ~ x1', df)}
+        full = fit_ols('y ~ x1 + x2', df)
+        reduced = {'x1': fit_ols('y ~ x2', df), 'x2': fit_ols('y ~ x1', df)}
         out = dropone_delta_r2(
-            {name: (fit.rsquared, fit.df_model) for name, fit in fits.items()},
+            {label: ((full.rsquared, full.df_model),
+                     (fit.rsquared, fit.df_model))
+             for label, fit in reduced.items()},
             n_obs=len(df))
         assert (out['delta_r2'] >= 0).all()
 
@@ -2885,13 +2884,12 @@ class TestSubstitutableOLS:
             want.bse.to_numpy(), abs=1e-10)
 
     def test_fit_matches_statsmodels_on_every_response_formula(self):
-        """The whole drop-one family the response analysis fits, on a frame
-        shaped like a real recording's. The reference model's coefficients and
-        standard errors reach the results table, and every member's R² reaches
-        the drop-one difference, so all nineteen have to agree."""
+        """Every model the response analysis fits, on a frame shaped like a
+        real recording's. The reference models' coefficients and standard
+        errors reach the results table, and every model's R² reaches the
+        drop-one difference, so all twenty have to agree."""
         from iblnm.analysis import SubstitutableOLS, dropone_formulas, fit_ols
-        from iblnm.config import (RESPONSE_DROPPED_TERMS,
-                                  RESPONSE_MODEL_FORMULA)
+        from iblnm.config import RESPONSE_DROPPED_TERMS
         rng = np.random.default_rng(7)
         n = 400
         df = pd.DataFrame({
@@ -2906,10 +2904,11 @@ class TestSubstitutableOLS:
                           + 0.3 * df['contrast'] * df['side']
                           + rng.normal(0, 0.5, n))
 
-        family = dropone_formulas(RESPONSE_MODEL_FORMULA,
-                                  RESPONSE_DROPPED_TERMS)
-        for name, template in family.items():
-            formula = template.format(response='response')
+        family = dropone_formulas(RESPONSE_DROPPED_TERMS)
+        templates = {template for pair in family.values() for template in pair}
+        assert len(templates) == 20
+        for name in templates:
+            formula = name.format(response='response')
             got, want = SubstitutableOLS(formula, df).fit(), fit_ols(formula, df)
             assert got.rsquared == pytest.approx(want.rsquared, abs=1e-10), name
             assert got.df_model == want.df_model, name
@@ -3041,7 +3040,7 @@ class TestPermutationNullDeltaR2:
         donors = [pd.DataFrame({'x': rng.normal(0, 1, 100)}) for _ in range(2)]
         expected = self._scorable_deltas(focal, donors)
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z', {'x': '{response} ~ z'},
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(5))
         assert nulls['x'] == pytest.approx(expected)
 
@@ -3053,8 +3052,9 @@ class TestPermutationNullDeltaR2:
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(100, rng) for _ in range(3)]
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z',
-            {'x': '{response} ~ z', 'z': '{response} ~ x'},
+            focal, donors,
+            {'x': ('{response} ~ x + z', '{response} ~ z'),
+             'z': ('{response} ~ x + z', '{response} ~ x')},
             rng=np.random.default_rng(0))
         assert set(nulls) == {'x', 'z'}
         for predictor, reduced in [('x', 'response ~ z'), ('z', 'response ~ x')]:
@@ -3071,8 +3071,9 @@ class TestPermutationNullDeltaR2:
                   self._donor_frame(120, rng).assign(x=np.ones(120)),
                   self._donor_frame(120, rng)]
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z',
-            {'x': '{response} ~ z', 'z': '{response} ~ x'},
+            focal, donors,
+            {'x': ('{response} ~ x + z', '{response} ~ z'),
+             'z': ('{response} ~ x + z', '{response} ~ x')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (2,)
         assert nulls['z'].shape == (3,)
@@ -3086,15 +3087,17 @@ class TestPermutationNullDeltaR2:
         donors = [self._donor_frame(120, rng).assign(x=np.full(120, fill))
                   for fill in (1.0, 3.0)]
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z',
-            {'x': '{response} ~ z', 'z': '{response} ~ x'},
+            focal, donors,
+            {'x': ('{response} ~ x + z', '{response} ~ z'),
+             'z': ('{response} ~ x + z', '{response} ~ x')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (0,)
         assert nulls['z'].shape == (2,)
 
     def test_engines_built_once_each(self, monkeypatch):
-        """The full engine is built once for all predictors and each reduced
-        engine once, however many donors are scored: 1 + len(predictors)."""
+        """One engine per distinct formula, however many labels name it and
+        however many donors are scored: the shared reference and two reduced
+        models."""
         from iblnm import analysis
         rng = np.random.default_rng(9)
         focal = self._focal_frame(100, rng)
@@ -3109,8 +3112,9 @@ class TestPermutationNullDeltaR2:
         monkeypatch.setattr(analysis.SubstitutableOLS, '__init__',
                             counting_init)
         analysis.permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z',
-            {'x': '{response} ~ z', 'z': '{response} ~ x'},
+            focal, donors,
+            {'x': ('{response} ~ x + z', '{response} ~ z'),
+             'z': ('{response} ~ x + z', '{response} ~ x')},
             rng=np.random.default_rng(0))
         assert len(built) == 3
 
@@ -3125,7 +3129,7 @@ class TestPermutationNullDeltaR2:
                   pd.DataFrame({'x': rng.normal(0, 1, 40)})]
         expected = self._scorable_deltas(focal, donors)
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z', {'x': '{response} ~ z'},
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'] == pytest.approx(expected)
 
@@ -3139,7 +3143,7 @@ class TestPermutationNullDeltaR2:
         focal_delta = (fit_ols('response ~ x + z', focal).rsquared
                        - fit_ols('response ~ z', focal).rsquared)
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z', {'x': '{response} ~ z'},
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (3,)
         assert (nulls['x'] < 0.1 * focal_delta).all()
@@ -3154,7 +3158,7 @@ class TestPermutationNullDeltaR2:
         donors = [scorable[0], pd.DataFrame({'x': np.ones(120)}), scorable[1]]
         expected = self._scorable_deltas(focal, scorable)
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z', {'x': '{response} ~ z'},
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'] == pytest.approx(expected)
 
@@ -3167,21 +3171,22 @@ class TestPermutationNullDeltaR2:
         donors = [pd.DataFrame({'x': np.ones(120)}),
                   pd.DataFrame({'x': np.full(120, 3.0)})]
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z', {'x': '{response} ~ z'},
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (0,)
 
     def test_interaction_key_scores_like_a_main_effect_key(self):
-        """A `reduced_formulas` key naming an interaction term is scorable: its
-        donor values are built from the term's constituent columns, so the
-        returned null has the same length as a main-effect key's."""
+        """A `formulas` key naming an interaction term is scorable: its donor
+        values are built from the term's constituent columns, so the returned
+        null has the same length as a main-effect key's."""
         from iblnm.analysis import permutation_null_delta_r2
         rng = np.random.default_rng(3)
         focal = self._focal_frame(120, rng)
         donors = [self._donor_frame(120, rng) for _ in range(3)]
         nulls = permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z + x:z',
-            {'x': '{response} ~ z', 'x:z': '{response} ~ x + z'},
+            focal, donors,
+            {'x': ('{response} ~ x + z', '{response} ~ z'),
+             'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
         assert nulls['x:z'].shape == nulls['x'].shape == (3,)
 
@@ -3200,8 +3205,8 @@ class TestPermutationNullDeltaR2:
         expected = (fit_ols('response ~ x + z + xz', hand).rsquared
                     - fit_ols('response ~ x + z', hand).rsquared)
         nulls = permutation_null_delta_r2(
-            focal, [donor], '{response} ~ x + z + x:z',
-            {'x:z': '{response} ~ x + z'},
+            focal, [donor],
+            {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
         assert nulls['x:z'] == pytest.approx(expected)
 
@@ -3223,10 +3228,27 @@ class TestPermutationNullDeltaR2:
 
         monkeypatch.setattr(analysis.SubstitutableOLS, 'r2', counting_r2)
         analysis.permutation_null_delta_r2(
-            focal, donors, '{response} ~ x + z + x:z',
-            {'x:z': '{response} ~ x + z'},
+            focal, donors,
+            {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
         assert donor_free == [60, 40]
+
+    def test_each_label_is_swapped_into_its_own_reference(self):
+        """Two labels naming different references: `x` is scored in the
+        interaction-free model, so its null matches a delta hand-built there
+        and not one built in the model `x:z` names."""
+        from iblnm.analysis import permutation_null_delta_r2
+        rng = np.random.default_rng(12)
+        focal = self._focal_frame(100, rng)
+        donors = [self._donor_frame(100, rng) for _ in range(3)]
+        nulls = permutation_null_delta_r2(
+            focal, donors,
+            {'x': ('{response} ~ x + z', '{response} ~ z'),
+             'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
+            rng=np.random.default_rng(0))
+        assert nulls['x'] == pytest.approx(self._scorable_deltas(focal, donors))
+        assert nulls['x'] != pytest.approx(self._scorable_deltas(
+            focal, donors, full='response ~ x + z + x:z'))
 
 
 class TestComputeFeatureDispersion:

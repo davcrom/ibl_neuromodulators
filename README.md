@@ -692,28 +692,36 @@ products that re-encode it are left out.
 
 #### Drop-one labels
 
-`config.RESPONSE_DROPPED_TERMS` maps a label to the formula terms removed to
-build that label's reduced model. The label's unique contribution is the R2 of
-the full model minus the R2 of that reduced model, and the label is the unit of
-identity downstream: the `predictor` value in the OLS output table, the figure
-filename and the plot label. Nothing derives a label's term list from its name.
+`config.RESPONSE_DROPPED_TERMS` maps a label to a pair of models: a reference
+formula and the terms removed from it to build the label's reduced model. The
+label's unique contribution is the R2 of its reference minus the R2 of its
+reduced model, and the label is the unit of identity downstream: the
+`predictor` value in the OLS output table, the figure filename and the plot
+label. Nothing derives a label's reference or term list from its name, and the
+code loops over labels without knowing how many distinct references there are;
+each distinct formula is fitted once per recording x event.
 
-- An **interaction label** is spelled exactly as the term (`contrast:reward`)
-  and drops that one term, leaving both of its mains standing. Its delta-R2 is
-  therefore the variance that no additive combination of the two predictors can
-  explain.
-- A **main-effect label** (`contrast`) drops the main effect and every two-way
-  it enters, so its delta-R2 covers everything that predictor touches.
+- A **main-effect label** (`contrast`) names the main-effects model
+  (`config.RESPONSE_MAIN_EFFECTS_FORMULA`, the six regressors and no
+  interaction) and drops itself. Its delta-R2 is what that regressor adds to
+  the other five.
+- An **interaction label** is spelled exactly as the term (`contrast:reward`),
+  names the full model (`config.RESPONSE_MODEL_FORMULA`) and drops that one
+  term, leaving both of its mains standing. Its delta-R2 is therefore the
+  variance that no additive combination of the two predictors can explain.
 
-The two grains are not comparable and do not sum: the main-effect labels
-overlap each other through the shared interaction terms.
+Every quantity on a row of the OLS output table comes from that row's own pair
+of models. `r2_reference` and `r2_reference_adj` are the R2 of the label's
+reference, so they hold the main-effects model's R2 on a main-effect row and
+the 18-term model's on an interaction row; `coef` and `coef_se` are the label's
+weight in its reference.
 
 The key and the value do different jobs, which is why a label cannot be renamed
-to something biological. The value lists the terms deleted from the formula, so
-it defines the reduced fit. The key names the column swapped out in the
-permutation test: `analysis.permutation_null_delta_r2` splits it on `':'` and
-reads the donor session's columns of those names, so it must be an exact
-regressor name. A biological name belongs in a display lookup, not in this
+to something biological. The value names the reference and lists the terms
+deleted from it, so it defines the two fits. The key names the column swapped
+out in the permutation test: `analysis.permutation_null_delta_r2` splits it on
+`':'` and reads the donor session's columns of those names, so it must be an
+exact regressor name. A biological name belongs in a display lookup, not in this
 dict.
 
 #### Statistical design decisions
@@ -732,12 +740,10 @@ Each entry is a settled choice and the source it rests on. An entry marked
   Grömping U (2007). Estimators of relative importance in linear regression
   based on variance decomposition. *The American Statistician* 61:139-147.
   doi:10.1198/000313007X188252
-- **Main effects are scored against a main-effects-only model** (*pending*,
-  `specs/dropone-system-inference.md`). A main effect is assessed in
-  models that carry none of its interactions, and an interaction in models
-  that carry both of its parent main effects: the marginality principle. This
-  replaces the main-effect labels described above, which drop a main effect
-  together with its interactions.
+- **Main effects are scored against a main-effects-only model.** A main
+  effect is assessed in models that carry none of its interactions, and an
+  interaction in models that carry both of its parent main effects: the
+  marginality principle.
   Nelder JA (1977). A reformulation of linear models. *Journal of the Royal
   Statistical Society, Series A* 140:48-77. doi:10.2307/2344517
 - **Every estimable two-way interaction stays in the full model.** An

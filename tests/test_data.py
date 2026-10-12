@@ -7334,50 +7334,16 @@ def _donor_pool_for(*sessions):
 class TestFitResponsesOlsDropone:
     """The drop-one fits `PhotometrySession.fit_responses` runs per cell."""
 
-    # Pinned from a direct statsmodels fit of the family on the same coded
-    # frames (`_make_session_for_persession` is seeded, so both are fixed data).
-    _R2_FULL = 0.7312438196366979
-    _DELTA_R2 = {
-        'contrast': 0.6516379061955654,
-        'side': 0.018819038906860763,
-        'reward': 0.0013684054717006955,
-        'choice_side': 0.0076388810928114115,
-        'log_reaction_time': 0.011283836392135704,
-        'peak_velocity': 0.006439588728395562,
-    }
-    # Regressors excluding the intercept, per model: the reference spends 6
-    # main effects + 12 interactions, and dropping a predictor takes its
-    # interactions with it (6 terms for contrast/log_reaction_time/
-    # peak_velocity, 4 for side/reward/choice_side).
-    _N_PARAMS = {
-        'full': 18, 'contrast': 12, 'side': 14, 'reward': 14,
-        'choice_side': 14, 'log_reaction_time': 12, 'peak_velocity': 12,
-    }
-    # (coef, se) of the reference model, main effects and two of the twelve
-    # interactions, under the patsy names the drop-one labels also take.
-    _COEFS = {
-        'contrast': (0.27865316264859885, 0.0189256949702073),
-        'side': (-0.05350821276594487, 0.07993740084354073),
-        'reward': (-0.01580457757900211, 0.07895164830312108),
-        'choice_side': (0.04330504643298431, 0.07845530557576474),
-        'log_reaction_time': (0.22812126130251947, 0.2229829656629778),
-        'peak_velocity': (0.13924412869844843, 0.11846606132164994),
-        'contrast:side': (-0.07966734726856738, 0.03978714942334508),
-        'log_reaction_time:peak_velocity': (-0.43541915578023205,
-                                            0.7006940107754007),
-    }
-
     def test_a_lone_session_produces_the_whole_column_set(self):
-        """No group anywhere: a session, a formula with its term table and a
-        donor mapping give the output schema, `q_value` excepted — the group
-        adds that after collection, since the FDR families span sessions."""
+        """No group anywhere: a session, a label table and a donor mapping
+        give the output schema, `q_value` excepted — the group adds that after
+        collection, since the FDR families span sessions."""
         from iblnm.config import OLS_PERSESSION_COLUMNS, RESPONSE_EVENTS
         ps = _measured_session(_make_session_for_persession())
         donors = _donor_pool_for(
             _donorless_session(eid='donor-eid', subject='mouse2', seed=1))
 
-        formula, drops = _response_model()
-        fits = ps.fit_responses(formula, drops, donors)
+        fits = ps.fit_responses(_dropped_terms(), donors)
 
         assert list(fits.columns) == [column for column
                                       in OLS_PERSESSION_COLUMNS
@@ -7385,77 +7351,33 @@ class TestFitResponsesOlsDropone:
         assert set(fits['event']) == set(RESPONSE_EVENTS)
         # One row per drop-one label per (recording, event); no reference.
         per_event = fits.groupby('event')['predictor'].agg(set)
-        assert (per_event == set(drops)).all()
+        assert (per_event == _drop_labels()).all()
 
-    def test_delta_r2_and_coefficients_match_the_fitted_family(self):
+    def test_every_dropped_term_carries_its_references_weight(self):
+        """Every one of the 18 rows reads a weight: each reference model's
+        design names its terms exactly as the drop-one table does, the
+        interactions included."""
         ps = _measured_session(_make_session_for_persession())
-        fits = ps.fit_responses(*_response_model(), {})
-
-        for event in set(fits['event']):
-            rows = fits[fits['event'] == event].set_index('predictor')
-            assert set(rows.index) == _drop_labels()
-            assert (rows['n_trials'] == 120).all()
-            assert rows['delta_r2'].notna().all()
-            for predictor, delta in self._DELTA_R2.items():
-                assert rows.loc[predictor, 'r2_full'] == pytest.approx(
-                    self._R2_FULL)
-                assert rows.loc[predictor, 'delta_r2'] == pytest.approx(delta)
-            # The reference model's weight for the regressor each row drops:
-            # the join the group used to perform, done here at source.
-            for regressor, (coef, se) in self._COEFS.items():
-                assert rows.loc[regressor, 'coef'] == pytest.approx(coef)
-                assert rows.loc[regressor, 'coef_se'] == pytest.approx(se)
-
-    def test_every_dropped_term_carries_the_reference_weight(self):
-        """Interaction labels get a weight too: the reference model's design
-        names them exactly as the drop-one table does, so every one of the 18
-        rows reads its own column of `fit.params` rather than only the six
-        mains."""
-        ps = _measured_session(_make_session_for_persession())
-        fits = ps.fit_responses(*_response_model(), {})
+        fits = ps.fit_responses(_dropped_terms(), {})
 
         for event in set(fits['event']):
             rows = fits[fits['event'] == event].set_index('predictor')
             assert len(rows) == 18
+            assert (rows['n_trials'] == 120).all()
             assert rows['coef'].notna().all()
             assert rows['coef_se'].notna().all()
-
-    def test_adjusted_delta_penalizes_the_reference_parameters(self):
-        """Each row's delta_r2_adj differences the two models' adjusted R²,
-        each penalized by that model's own parameter count over the 120 trials
-        the family shares."""
-        from iblnm.analysis import adjusted_r2
-        ps = _measured_session(_make_session_for_persession())
-        fits = ps.fit_responses(*_response_model(), {})
-
-        n_trials = 120
-        r2_adj_full = adjusted_r2(self._R2_FULL, n_trials,
-                                  self._N_PARAMS['full'])
-        for event in set(fits['event']):
-            rows = fits[fits['event'] == event].set_index('predictor')
-            for predictor, delta in self._DELTA_R2.items():
-                r2_adj_reduced = adjusted_r2(self._R2_FULL - delta, n_trials,
-                                             self._N_PARAMS[predictor])
-                assert rows.loc[predictor, 'r2_full_adj'] == pytest.approx(
-                    r2_adj_full)
-                assert rows.loc[predictor, 'delta_r2_adj'] == pytest.approx(
-                    r2_adj_full - r2_adj_reduced)
-            # 'reward' explains almost nothing raw (ΔR² = 0.0014) but costs the
-            # reference four terms, so the correction takes it below zero.
-            assert rows.loc['reward', 'delta_r2_adj'] < 0
 
     def test_rows_carry_each_recordings_own_identity(self):
         """A two-region session stamps each cell with the region it was fitted
         on and that region's entry in the parallel target_NM column."""
         ps = _measured_session(_add_second_recording(
             _make_session_for_persession(eid='eid-0', subject='subj-0')))
-        fits = ps.fit_responses(*_response_model(), {})
+        fits = ps.fit_responses(_dropped_terms(), {})
 
         assert set(fits['eid']) == {'eid-0'}
         assert set(fits['subject']) == {'subj-0'}
         assert dict(fits.groupby('brain_region')['target_NM'].first()) == {
             'VTA-r': 'VTA-DA', 'DR-l': 'DR-5HT'}
-        assert 'full' not in set(fits['predictor'])
         per_cell = fits.groupby(['brain_region', 'event'])['predictor'].agg(set)
         assert (per_cell == _drop_labels()).all()
 
@@ -7464,22 +7386,21 @@ class TestFitResponsesOlsDropone:
         still gets the named columns rather than a bare empty frame."""
         from iblnm.config import OLS_PERSESSION_COLUMNS
         ps = _measured_session(_make_session_for_persession(n_trials=20))
-        fits = ps.fit_responses(*_response_model(), {})
+        fits = ps.fit_responses(_dropped_terms(), {})
         assert list(fits.columns) == [column for column
                                       in OLS_PERSESSION_COLUMNS
                                       if column != 'q_value']
         assert fits.empty
 
-    def test_degenerate_family_member_drops_the_whole_cell(self):
-        """One unfittable member makes the cell's R² incomparable across the
-        family, so the cell contributes no rows at all rather than partial
-        ones. `probabilityLeft` is constant here and so collinear with the
-        intercept, which every member of this family carries."""
+    def test_a_degenerate_model_drops_the_whole_cell(self):
+        """One unfittable model drops the cell, so it contributes no rows at
+        all rather than partial ones. `probabilityLeft` is constant here and
+        so collinear with the intercept every model carries."""
         ps = _measured_session(_make_session_for_persession())
+        reference = '{response} ~ contrast + probabilityLeft'
         fits = ps.fit_responses(
-            '{response} ~ contrast + probabilityLeft',
-            {'contrast': ['contrast'],
-             'probabilityLeft': ['probabilityLeft']},
+            {'contrast': (reference, ['contrast']),
+             'probabilityLeft': (reference, ['probabilityLeft'])},
             {})
         assert fits.empty
 
@@ -7512,20 +7433,32 @@ def _measurement(key: str = 'stimulus') -> dict:
             'baseline_correct': entry['baseline_correct']}
 
 
-def _response_model():
-    """`config.RESPONSE_MODEL_FORMULA` and `config.RESPONSE_DROPPED_TERMS`.
-
-    The pair every drop-one fit takes, in call order, so a test spreads it with
-    ``*_response_model()``.
-    """
-    from iblnm.config import RESPONSE_DROPPED_TERMS, RESPONSE_MODEL_FORMULA
-    return RESPONSE_MODEL_FORMULA, RESPONSE_DROPPED_TERMS
+def _dropped_terms():
+    """`config.RESPONSE_DROPPED_TERMS`, the label table every drop-one fit
+    takes."""
+    from iblnm.config import RESPONSE_DROPPED_TERMS
+    return RESPONSE_DROPPED_TERMS
 
 
 def _drop_labels():
     """The drop-one labels one cell's fit produces a row for."""
-    from iblnm.config import RESPONSE_DROPPED_TERMS
-    return set(RESPONSE_DROPPED_TERMS)
+    return set(_dropped_terms())
+
+
+def _coded_cell_frame(ps, region='VTA-r', event='stimOnTrigger_times'):
+    """The frame `fit_region_responses` fits one cell on, rebuilt by hand.
+
+    For a test that fits a model independently with statsmodels and compares:
+    the trials the mask selects (:func:`_session_for_cell_fit`) coded against
+    the fiber's hemisphere, with the cell's magnitudes joined on as
+    ``response``.
+    """
+    from iblnm import task
+    hemisphere = dict(zip(ps.brain_region, ps.hemisphere))[region]
+    frame = ps.code_predictors(
+        task.add_relative_contrast(ps.trials.assign(hemisphere=hemisphere)))
+    return frame.join(ps.cell_magnitudes(region, event).rename('response'),
+                      on='trial')
 
 
 def _session_for_cell_fit(region='VTA-r', event='stimOnTrigger_times',
@@ -7560,7 +7493,7 @@ class TestFitRegionResponses:
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
-                                       *_response_model(), {})
+                                       _dropped_terms(), {})
 
         assert list(rows.columns) == _SESSION_OLS_COLUMNS
         assert set(rows['predictor']) == _drop_labels()
@@ -7575,7 +7508,7 @@ class TestFitRegionResponses:
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
-                                       *_response_model(), {})
+                                       _dropped_terms(), {})
 
         assert len(ps.trials) == 120
         assert (rows['n_trials'] == len(ps.trials)).all()
@@ -7587,7 +7520,7 @@ class TestFitRegionResponses:
 
         with pytest.raises(ValueError) as excinfo:
             ps.fit_region_responses('DR-l', 'stimOnTrigger_times',
-                                    *_response_model(), {})
+                                    _dropped_terms(), {})
 
         assert 'response_DR-l_stimOnTrigger_times' in str(excinfo.value)
 
@@ -7596,7 +7529,7 @@ class TestFitRegionResponses:
 
         with pytest.raises(ValueError) as excinfo:
             ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
-                                    *_response_model(), {})
+                                    _dropped_terms(), {})
 
         assert '20' in str(excinfo.value)
 
@@ -7609,7 +7542,7 @@ class TestFitRegionResponses:
 
         rows = {
             hemisphere: ps.fit_region_responses(
-                'VTA-r', 'stimOnTrigger_times', *_response_model(),
+                'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
                 {}).set_index('predictor')
             for hemisphere, ps in (('r', right), ('l', left))
         }
@@ -7625,7 +7558,7 @@ class TestFitRegionResponses:
             _donorless_session(eid='donor-eid', subject='mouse2', seed=1))
 
         rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
-                                       *_response_model(), donors)
+                                       _dropped_terms(), donors)
 
         assert (rows['n_donors'] == 1).all()
         assert rows['p_value'].notna().all()
@@ -7641,29 +7574,123 @@ class TestFitRegionResponses:
                                seed=i + 1) for i in range(3)])
 
         rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
-                                       *_response_model(), donors)
+                                       _dropped_terms(), donors)
 
         for _, row in rows.iterrows():
             assert row['p_value'] == analysis.permutation_pvalue(
                 row['delta_r2'], row['null'], 'greater')
 
-    def test_fit_region_responses_drops_a_degenerate_family(self):
-        """An unfittable member makes the cell's ΔR² incomparable across the
-        family, so it contributes no rows rather than partial ones.
-        `probabilityLeft` is constant here and so collinear with the intercept
-        every member carries."""
+    def test_fit_region_responses_drops_a_cell_with_a_degenerate_model(self):
+        """A rank-deficient main-effects design leaves no rows at all, the
+        interaction label's included, though its own two models are fittable.
+        `probabilityLeft` is constant here and so collinear with the
+        intercept."""
+        from iblnm.config import RESPONSE_MODEL_FORMULA
         from iblnm.data import _SESSION_OLS_COLUMNS
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses(
             'VTA-r', 'stimOnTrigger_times',
-            '{response} ~ contrast + probabilityLeft',
-            {'contrast': ['contrast'],
-             'probabilityLeft': ['probabilityLeft']},
+            {'contrast': ('{response} ~ contrast + probabilityLeft',
+                          ['contrast']),
+             'contrast:side': (RESPONSE_MODEL_FORMULA, ['contrast:side'])},
             {})
 
         assert rows.empty
         assert list(rows.columns) == _SESSION_OLS_COLUMNS
+
+    def test_main_effect_row_is_scored_against_the_main_effects_model(self):
+        """`contrast` is the six main effects against the five without it,
+        each fitted independently here: the ΔR², the reference R² and the
+        weight all come from that pair, none from the 18-term model."""
+        from iblnm.analysis import adjusted_r2, fit_ols
+        ps = _session_for_cell_fit()
+        frame = _coded_cell_frame(ps)
+        mains = ('response ~ contrast + side + reward + choice_side'
+                 ' + log_reaction_time + peak_velocity')
+        reference = fit_ols(mains, frame)
+        reduced = fit_ols(mains.replace('contrast + ', ''), frame)
+
+        row = ps.fit_region_responses(
+            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            {}).set_index('predictor').loc['contrast']
+
+        assert row['delta_r2'] == pytest.approx(
+            reference.rsquared - reduced.rsquared)
+        assert row['r2_reference'] == pytest.approx(reference.rsquared)
+        assert row['r2_reference_adj'] == pytest.approx(reference.rsquared_adj)
+        assert row['delta_r2_adj'] == pytest.approx(
+            adjusted_r2(reference.rsquared, len(frame), 6)
+            - adjusted_r2(reduced.rsquared, len(frame), 5))
+        assert row['coef'] == pytest.approx(reference.params['contrast'])
+        assert row['coef_se'] == pytest.approx(reference.bse['contrast'])
+
+    def test_interaction_row_is_scored_against_the_full_model(self):
+        """`contrast:reward` is the 18-term model against the 17 without it."""
+        from iblnm.analysis import fit_ols
+        from iblnm.config import RESPONSE_MODEL_FORMULA
+        ps = _session_for_cell_fit()
+        frame = _coded_cell_frame(ps)
+        full = RESPONSE_MODEL_FORMULA.format(response='response')
+        reference = fit_ols(full, frame)
+        reduced = fit_ols(full.replace(' + contrast:reward', ''), frame)
+
+        row = ps.fit_region_responses(
+            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            {}).set_index('predictor').loc['contrast:reward']
+
+        assert row['delta_r2'] == pytest.approx(
+            reference.rsquared - reduced.rsquared)
+        assert row['r2_reference'] == pytest.approx(reference.rsquared)
+        assert row['coef'] == pytest.approx(
+            reference.params['contrast:reward'])
+
+    def test_each_label_is_scored_against_the_reference_it_names(self):
+        """Nothing counts the references: three labels naming three models
+        give three rows, each from its own pair."""
+        from iblnm.analysis import fit_ols
+        ps = _session_for_cell_fit()
+        frame = _coded_cell_frame(ps)
+        # label -> (reference, reduced), as fitted independently below.
+        pairs = {
+            'contrast': ('response ~ contrast + reward', 'response ~ reward'),
+            'side': ('response ~ contrast + side', 'response ~ contrast'),
+            'contrast:side': ('response ~ contrast + side + contrast:side',
+                              'response ~ contrast + side'),
+        }
+
+        rows = ps.fit_region_responses(
+            'VTA-r', 'stimOnTrigger_times',
+            {label: (reference.replace('response', '{response}'), [label])
+             for label, (reference, _) in pairs.items()},
+            {}).set_index('predictor')
+
+        assert list(rows.index) == list(pairs)
+        for label, (reference, reduced) in pairs.items():
+            r2_reference = fit_ols(reference, frame).rsquared
+            assert rows.loc[label, 'r2_reference'] == pytest.approx(
+                r2_reference)
+            assert rows.loc[label, 'delta_r2'] == pytest.approx(
+                r2_reference - fit_ols(reduced, frame).rsquared)
+
+    def test_each_distinct_formula_is_fitted_once_per_cell(self, monkeypatch):
+        """Eighteen labels over two references are twenty models, not
+        thirty-six: a reference is fitted once for every label naming it."""
+        from iblnm.data import PhotometrySession
+        ps = _session_for_cell_fit()
+        fitted = []
+        real_fit = PhotometrySession.fit_response_model
+
+        def counting_fit(df, formula, response_col='response'):
+            fitted.append(formula)
+            return real_fit(df, formula, response_col)
+
+        monkeypatch.setattr(PhotometrySession, 'fit_response_model',
+                            staticmethod(counting_fit))
+        ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+                                _dropped_terms(), {})
+
+        assert len(fitted) == len(set(fitted)) == 20
 
 
 class TestFitResponses:
@@ -7681,7 +7708,7 @@ class TestFitResponses:
         ps = _measured_session(
             _add_second_recording(_make_session_for_persession()))
 
-        fits = ps.fit_responses(*_response_model(), {}, **self.criteria)
+        fits = ps.fit_responses(_dropped_terms(), {}, **self.criteria)
 
         assert set(zip(fits['brain_region'], fits['event'])) == {
             (region, event) for region in ('VTA-r', 'DR-l')
@@ -7694,7 +7721,7 @@ class TestFitResponses:
         ps = _measured_session(_add_second_recording(
             _make_session_for_persession(), n_missing=80))
 
-        fits = ps.fit_responses(*_response_model(), {}, **self.criteria)
+        fits = ps.fit_responses(_dropped_terms(), {}, **self.criteria)
 
         assert set(fits['brain_region']) == {'VTA-r'}
 
@@ -7708,7 +7735,7 @@ class TestFitResponses:
         ps = _measured_session(_add_second_recording(
             _make_session_for_persession(), n_missing=30))
 
-        ps.fit_responses(*_response_model(), {}, **self.criteria)
+        ps.fit_responses(_dropped_terms(), {}, **self.criteria)
 
         last = response_column('DR-l', RESPONSE_EVENTS[-1])
         assert len(ps.trials) == 90
@@ -7743,11 +7770,10 @@ class TestModellingPass:
             fitted.append(df)
             return real_engine(formula, df)
 
-        def null_spy(focal_df, donor_dfs, full_formula, reduced_formulas,
-                     *args, **kwargs):
+        def null_spy(focal_df, donor_dfs, formulas, *args, **kwargs):
             permuted.append(focal_df)
             return {predictor: np.full(len(donor_dfs), 0.01)
-                    for predictor in reduced_formulas}
+                    for predictor in formulas}
 
         monkeypatch.setattr('iblnm.analysis.SubstitutableOLS', engine_spy)
         monkeypatch.setattr('iblnm.analysis.permutation_null_delta_r2',
@@ -7766,9 +7792,7 @@ class TestModellingPass:
 
         with patch('iblnm.data.h5py.File', open_spy):
             donors = group.collect_donor_frames(group.process(prepare_donor))
-            formula, dropped_terms = _response_model()
-            group.process(fit, formula=formula,
-                          dropped_terms=dropped_terms, donors=donors)
+            group.process(fit, dropped_terms=_dropped_terms(), donors=donors)
 
         assert list(donors) == ['eid-0', 'eid-1']
         # An analysis pass reads the store and leaves it as it found it: every
@@ -7843,7 +7867,7 @@ def _session_fit(eid, subject, deltas, null=None, n_donors=1000,
     return pd.DataFrame([
         {'eid': eid, 'subject': subject, 'target_NM': target_nm,
          'brain_region': region, 'event': event, 'predictor': predictor,
-         'n_trials': 100, 'r2_full': 0.3, 'r2_full_adj': 0.28,
+         'n_trials': 100, 'r2_reference': 0.3, 'r2_reference_adj': 0.28,
          'delta_r2': delta_r2, 'delta_r2_adj': delta_r2 - 0.001,
          'null': null, 'coef': 0.5, 'coef_se': 0.1,
          'p_value': p_value, 'n_donors': n_donors}
@@ -9007,12 +9031,12 @@ class TestFitResponsesPermutation:
         """
         calls = []
 
-        def fake_null(focal_df, donor_dfs, full_formula, reduced_formulas,
+        def fake_null(focal_df, donor_dfs, formulas,
                       response_col='response', *, rng):
-            calls.append((len(donor_dfs), tuple(reduced_formulas)))
+            calls.append((len(donor_dfs), tuple(formulas)))
             length = len(donor_dfs) if n_entries is None else n_entries
             return {predictor: np.full(length, delta)
-                    for predictor in reduced_formulas}
+                    for predictor in formulas}
 
         monkeypatch.setattr('iblnm.analysis.permutation_null_delta_r2',
                             fake_null)
@@ -9024,7 +9048,7 @@ class TestFitResponsesPermutation:
         reports the add-one p 1/11, not the 1/4 a three-donor pool would floor
         it to. The row still records the pool it was built from."""
         self._patch_null(monkeypatch, n_entries=10)
-        fits = self._focal().fit_responses(*_response_model(), self._pool(3))
+        fits = self._focal().fit_responses(_dropped_terms(), self._pool(3))
 
         assert (fits['n_donors'] == 3).all()
         assert fits['p_value'].tolist() == pytest.approx([1 / 11] * len(fits))
@@ -9034,7 +9058,7 @@ class TestFitResponsesPermutation:
         """One null entry per donor, so the pool size the row carries is the
         p-value's own resolution: three donors the observed beats give 1/4."""
         self._patch_null(monkeypatch)
-        fits = self._focal().fit_responses(*_response_model(), self._pool(3))
+        fits = self._focal().fit_responses(_dropped_terms(), self._pool(3))
 
         assert (fits['n_donors'] == 3).all()
         assert {len(vector) for vector in fits['null']} == {3}
@@ -9046,7 +9070,7 @@ class TestFitResponsesPermutation:
         serves every drop-one label rather than one call each."""
         from iblnm.config import RESPONSE_EVENTS
         calls = self._patch_null(monkeypatch)
-        self._focal().fit_responses(*_response_model(), self._pool(3))
+        self._focal().fit_responses(_dropped_terms(), self._pool(3))
 
         assert len(calls) == len(RESPONSE_EVENTS)
         for n_donor_frames, predictors in calls:
@@ -9057,7 +9081,7 @@ class TestFitResponsesPermutation:
         """The whole term table, interaction labels included, is scored through
         the real null primitive: every label gets a p_value off a null holding
         the two donors, none of them raising for want of a donor column."""
-        fits = self._focal().fit_responses(*_response_model(), self._pool(2))
+        fits = self._focal().fit_responses(_dropped_terms(), self._pool(2))
 
         assert set(fits['predictor']) == _drop_labels()
         assert fits['p_value'].notna().all()
@@ -9066,7 +9090,7 @@ class TestFitResponsesPermutation:
     def test_empty_donor_pool_keeps_the_fit_and_nulls_the_significance(self):
         """A cell no donor was admitted for is still fitted; only its
         significance is missing."""
-        fits = self._focal().fit_responses(*_response_model(), {})
+        fits = self._focal().fit_responses(_dropped_terms(), {})
 
         assert not fits.empty
         assert fits['delta_r2'].notna().all()
@@ -9075,7 +9099,7 @@ class TestFitResponsesPermutation:
         assert all(vector.size == 0 for vector in fits['null'])
 
     def test_null_vectors_are_float32_of_the_donor_pool_length(self):
-        fits = self._focal().fit_responses(*_response_model(), self._pool(2))
+        fits = self._focal().fit_responses(_dropped_terms(), self._pool(2))
         for vector in fits['null']:
             assert vector.dtype == np.float32
             assert len(vector) == 2
@@ -9083,7 +9107,7 @@ class TestFitResponsesPermutation:
     def test_null_round_trips_through_parquet(self, tmp_path):
         """The vector is written and read back as an array, so the per-mouse
         pooling can be recomputed without refitting."""
-        fits = self._focal().fit_responses(*_response_model(), self._pool(2))
+        fits = self._focal().fit_responses(_dropped_terms(), self._pool(2))
         fpath = tmp_path / 'ols_persession.parquet'
         fits.to_parquet(fpath)
         restored = pd.read_parquet(fpath)
@@ -9100,10 +9124,10 @@ class TestFitResponsesPermutation:
         same seed reproduce the frame."""
         draws = []
 
-        def fake_null(focal_df, donor_dfs, full_formula, reduced_formulas,
+        def fake_null(focal_df, donor_dfs, formulas,
                       response_col='response', *, rng):
             nulls = {predictor: rng.random(len(donor_dfs))
-                     for predictor in reduced_formulas}
+                     for predictor in formulas}
             draws.append(next(iter(nulls.values())))
             return nulls
 
@@ -9111,11 +9135,11 @@ class TestFitResponsesPermutation:
                             fake_null)
 
         first = self._focal().fit_responses(
-            *_response_model(), self._pool(2), random_state=7)
+            _dropped_terms(), self._pool(2), random_state=7)
         first_draws = list(draws)
         draws.clear()
         second = self._focal().fit_responses(
-            *_response_model(), self._pool(2), random_state=7)
+            _dropped_terms(), self._pool(2), random_state=7)
 
         # One advancing rng: the per-cell draws are all distinct.
         assert len({tuple(draw) for draw in first_draws}) == len(first_draws)
