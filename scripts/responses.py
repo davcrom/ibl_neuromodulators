@@ -444,8 +444,8 @@ def prepare_donor(ps) -> DonorFrame:
     a regressor column and a trial order, never a response. So the surviving
     trials are one frame per session rather than one per fiber x event, and it
     is typically longer than the focal frames it donates to;
-    :func:`iblnm.analysis.permutation_null_delta_r2` truncates the pair to the
-    shorter length at swap time.
+    :func:`iblnm.analysis.permutation_null_delta_r2` reads its first trials of
+    the focal frame's count and skips a donor holding fewer.
 
     The frame is coded relative to the session's first fiber's hemisphere,
     because ``side`` and ``choice_side`` are defined only once a hemisphere is

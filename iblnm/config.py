@@ -910,6 +910,9 @@ MIN_RESPONSE_TIME = 0.05  # seconds
 # Per-session OLS drop-one thresholds: minimum trials for a recording to be fit,
 # and minimum recordings per mouse (per cell) for that mouse to be plotted.
 MIN_TRIALS_PERSESSION = 50
+# Trial cap: a recording is fitted on its first selected trials up to this
+# count, so a swap donor need only be that long to cover the same stretch.
+MAX_TRIALS_PERSESSION = 1000
 MIN_RECORDINGS_PERMOUSE = 3
 # Drop-one significance: false-discovery-rate threshold on q_value, applied at
 # both grains (per-mouse mean dashes, per-session dots). A mark whose q_value is

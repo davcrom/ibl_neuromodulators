@@ -25,7 +25,7 @@ from iblnm.config import (
     EIDS_TO_DROP,
     EVENT_COMPLETENESS_THRESHOLD, IBL_QC_VALUES,
     LABEL2EVENT, LENGTH_MISMATCH_THRESHOLD, LP_QC_LABELS,
-    MIN_NTRIALS, MIN_PERFORMANCE, MIN_TRIALS_PERSESSION,
+    MAX_TRIALS_PERSESSION, MIN_NTRIALS, MIN_PERFORMANCE, MIN_TRIALS_PERSESSION,
     MOVEMENT_EVENTS, MOVEMENT_RESPONSE_WINDOW,
     OLS_PERSESSION_COLUMNS, PERSESSION_FDR_GROUP_COLS,
     PREDICTOR_TRANSFORMS,
@@ -333,10 +333,10 @@ def _score_against_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
         :func:`iblnm.analysis.permutation_null_delta_r2`. A predictor no donor
         was scorable for has an empty vector.
     n_donors : int
-        Size of the donor pool the nulls were built from, recorded on every
-        row. A predictor's own null is one entry shorter for each donor its
-        swapped fit was degenerate for, so this is the pool offered rather
-        than the null's length.
+        Donors admitted for this cell, by scope and by length, recorded on
+        every row. A predictor's own null is one entry shorter for each of
+        them its swapped fit was degenerate for, so this is the pool the nulls
+        were built from rather than the null's length.
 
     Returns
     -------
@@ -4000,6 +4000,7 @@ class PhotometrySession(PhotometrySessionLoader):
                              donor_scope: str = 'exclude_subject',
                              rng: np.random.Generator | None = None,
                              min_trials: int = MIN_TRIALS_PERSESSION,
+                             max_trials: int = MAX_TRIALS_PERSESSION,
                              ) -> pd.DataFrame:
         """Fit one fiber x event on the rows the trial mask currently selects.
 
@@ -4012,12 +4013,15 @@ class PhotometrySession(PhotometrySessionLoader):
         identified by its formula, and each distinct one is fitted once
         however many labels name it.
 
-        It drops no rows. The frame it fits is ``self.trials`` coded — this
-        fiber's hemisphere-relative ``side`` and ``choice_side``
+        The frame it fits is ``self.trials`` coded — this fiber's
+        hemisphere-relative ``side`` and ``choice_side``
         (:func:`iblnm.task.add_relative_contrast`), then
         :meth:`code_predictors` — with this cell's magnitudes joined on as the
-        dependent variable, so the fitted rows are the rows the view returns
-        and every exclusion is one the mask already made.
+        dependent variable, and cut to its first ``max_trials`` rows. The view
+        is in trial order, so the fitted rows are the earliest the mask
+        selects, and every other exclusion is one the mask already made. The
+        swap null is fitted on those same rows, from the admitted donors
+        holding at least that many.
 
         Parameters
         ----------
@@ -4039,12 +4043,17 @@ class PhotometrySession(PhotometrySessionLoader):
             formula. Not :func:`response_column`'s name, which carries the
             region and so is no valid formula term.
         donor_scope : {'exclude_subject', 'exclude_session', 'same_target'}
-            Which sessions may donate a swapped predictor column.
+            Which sessions may donate a swapped predictor column. One holding
+            fewer trials than the fitted stretch is not used whatever the
+            scope.
         rng : numpy.random.Generator or None
             Passed to the null primitive as the pass's reproducibility
             contract. ``None`` seeds one from `config.PERSESSION_PVAL_SEED`.
         min_trials : int
-            Fewer selected rows than this is not scorable and raises.
+            Fewer selected rows than this is not scorable and raises. Checked
+            before the cap.
+        max_trials : int
+            Rows fitted at most: the selection's first ``max_trials``.
 
         Returns
         -------
@@ -4078,7 +4087,8 @@ class PhotometrySession(PhotometrySessionLoader):
         frame = self.code_predictors(
             task.add_relative_contrast(trials.assign(hemisphere=hemisphere)))
         frame = frame.join(self.cell_magnitudes(region, event)
-                           .rename(response_col), on='trial')
+                           .rename(response_col),
+                           on='trial').iloc[:max_trials]
 
         pairs = analysis.dropone_formulas(dropped_terms)
         fits = {formula: self.fit_response_model(frame, formula, response_col)
@@ -4088,7 +4098,11 @@ class PhotometrySession(PhotometrySessionLoader):
 
         if rng is None:
             rng = np.random.default_rng(PERSESSION_PVAL_SEED)
-        donor_frames = self.select_donors(donors, donor_scope)
+        # Admitted by scope and by length: the null primitive skips a donor
+        # shorter than the fitted stretch, so it is not counted either.
+        donor_frames = [donor
+                        for donor in self.select_donors(donors, donor_scope)
+                        if len(donor) >= len(frame)]
         nulls = analysis.permutation_null_delta_r2(
             frame, donor_frames, pairs, response_col, rng=rng)
         rows = _dropone_rows(

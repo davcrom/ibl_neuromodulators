@@ -7513,6 +7513,26 @@ class TestFitRegionResponses:
         assert len(ps.trials) == 120
         assert (rows['n_trials'] == len(ps.trials)).all()
 
+    def test_fit_region_responses_fits_the_first_thousand_trials(self):
+        """A 1200-trial session is analyzed on its first
+        `config.MAX_TRIALS_PERSESSION` trials: the row matches models fitted
+        independently on those rows alone."""
+        from iblnm.analysis import fit_ols
+        ps = _session_for_cell_fit(n_trials=1200)
+        frame = _coded_cell_frame(ps).iloc[:1000]
+        mains = ('response ~ contrast + side + reward + choice_side'
+                 ' + log_reaction_time + peak_velocity')
+
+        row = ps.fit_region_responses(
+            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            {}).set_index('predictor').loc['contrast']
+
+        assert len(ps.trials) == 1200
+        assert row['n_trials'] == 1000
+        assert row['delta_r2'] == pytest.approx(
+            fit_ols(mains, frame).rsquared
+            - fit_ols(mains.replace('contrast + ', ''), frame).rsquared)
+
     def test_fit_region_responses_rejects_another_fibers_mask(self):
         """The mask was computed with the first fiber's response required
         present, so the second fiber's trials are not the ones it selects."""
@@ -7563,6 +7583,36 @@ class TestFitRegionResponses:
         assert (rows['n_donors'] == 1).all()
         assert rows['p_value'].notna().all()
         assert {len(null) for null in rows['null']} == {1}
+
+    def test_fit_region_responses_counts_only_donors_long_enough(self):
+        """Two other-mouse donors, one holding the focal session's 120 trials
+        and one holding 80: only the first covers the fitted stretch, so it
+        alone is counted and scored against."""
+        ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
+        donors = _donor_pool_for(
+            _donorless_session(eid='long-eid', subject='mouse2', seed=1),
+            _donorless_session(eid='short-eid', subject='mouse3', seed=2,
+                               n_trials=80))
+
+        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+                                       _dropped_terms(), donors)
+
+        assert (rows['n_donors'] == 1).all()
+        assert {len(null) for null in rows['null']} == {1}
+
+    def test_fit_region_responses_keeps_its_fit_with_no_donor_long_enough(
+            self):
+        ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
+        donors = _donor_pool_for(
+            _donorless_session(eid='short-eid', subject='mouse2', seed=1,
+                               n_trials=80))
+
+        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+                                       _dropped_terms(), donors)
+
+        assert rows['delta_r2'].notna().all()
+        assert (rows['n_donors'] == 0).all()
+        assert all(null.size == 0 for null in rows['null'])
 
     def test_fit_region_responses_p_is_its_stored_nulls_permutation_p(self):
         """Every row's p is the add-one permutation p of the vector it carries,

@@ -773,13 +773,13 @@ Each entry is a settled choice and the source it rests on. An entry marked
   limit is that a session pattern particular to one mouse, shared by its
   behavior and its signal, is not removed and can count as an effect.
   The observed fit and every swapped fit use the same trials of the focal
-  session (*pending*). A session is analyzed on its first
-  1000 trials at most, and its donors are the other-mouse sessions holding at
-  least as many trials as that analyzed stretch, each contributing its first
-  trials of the same count. The code as it stands instead cuts the focal
-  session to a shorter donor's length for the swapped fit alone, so chance is
-  measured on fewer trials, and on an earlier part of the session, than the
-  observed value is. The cap shortens about 8% of sessions and removes about
+  session. A session is analyzed on its first 1000 trials at most
+  (`config.MAX_TRIALS_PERSESSION`), and its donors are the other-mouse
+  sessions holding at least as many trials as that analyzed stretch, each
+  contributing its first trials of the same count. Cutting the focal session
+  to a shorter donor's length for the swapped fit alone would measure chance
+  on fewer trials, and on an earlier part of the session, than the observed
+  value. The cap shortens about 8% of sessions and removes about
   1% of trials, and leaves every session roughly 40 donors or more. That is
   enough because a session's donors supply only its chance level and the
   values the system-level resampling picks from; the test's resolution is set
