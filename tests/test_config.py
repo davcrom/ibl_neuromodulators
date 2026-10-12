@@ -1,5 +1,7 @@
 """Tests for config constants and static config structures."""
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from iblnm import config
@@ -155,6 +157,15 @@ _EXPECTED_PREDICTOR_COLUMNS = {
     'reaction_time': 'log_reaction_time',
     'peak_velocity': 'peak_velocity',
 }
+
+
+def test_zscore_ignores_and_keeps_nans():
+    values = pd.Series([1., 2., np.nan, 3.], index=[10, 11, 12, 13])
+    scored = config.zscore(values)
+    assert list(scored.index) == [10, 11, 12, 13]
+    assert np.isnan(scored[12])
+    assert scored.mean() == pytest.approx(0)
+    assert np.nanstd(scored) == pytest.approx(1)
 
 
 def test_predictor_transforms_output_columns():

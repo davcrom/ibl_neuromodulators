@@ -669,6 +669,12 @@ def center(values):
     return values - np.nanmean(values)
 
 
+def zscore(values):
+    """Center and scale to unit standard deviation, ignoring and preserving
+    NaNs. A Series in, a Series out on its own index."""
+    return center(values) / np.nanstd(values)
+
+
 # Input trials column -> (transform, model column it is written to). Each
 # transform takes that one column and returns the coded values, so no entry
 # needs the frame; a column absent from the frame is simply not coded.
