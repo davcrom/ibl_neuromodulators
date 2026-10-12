@@ -3258,6 +3258,94 @@ class TestSubstitutableOLS:
             engine.r2(substitution={'x': rng.normal(0, 1, 100)})
 
 
+class TestSubstitutableLogit:
+    @staticmethod
+    def _frame(n, rng):
+        """Frame with two continuous predictors and a binary response drawn
+        from a logistic model of them, with no separation."""
+        x = rng.normal(0, 1, n)
+        s = rng.normal(0, 1, n)
+        p = 1 / (1 + np.exp(-(0.3 + 0.8 * x - 0.5 * s)))
+        return pd.DataFrame({'x': x, 's': s,
+                             'response': (rng.uniform(size=n) < p).astype(float)})
+
+    def test_matches_firthmodels_and_statsmodels_logit(self):
+        """Coefficients are firthmodels' Firth estimates
+        (`FirthLogisticRegression.coef_` / `.intercept_`, firthmodels 0.8.2),
+        and on 500 unseparated trials lie close to the unpenalized maximum
+        likelihood ones, since the Firth shrinkage is of order 1/n."""
+        import statsmodels.formula.api as smf
+        from firthmodels import FirthLogisticRegression
+        from iblnm.analysis import SubstitutableLogit
+        rng = np.random.default_rng(0)
+        df = self._frame(500, rng)
+
+        got = SubstitutableLogit('response ~ x + s', df).fit()
+        firth = FirthLogisticRegression(
+            backend='numpy', max_iter=100, gtol=1e-10, xtol=1e-10,
+        ).fit(df[['x', 's']].to_numpy(), df['response'].to_numpy())
+        logit = smf.logit('response ~ x + s', df).fit(disp=0)
+
+        assert got.params.to_numpy() == pytest.approx(
+            [firth.intercept_, *firth.coef_], abs=1e-4)
+        assert got.llf == pytest.approx(firth.loglik_, abs=1e-6)
+        assert got.params.to_numpy() == pytest.approx(
+            logit.params.to_numpy(), abs=0.05)
+
+    def test_all_correct_level_gives_finite_estimates(self):
+        """A contrast level where every trial is correct separates the
+        outcome: maximum likelihood runs its coefficient off to infinity, and
+        the Firth penalty holds it finite — what lets contrast stay
+        categorical in the accuracy models."""
+        import statsmodels.formula.api as smf
+        from statsmodels.tools.sm_exceptions import ConvergenceWarning
+        from iblnm.analysis import SubstitutableLogit
+        rng = np.random.default_rng(1)
+        n = 300
+        df = pd.DataFrame({'c': rng.choice([0.0, 0.25, 1.0], n),
+                           'x': rng.normal(0, 1, n)})
+        df['response'] = (rng.uniform(size=n) < 0.6).astype(float)
+        df.loc[df['c'] == 1.0, 'response'] = 1.0
+
+        got = SubstitutableLogit('response ~ C(c) + x', df).fit()
+
+        assert np.isfinite(got.params).all()
+        assert np.isfinite(got.bse).all()
+        with pytest.warns(ConvergenceWarning):
+            unpenalized = smf.logit('response ~ C(c) + x', df).fit(
+                disp=0, maxiter=100)
+        assert (abs(unpenalized.params['C(c)[T.1.0]'])
+                > 5 * abs(got.params['C(c)[T.1.0]']))
+
+    def test_delta_r2_is_deviance_explained(self):
+        """Fed two nested fits, `dropone_delta_r2`'s ΔR² is the penalized
+        log-likelihood gain over minus the intercept-only one — the deviance
+        explained the causal tables report in the `delta_r2` column."""
+        from iblnm.analysis import SubstitutableLogit, dropone_delta_r2
+        rng = np.random.default_rng(2)
+        df = self._frame(400, rng)
+        reference = SubstitutableLogit('response ~ x + s', df).fit()
+        reduced = SubstitutableLogit('response ~ s', df).fit()
+        null = SubstitutableLogit('response ~ 1', df).fit()
+
+        out = dropone_delta_r2(
+            {'x': ((reference.rsquared, reference.df_model, reference.llf),
+                   (reduced.rsquared, reduced.df_model, reduced.llf))},
+            n_obs=len(df))
+
+        assert out['delta_r2'].iloc[0] == pytest.approx(
+            (reference.llf - reduced.llf) / -null.llf, rel=1e-10)
+
+    def test_rank_deficient_substitution_returns_none(self):
+        """A constant swapped in for x duplicates the intercept; the refit
+        returns None, as SubstitutableOLS does, rather than raising."""
+        from iblnm.analysis import SubstitutableLogit
+        rng = np.random.default_rng(3)
+        df = self._frame(120, rng)
+        engine = SubstitutableLogit('response ~ x + s', df)
+        assert engine.loglik(substitution={'x': np.ones(120)}) is None
+
+
 class TestPermutationNullLikelihoodRatio:
     @staticmethod
     def _focal_frame(n, rng):

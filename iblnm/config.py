@@ -924,6 +924,14 @@ PERSESSION_FDR_GROUP_COLS = ('target_NM', 'event', 'term_class')
 PERSESSION_N_RESAMPLES = 1000
 # Rng seed for the drop-one significance pass, its reproducibility contract.
 PERSESSION_PVAL_SEED = 0
+# Firth logistic solver (analysis.SubstitutableLogit): Newton iterations stop
+# when the largest coefficient step falls below FIRTH_TOL; a fit still moving
+# after FIRTH_MAX_ITER iterations is reported as not converged. Each iteration
+# halves its step up to FIRTH_MAX_HALVINGS times until the penalized
+# log-likelihood rises.
+FIRTH_TOL = 1e-8
+FIRTH_MAX_ITER = 100
+FIRTH_MAX_HALVINGS = 25
 
 # Coefficient-dispersion-vs-behavior scatter: a (subject, target_NM) unit is
 # plotted only when it has at least this many scorable sessions in both the

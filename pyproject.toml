@@ -28,6 +28,7 @@ ibl = [
     "ibl-photometry @ git+https://github.com/int-brain-lab/ibl-photometry@develop",
 ]
 dev = [
+    "firthmodels",
     "pytest",
     "ruff",
 ]

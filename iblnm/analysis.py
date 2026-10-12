@@ -22,6 +22,9 @@ from iblnm.config import (
     BASELINE_WINDOW,
     CROSSCORR_FS,
     CROSSCORR_LAG_WINDOW,
+    FIRTH_TOL,
+    FIRTH_MAX_ITER,
+    FIRTH_MAX_HALVINGS,
 )
 
 
@@ -2249,11 +2252,11 @@ class OLSResult:
     nobs: int
 
 
-class SubstitutableOLS:
-    """Reusable OLS design that refits fast with variables swapped.
+class SubstitutableModel:
+    """Reusable design that refits fast with variables swapped.
 
     Builds the numeric design once from a Wilkinson formula, then answers
-    ``r2`` queries that swap one or more raw predictor columns for new arrays,
+    queries that swap one or more raw predictor columns for new arrays,
     recomputing only the design columns whose terms involve a swapped
     variable — or only the columns of named terms, which is how an
     interaction is nulled without disturbing its main effects. Every design
@@ -2264,12 +2267,11 @@ class SubstitutableOLS:
     of its own, such as an in-formula transform with no main effect, cannot be
     rebuilt and raises on substitution.
 
-    R² matches statsmodels' ``.rsquared``: centered on the response mean when
-    the design carries a constant column, and measured from zero when it does
-    not, since a no-intercept model has no fitted mean to centre against.
-    Mirrors ``fit_ols``'s None-on-degenerate contract: a rank-deficient
-    design returns ``None`` rather than raising, so a refit loop can skip the
-    unit cleanly.
+    The model family is the subclass's: it implements ``_solve``, taking the
+    substituted design and returning a result exposing ``params``, ``bse``,
+    ``rsquared``, ``llf``, ``df_model`` and ``nobs``, or ``None`` when the
+    design is degenerate. A refit loop skips a ``None`` unit cleanly, so one
+    swap null serves every family (:func:`permutation_null_likelihood_ratio`).
     """
 
     def __init__(self, formula: str, data: pd.DataFrame):
@@ -2296,12 +2298,12 @@ class SubstitutableOLS:
             if tok in data.columns
         }
 
-    def r2(
+    def fit(
         self,
         substitution: dict[str, np.ndarray] | None = None,
         terms: list[str] | None = None,
-    ) -> float | None:
-        """R² of the model with columns swapped.
+    ):
+        """The model refit with columns swapped.
 
         Parameters
         ----------
@@ -2318,29 +2320,28 @@ class SubstitutableOLS:
 
         Returns
         -------
-        float or None
-            The R², centered or not as the design's intercept decides, or
-            ``None`` if the design is rank-deficient.
+        result or None
+            The subclass's result, or ``None`` if the design is degenerate.
         """
-        solved = self._solve(substitution or {}, terms)
-        return None if solved is None else solved[2]
+        return self._solve(self._design(substitution or {}, terms))
+
+    def r2(
+        self,
+        substitution: dict[str, np.ndarray] | None = None,
+        terms: list[str] | None = None,
+    ) -> float | None:
+        """:meth:`fit`'s ``rsquared``, or ``None`` where it returns None."""
+        result = self.fit(substitution, terms)
+        return None if result is None else result.rsquared
 
     def loglik(
         self,
         substitution: dict[str, np.ndarray] | None = None,
         terms: list[str] | None = None,
     ) -> float | None:
-        """Gaussian log-likelihood of the model with columns swapped.
-
-        ``substitution`` and ``terms`` are as :meth:`r2`; ``None`` is returned
-        for a rank-deficient design, as there. The value is :meth:`fit`'s
-        ``llf`` without building the standard errors.
-        """
-        solved = self._solve(substitution or {}, terms)
-        if solved is None:
-            return None
-        resid = solved[1]
-        return gaussian_loglik(float(resid @ resid), len(resid))
+        """:meth:`fit`'s ``llf``, or ``None`` where it returns None."""
+        result = self.fit(substitution, terms)
+        return None if result is None else result.llf
 
     def _design(
         self,
@@ -2387,61 +2388,34 @@ class SubstitutableOLS:
             Xm[:, j] = column
         return Xm
 
-    def _solve(
-        self,
-        substitution: dict[str, np.ndarray],
-        terms: list[str] | None = None,
-    ):
-        """Least-squares solve, or None when the design is rank-deficient.
+    def _solve(self, Xm: np.ndarray):
+        raise NotImplementedError
 
-        Returns
-        -------
-        tuple or None
-            ``(beta, residuals, r2, ym, Xm)``, the pieces both `r2` and `fit`
-            are read from, so the two cannot answer from different arithmetic.
-        """
-        ym, Xm = self._y, self._design(substitution, terms)
-        beta, _, rank, _ = np.linalg.lstsq(Xm, ym, rcond=None)
-        if rank < Xm.shape[1]:
-            return None
-        resid = ym - Xm @ beta
-        centered = ym - ym.mean() if self._has_intercept else ym
-        r2 = 1 - resid @ resid / (centered ** 2).sum()
-        return beta, resid, r2, ym, Xm
 
-    def fit(
-        self,
-        substitution: dict[str, np.ndarray] | None = None,
-        terms: list[str] | None = None,
-    ) -> 'OLSResult | None':
-        """The whole fit, for a caller that needs more than R².
+class SubstitutableOLS(SubstitutableModel):
+    """:class:`SubstitutableModel` fitted by ordinary least squares.
 
-        Same design, same solve and same R² as :meth:`r2` — this adds the
-        coefficients the solver already produces and their standard errors,
-        so the fits a result table is built from and the fits a permutation
-        null is built from come from one implementation.
+    R² matches statsmodels' ``.rsquared``: centered on the response mean when
+    the design carries a constant column, and measured from zero when it does
+    not, since a no-intercept model has no fitted mean to centre against.
+    Mirrors ``fit_ols``'s None-on-degenerate contract: a rank-deficient
+    design returns ``None`` rather than raising.
+    """
+
+    def _solve(self, Xm: np.ndarray) -> OLSResult | None:
+        """Least-squares fit of the stored response on `Xm`.
 
         Standard errors are the textbook least-squares form, the residual
         variance scaled by the diagonal of the inverted cross-product matrix:
         ``sqrt(diag((X'X)^-1) * RSS / (n - p))``, with ``p`` the design's
         column count.
-
-        Parameters
-        ----------
-        substitution : dict of str to np.ndarray, optional
-            As :meth:`r2`.
-        terms : list of str, optional
-            As :meth:`r2`.
-
-        Returns
-        -------
-        OLSResult or None
-            ``None`` if the design is rank-deficient, matching :meth:`r2`.
         """
-        solved = self._solve(substitution or {}, terms)
-        if solved is None:
+        ym = self._y
+        beta, _, rank, _ = np.linalg.lstsq(Xm, ym, rcond=None)
+        if rank < Xm.shape[1]:
             return None
-        beta, resid, r2, ym, Xm = solved
+        resid = ym - Xm @ beta
+        centered = ym - ym.mean() if self._has_intercept else ym
         n_obs, n_columns = Xm.shape
         ssr = float(resid @ resid)
         sigma2 = ssr / (n_obs - n_columns)
@@ -2449,11 +2423,123 @@ class SubstitutableOLS:
         return OLSResult(
             params=pd.Series(beta, index=self._column_names),
             bse=pd.Series(errors, index=self._column_names),
-            rsquared=r2,
+            rsquared=1 - ssr / (centered ** 2).sum(),
             ssr=ssr,
             llf=gaussian_loglik(ssr, n_obs),
             df_model=float(n_columns - self._has_intercept),
             nobs=n_obs,
+        )
+
+
+@dataclass
+class LogitResult:
+    """One Firth-penalized logistic fit, named as :class:`OLSResult`.
+
+    Attributes
+    ----------
+    params, bse : pd.Series
+        Coefficients and their standard errors (inverse penalized-fit Fisher
+        information), indexed by design column name.
+    rsquared : float
+        McFadden's pseudo-R², ``1 − llf / llf₀``, with ``llf₀`` the penalized
+        log-likelihood of the intercept-only model on the same outcome.
+    llf : float
+        Penalized log-likelihood, ``log L + ½ log det(XᵀWX)``.
+    df_model : float
+        Design columns excluding the intercept.
+    nobs : int
+        Rows fitted.
+    """
+
+    params: pd.Series
+    bse: pd.Series
+    rsquared: float
+    llf: float
+    df_model: float
+    nobs: int
+
+
+def firth_penalized_loglik(X: np.ndarray, y: np.ndarray,
+                           beta: np.ndarray) -> float:
+    """Firth's penalized logistic log-likelihood, ``log L + ½ log det(XᵀWX)``.
+
+    ``W = diag(p(1−p))``. The penalty is Jeffreys' prior, which keeps the
+    maximum finite when a design column separates the outcome.
+    """
+    eta = X @ beta
+    p = 1 / (1 + np.exp(-eta))
+    _, logdet = np.linalg.slogdet((X.T * (p * (1 - p))) @ X)
+    return float(y @ eta - np.logaddexp(0, eta).sum() + logdet / 2)
+
+
+def firth_logit(
+    X: np.ndarray, y: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, float] | None:
+    """Firth-penalized logistic regression of a 0/1 `y` on design `X`.
+
+    Newton iterations on :func:`firth_penalized_loglik` from zero, each step
+    the inverse Fisher information times the modified score
+    ``Xᵀ(y − p + h(½ − p))``, with ``h`` the hat-matrix diagonal (Heinze &
+    Schemper 2002). A step that lowers the penalized log-likelihood is halved
+    up to ``FIRTH_MAX_HALVINGS`` times; iterations stop once the largest
+    coefficient step is below ``FIRTH_TOL``.
+
+    Returns
+    -------
+    tuple or None
+        ``(beta, covariance, penalized log-likelihood)``, the covariance the
+        inverse Fisher information at ``beta``; ``None`` if `X` is
+        rank-deficient or the fit has not converged in ``FIRTH_MAX_ITER``
+        iterations.
+    """
+    if np.linalg.matrix_rank(X) < X.shape[1]:
+        return None
+    beta = np.zeros(X.shape[1])
+    llf = firth_penalized_loglik(X, y, beta)
+    for _ in range(FIRTH_MAX_ITER):
+        p = 1 / (1 + np.exp(-(X @ beta)))
+        weights = p * (1 - p)
+        cov = np.linalg.inv((X.T * weights) @ X)
+        hat = weights * np.einsum('ij,jk,ik->i', X, cov, X)
+        step = cov @ (X.T @ (y - p + hat * (0.5 - p)))
+        for _ in range(FIRTH_MAX_HALVINGS):
+            candidate_llf = firth_penalized_loglik(X, y, beta + step)
+            if candidate_llf >= llf:
+                break
+            step = step / 2
+        beta, llf = beta + step, candidate_llf
+        if np.abs(step).max() < FIRTH_TOL:
+            p = 1 / (1 + np.exp(-(X @ beta)))
+            return beta, np.linalg.inv((X.T * (p * (1 - p))) @ X), llf
+    return None
+
+
+class SubstitutableLogit(SubstitutableModel):
+    """:class:`SubstitutableModel` fitted by Firth-penalized logistic
+    regression (:func:`firth_logit`), for a 0/1 response.
+
+    ``llf`` is the penalized log-likelihood, so the likelihood ratio of two
+    nested fits is twice the penalized gain, and ``rsquared`` is McFadden's
+    against the penalized intercept-only fit of the same outcome — the
+    denominator every refit shares, since a swap never touches the response.
+    """
+
+    def __init__(self, formula: str, data: pd.DataFrame):
+        super().__init__(formula, data)
+        self._llf_null = firth_logit(np.ones((len(self._y), 1)), self._y)[2]
+
+    def _solve(self, Xm: np.ndarray) -> LogitResult | None:
+        fitted = firth_logit(Xm, self._y)
+        if fitted is None:
+            return None
+        beta, cov, llf = fitted
+        return LogitResult(
+            params=pd.Series(beta, index=self._column_names),
+            bse=pd.Series(np.sqrt(np.diag(cov)), index=self._column_names),
+            rsquared=1 - llf / self._llf_null,
+            llf=llf,
+            df_model=float(Xm.shape[1] - self._has_intercept),
+            nobs=len(self._y),
         )
 
 
