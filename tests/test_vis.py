@@ -1154,80 +1154,7 @@ class TestPlotLmmReliability:
         plt.close(fig)
 
 
-class TestPlotOlsDropone:
-    """Per-session ΔR² scatter figure: one dropped term × event columns."""
-
-    # Sourced from config so the frame carries the canonical drop-one labels.
-    _PREDICTORS = tuple(PERSESSION_REGRESSORS)
-    # Per-event delta_r2_adj base so a point's value identifies its event row.
-    _EVENT_BASE = {'stimOnTrigger_times': 0.1, 'feedback_times': 0.5}
-
-    def _df(self, targets=('VTA-DA', 'DR-5HT'),
-            events=('feedback_times', 'stimOnTrigger_times')):
-        """Long-form per-recording fits: 2 mice per target-NM, 3 sessions each.
-
-        ``delta_r2_adj`` is ``_EVENT_BASE[event] + 0.001 * predictor_index`` so
-        a point's value pins down the (event, predictor) panel it belongs in;
-        ``r2_reference_adj`` is constant per event, repeated across predictors. Every
-        recording is significant, so a color assertion elsewhere isolates the
-        table it varies.
-        """
-        rows = []
-        for tnm in targets:
-            for event in events:
-                for pi, pred in enumerate(self._PREDICTORS):
-                    for subject in (f'{tnm}_a', f'{tnm}_b'):
-                        for session in range(3):
-                            rows.append({
-                                'eid': f'{subject}_{session}',
-                                'brain_region': tnm.split('-')[0],
-                                'target_NM': tnm, 'event': event,
-                                'subject': subject, 'predictor': pred,
-                                'r2_reference_adj': self._EVENT_BASE[event] + 0.3,
-                                'delta_r2_adj':
-                                    self._EVENT_BASE[event] + 0.001 * pi,
-                                'q_value': 0.001})
-        return pd.DataFrame(rows)
-
-    @staticmethod
-    def _cell_rows(values_by_subject, target_NM='VTA-DA', q_value=0.001):
-        """One (event, predictor) cell from per-subject lists of ΔR² values.
-
-        Each value is one recording, with its own ``eid``; every recording is
-        significant unless ``q_value`` says otherwise.
-        """
-        return pd.DataFrame([
-            {'eid': f'{subject}_{i}', 'brain_region': target_NM.split('-')[0],
-             'target_NM': target_NM, 'event': 'stimOnTrigger_times',
-             'subject': subject, 'predictor': 'contrast', 'r2_reference_adj': 0.5,
-             'delta_r2_adj': value, 'q_value': q_value}
-            for subject, values in values_by_subject
-            for i, value in enumerate(values)
-        ])
-
-    @staticmethod
-    def _points(ax):
-        """All scatter-point (x, y) offsets drawn on an axis."""
-        from matplotlib.collections import PathCollection
-        return np.concatenate([c.get_offsets() for c in ax.collections
-                               if isinstance(c, PathCollection)
-                               and len(c.get_offsets())])
-
-    def test_one_row_for_the_named_term_by_event_columns(self):
-        """A figure covers one dropped term: a single row × 2 event columns,
-        labelled with the term and reading only its rows of the frame."""
-        from iblnm.vis import plot_ols_dropone
-        fig = plot_ols_dropone(self._df(), 'Per-session ΔR²', 'reward')
-        assert isinstance(fig, plt.Figure)
-        assert len(fig.axes) == 2
-        # col 0 = stimOn (sorts first), col 1 = feedback.
-        assert [ax.get_title() for ax in fig.axes] == [
-            'stimOnTrigger_times', 'feedback_times']
-        assert fig.axes[0].get_ylabel() == 'reward'
-        # 'reward' is predictor index 2, so its cell value is base + 0.002.
-        assert np.allclose(self._points(fig.axes[1])[:, 1],
-                           self._EVENT_BASE['feedback_times'] + 0.002)
-        plt.close(fig)
+class TestDroponeTermClasses:
 
     def test_term_classes_partition_the_dropone_labels(self):
         """The two y-scale classes cover every ``RESPONSE_DROPPED_TERMS`` label
@@ -1241,587 +1168,173 @@ class TestPlotOlsDropone:
         assert all(':' in term for term in interactions)
         assert mains + interactions == list(RESPONSE_DROPPED_TERMS)
 
-    def test_ylim_sets_the_shared_axis_and_none_autoscales(self):
-        """``ylim`` fixes the shared y-axis to the range given — wider than the
-        data — while ``ylim=None`` leaves matplotlib to autoscale to the data."""
-        from iblnm.vis import plot_ols_dropone
-        fixed = plot_ols_dropone(self._df(), 't', 'contrast', ylim=(-2.0, 3.0))
-        assert all(ax.get_ylim() == (-2.0, 3.0) for ax in fixed.axes)
-        auto = plot_ols_dropone(self._df(), 't', 'contrast')
-        assert auto.axes[0].get_ylim()[1] < 3.0  # data-scaled, not the range
-        plt.close(fixed)
-        plt.close(auto)
 
-    def test_points_read_the_adjusted_delta_not_the_raw_one(self):
-        """The figure plots ``delta_r2_adj``: with both columns present and
-        differing, the drawn y follows the adjusted one."""
-        from iblnm.vis import plot_ols_dropone
-        df = self._df()
-        df['delta_r2'] = df['delta_r2_adj'] + 0.5
-        fig = plot_ols_dropone(df, 't', 'reward')
-        ax = fig.axes[1]  # feedback column
-        expected = self._EVENT_BASE['feedback_times'] + 0.001 * 2
-        assert np.allclose(self._points(ax)[:, 1], expected)
-        plt.close(fig)
 
-    def test_total_r2_figure_one_row_of_full_model_r2(self):
-        """plot_ols_total_r2 is a separate single-row figure plotting the
-        adjusted full-model R², read once per session off an interaction
-        label's ``r2_reference_adj``. A main-effect label's reference is the
-        main-effects model, whose lower R² is not the one drawn.
-        """
-        from iblnm.vis import plot_ols_total_r2
-        rows = [
-            {'target_NM': 'VTA-DA', 'event': 'stimOnTrigger_times', 'subject': 'm_a',
-             'predictor': pred, 'r2_reference_adj': r2 - shortfall,
-             'delta_r2_adj': 0.05}
-            for pred, shortfall in (('contrast', 0.2), ('contrast:side', 0.0),
-                                    ('contrast:reward', 0.0))
-            for r2 in (0.4, 0.6)               # two sessions
-        ]
-        fig = plot_ols_total_r2(pd.DataFrame(rows), 't')
-        assert len(fig.axes) == 1  # single event column, single R² row
-        assert fig.axes[0].get_ylabel() == 'full model R²'
-        ys = self._points(fig.axes[0])[:, 1]
-        # Two sessions (0.4, 0.6) + their mean (0.5) — not 4 session points.
-        assert sorted(np.round(ys, 6)) == [0.4, 0.5, 0.6]
-        plt.close(fig)
+class TestPlotOlsTotalR2Violin:
+    """``plot_ols_total_r2_violin`` — one violin per target-NM."""
 
-    def test_subjects_get_distinct_x_with_centered_targetnm_ticks(self):
-        """Each subject occupies its own x; the gap between target-NM groups is
-        wider than within-group spacing, and one tick per target-NM sits at the
-        centre of its subjects."""
-        from iblnm.vis import plot_ols_dropone
-        # VTA-DA then DR-5HT, 2 mice each.
-        fig = plot_ols_dropone(self._df(), 't', 'contrast')
-        xs = np.unique(np.round(self._points(fig.axes[0])[:, 0], 6))
-        assert len(xs) == 4  # one x per subject
-        within = xs[1] - xs[0]   # two VTA-DA subjects
-        between = xs[2] - xs[1]  # gap to the DR-5HT group
-        assert between > within  # groups separated by a wider gap
-        bottom_left = fig.axes[0]  # single row, stimOn column
-        assert np.allclose(bottom_left.get_xticks(),
-                           [(xs[0] + xs[1]) / 2, (xs[2] + xs[3]) / 2])
-        assert [t.get_text().split('\n')[0]
-                for t in bottom_left.get_xticklabels()] == ['VTA-DA', 'DR-5HT']
-        plt.close(fig)
+    @staticmethod
+    def _two_target_rows():
+        """Full-model R² for VTA-DA (two mice) and DR-5HT, read off an
+        interaction label; a main-effect label carries a lower reference R²
+        that must not be drawn."""
+        from iblnm.vis import DROPONE_TERM_CLASSES
+        interaction = DROPONE_TERM_CLASSES['interaction'][0]
+        return pd.DataFrame([
+            {'target_NM': tnm, 'event': 'stimOnTrigger_times', 'subject': subj,
+             'predictor': pred, 'r2_reference_adj': r2 - shortfall}
+            for tnm, subj, r2 in [('VTA-DA', 'm_a', 0.1), ('VTA-DA', 'm_a', 0.3),
+                                  ('VTA-DA', 'm_b', 0.5), ('DR-5HT', 'm_c', 0.2),
+                                  ('DR-5HT', 'm_c', 0.4)]
+            for pred, shortfall in (('contrast', 0.5),
+                                    (interaction, 0.0))])
 
-    def test_subjects_ordered_alphanumerically_within_group(self):
-        """Within a target-NM group, subjects are placed left to right by name
-        — not by mean."""
-        from iblnm.vis import plot_ols_dropone
-        from matplotlib.collections import PathCollection
-        # Name order ('hi' < 'lo') is the opposite of mean order, so a pass
-        # proves ordering is by name, not mean.
-        fig = plot_ols_dropone(
-            self._cell_rows([('hi', [0.3, 0.5]), ('lo', [0.0, 0.2])]), 't',
-            'contrast')
-        ax = fig.axes[0]  # contrast ΔR² row, one event
-        means = sorted((c.get_offsets()[0][0], c.get_offsets()[0][1])
-                       for c in ax.collections
-                       if isinstance(c, PathCollection)
-                       and len(c.get_offsets()) == 1)
-        ys_left_to_right = [round(y, 6) for _, y in means]
-        assert ys_left_to_right == [0.4, 0.1]  # 'hi' (0.4) left of 'lo' (0.1)
-        plt.close(fig)
-
-    def test_one_mean_dash_per_subject_colored_by_targetnm(self):
-        """Each subject gets exactly one '_' mean marker, colored by its
-        target-NM (not black), at its own mean ΔR²."""
-        from iblnm.vis import plot_ols_dropone
+    def test_one_body_per_target_in_its_color_spanning_its_recordings(self):
+        """Each target-NM gets one violin in its own color, in
+        ``TARGETNM2POSITION`` order, spanning the full-model R² of all its
+        mice and none of the main-effects reference."""
+        from matplotlib.collections import PolyCollection
         from iblnm.config import TARGETNM_COLORS
-        from matplotlib.collections import PathCollection
-        import matplotlib.colors as mcolors
-        fig = plot_ols_dropone(
-            self._cell_rows([('m_a', [0.1, 0.3]), ('m_b', [0.4, 0.6])]), 't',
-            'contrast')
-        ax = fig.axes[0]  # one event → 1 column; contrast ΔR² row (row 0)
-        # Mean markers carry a single point (sessions come in 2s here).
-        means = [c for c in ax.collections
-                 if isinstance(c, PathCollection) and len(c.get_offsets()) == 1]
-        assert len(means) == 2  # one per subject, not per session
-        ys = sorted(round(float(c.get_offsets()[0][1]), 6) for c in means)
-        assert ys == [0.2, 0.5]  # each at its subject's mean
-        vta = mcolors.to_rgb(TARGETNM_COLORS['VTA-DA'])
-        assert all(np.allclose(np.asarray(c.get_edgecolors())[0][:3], vta)
-                   for c in means)
+        from iblnm.vis import plot_ols_total_r2_violin
+        fig = plot_ols_total_r2_violin(self._two_target_rows(), 't')
+        ax = fig.axes[0]
+        assert ax.get_ylabel() == 'full model R²'
+        assert [t.get_text() for t in ax.get_xticklabels()] == [
+            'VTA-DA', 'DR-5HT']
+        bodies = sorted((c for c in ax.collections
+                         if isinstance(c, PolyCollection)),
+                        key=lambda b: b.get_paths()[0].vertices[:, 0].mean())
+        spans = [(b.get_paths()[0].vertices[:, 1].min(),
+                  b.get_paths()[0].vertices[:, 1].max()) for b in bodies]
+        assert spans == [pytest.approx((0.1, 0.5)), pytest.approx((0.2, 0.4))]
+        faces = [colors.to_hex(b.get_facecolor()[0], keep_alpha=False)
+                 for b in bodies]
+        assert faces == [colors.to_hex(TARGETNM_COLORS['VTA-DA']),
+                         colors.to_hex(TARGETNM_COLORS['DR-5HT'])]
         plt.close(fig)
 
     def test_empty_frame_returns_titled_figure(self):
-        from iblnm.vis import plot_ols_dropone
-        fig = plot_ols_dropone(self._df().iloc[0:0], 'Empty', 'contrast')
-        assert isinstance(fig, plt.Figure)
-        assert fig._suptitle.get_text() == 'Empty'
-        plt.close(fig)
-
-    def test_subject_marker_is_mean_not_median(self):
-        """The central '_' marker sits at the subject's mean ΔR² (not median).
-
-        Three sessions [0.0, 0.0, 0.3] give mean 0.1 ≠ median 0.0, so the
-        marker's y pins the statistic to the mean.
-        """
-        from iblnm.vis import plot_ols_dropone
-        from matplotlib.collections import PathCollection
-        fig = plot_ols_dropone(self._cell_rows([('m_a', [0.0, 0.0, 0.3])]), 't',
-                               'contrast')
-        ax = fig.axes[0]  # contrast ΔR² row, one event
-        marker = [c for c in ax.collections
-                  if isinstance(c, PathCollection) and len(c.get_offsets()) == 1]
-        assert len(marker) == 1
-        assert round(float(marker[0].get_offsets()[0][1]), 6) == 0.1
-        plt.close(fig)
-
-    @staticmethod
-    def _marker_color_by_y(ax):
-        """Map each subject's mean-marker rounded y to its marker edge color."""
-        from matplotlib.collections import PathCollection
-        return {round(float(c.get_offsets()[0][1]), 6):
-                tuple(np.asarray(c.get_edgecolors())[0][:3])
-                for c in ax.collections
-                if isinstance(c, PathCollection) and len(c.get_offsets()) == 1}
-
-    @staticmethod
-    def _dot_color_by_y(ax):
-        """Map each session dot's rounded y to its marker edge color.
-
-        Session dots are the multi-point scatter collections (the mean dash is
-        a single-point collection); a scatter drawn with one shared color
-        reports one edge color for all its points, so it is broadcast back out
-        to the point count before pairing with the offsets.
-        """
-        from matplotlib.collections import PathCollection
-        colors = {}
-        for c in ax.collections:
-            offsets = c.get_offsets()
-            if not isinstance(c, PathCollection) or len(offsets) <= 1:
-                continue
-            edges = np.asarray(c.get_edgecolors())
-            if len(edges) == 1:
-                edges = np.repeat(edges, len(offsets), axis=0)
-            for (_, y), edge in zip(offsets, edges):
-                colors[round(float(y), 6)] = tuple(edge[:3])
-        return colors
-
-    def test_row_qvalue_colors_its_own_dot(self):
-        """Each dot takes its color from its own row's ``q_value`` — the merged
-        frame carries the per-recording significance — while the dash follows
-        the mouse frame."""
-        from iblnm.vis import plot_ols_dropone
-        from iblnm.config import TARGETNM_COLORS
-        import matplotlib.colors as mcolors
-        rows = [
-            {'eid': eid, 'brain_region': 'VTA', 'target_NM': 'VTA-DA',
-             'event': 'stimOnTrigger_times', 'subject': 'm_a',
-             'predictor': 'contrast', 'r2_reference_adj': 0.5, 'delta_r2_adj': v,
-             'q_value': q}
-            for eid, v, q in [('e_sig', 0.1, 0.01), ('e_ns', 0.3, 0.5)]
-        ]
-        fig = plot_ols_dropone(pd.DataFrame(rows), 't', 'contrast', alpha=0.05)
-        colors = self._dot_color_by_y(fig.axes[0])
-        assert np.allclose(colors[0.1],
-                           mcolors.to_rgb(TARGETNM_COLORS['VTA-DA']))
-        assert np.allclose(colors[0.3], mcolors.to_rgb('gray'))
-        plt.close(fig)
-
-    @staticmethod
-    def _two_session_rows(q_values=(np.nan, np.nan)):
-        """One mouse, two sessions ('e_1' at 0.1, 'e_2' at 0.3) in one cell."""
-        return pd.DataFrame([
-            {'eid': eid, 'brain_region': 'VTA', 'target_NM': 'VTA-DA',
-             'event': 'stimOnTrigger_times', 'subject': 'm_a',
-             'predictor': 'contrast', 'r2_reference_adj': 0.5, 'delta_r2_adj': v,
-             'q_value': q}
-            for (eid, v), q in zip([('e_1', 0.1), ('e_2', 0.3)], q_values)
-        ])
-
-    @staticmethod
-    def _pvalue_frame(q_by_key, key_col):
-        """Significance table for the one cell, keyed by ``eid`` or ``subject``."""
-        return pd.DataFrame([
-            {key_col: key, 'event': 'stimOnTrigger_times', 'predictor': 'contrast',
-             'q_value': q}
-            for key, q in q_by_key.items()
-        ])
-
-    def test_dot_and_dash_grains_are_independent(self):
-        """Session dots follow the frame's own ``q_value`` and the mean dash
-        follows the mouse table, each way round: all-significant sessions under
-        a non-significant mouse, and the reverse."""
-        from iblnm.vis import plot_ols_dropone
-        from iblnm.config import TARGETNM_COLORS
-        import matplotlib.colors as mcolors
-        vta = mcolors.to_rgb(TARGETNM_COLORS['VTA-DA'])
-        gray = mcolors.to_rgb('gray')
-
-        # Sessions significant, mouse not: dots colored, dash gray.
-        fig = plot_ols_dropone(
-            self._two_session_rows(q_values=(0.01, 0.01)), 't', 'contrast',
-            alpha=0.05,
-            mouse_pvalues=self._pvalue_frame({'m_a': 0.5}, 'subject'))
-        dots = self._dot_color_by_y(fig.axes[0])
-        assert np.allclose(dots[0.1], vta) and np.allclose(dots[0.3], vta)
-        assert np.allclose(self._marker_color_by_y(fig.axes[0])[0.2], gray)
-        plt.close(fig)
-
-        # Mouse significant, sessions not: dots gray, dash colored.
-        fig = plot_ols_dropone(
-            self._two_session_rows(q_values=(0.5, 0.5)), 't', 'contrast',
-            alpha=0.05,
-            mouse_pvalues=self._pvalue_frame({'m_a': 0.01}, 'subject'))
-        dots = self._dot_color_by_y(fig.axes[0])
-        assert np.allclose(dots[0.1], gray) and np.allclose(dots[0.3], gray)
-        assert np.allclose(self._marker_color_by_y(fig.axes[0])[0.2], vta)
-        plt.close(fig)
-
-    def test_unscored_session_is_gray(self):
-        """A recording the permutation could not score carries a NaN
-        ``q_value`` and is grayed, while its scored neighbour keeps its color."""
-        from iblnm.vis import plot_ols_dropone
-        from iblnm.config import TARGETNM_COLORS
-        import matplotlib.colors as mcolors
-        fig = plot_ols_dropone(
-            self._two_session_rows(q_values=(0.01, np.nan)), 't', 'contrast',
-            alpha=0.05)
-        dots = self._dot_color_by_y(fig.axes[0])
-        assert np.allclose(dots[0.1],
-                           mcolors.to_rgb(TARGETNM_COLORS['VTA-DA']))
-        assert np.allclose(dots[0.3], mcolors.to_rgb('gray'))
-        plt.close(fig)
-
-    def test_pvalues_gray_nonsignificant_subjects(self):
-        """A per-mouse table grays subjects whose cell ``q_value >= alpha`` while
-        significant subjects keep their target-NM color."""
-        from iblnm.vis import plot_ols_dropone
-        from iblnm.config import TARGETNM_COLORS
-        import matplotlib.colors as mcolors
-        mouse_pvalues = pd.DataFrame([
-            {'target_NM': 'VTA-DA', 'event': 'stimOnTrigger_times',
-             'predictor': 'contrast', 'subject': 'm_sig', 'q_value': 0.01},
-            {'target_NM': 'VTA-DA', 'event': 'stimOnTrigger_times',
-             'predictor': 'contrast', 'subject': 'm_ns', 'q_value': 0.5},
-        ])
-        fig = plot_ols_dropone(
-            self._cell_rows([('m_sig', [0.1, 0.3]), ('m_ns', [0.4, 0.6])]),
-            't', 'contrast', mouse_pvalues=mouse_pvalues, alpha=0.05)
-        colors = self._marker_color_by_y(fig.axes[0])
-        assert np.allclose(colors[0.2],
-                           mcolors.to_rgb(TARGETNM_COLORS['VTA-DA']))  # m_sig
-        assert np.allclose(colors[0.5], mcolors.to_rgb('gray'))  # m_ns grayed
-        plt.close(fig)
-
-
-class TestPlotOlsDroponeSubjectMode:
-    """Subject-mode per-session figure: each subject a median + Q1–Q3 whisker."""
-
-    def test_median_iqr_reduction(self):
-        """``_median_iqr`` returns the median and the 25th/75th percentiles."""
-        from iblnm.vis import _median_iqr
-        assert _median_iqr([0.0, 0.0, 0.3, 0.9]) == (0.15, 0.0, 0.45)
-
-    def test_subject_mode_point_at_median_whisker_spans_iqr(self):
-        """A subject's point sits at its median and the whisker spans Q1–Q3.
-
-        Sessions [0.0, 0.0, 0.3] give median 0.0 (≠ mean 0.1) with Q1=0.0,
-        Q3=0.15, so the drawn point and whisker pin the statistic to the IQR.
-        """
-        from iblnm.vis import plot_ols_dropone_subject
-        from matplotlib.container import ErrorbarContainer
-        rows = [
-            {'target_NM': 'VTA-DA', 'event': 'stimOnTrigger_times', 'subject': 'm_a',
-             'predictor': 'contrast', 'r2': 0.5, 'delta_r2_adj': v}
-            for v in (0.0, 0.0, 0.3)
-        ]
-        fig = plot_ols_dropone_subject(pd.DataFrame(rows), 't', 'contrast')
-        ax = fig.axes[0]  # the contrast ΔR² figure, one event
-        bars = [c for c in ax.containers if isinstance(c, ErrorbarContainer)]
-        assert len(bars) == 1  # one subject
-        data_line = bars[0].lines[0]
-        assert round(float(data_line.get_ydata()[0]), 6) == 0.0  # median
-        whisker = bars[0].lines[2][0].get_segments()[0]
-        assert sorted(np.round(whisker[:, 1], 6)) == [0.0, 0.15]  # Q1..Q3
-        plt.close(fig)
-
-
-class TestPlotOlsDroponeTargetMode:
-    """Target-mode per-session figure: each target a violin of pooled sessions."""
-
-    def test_pool_by_group_maps_sessions_to_targets(self):
-        """``_pool_by_group`` pools every subject's per-session values under the
-        right target-NM, dropping targets absent from the cell."""
-        from iblnm.vis import _pool_by_group
-        rows = [
-            {'target_NM': 'VTA-DA', 'subject': 'm_a', 'delta_r2': 0.1},
-            {'target_NM': 'VTA-DA', 'subject': 'm_a', 'delta_r2': 0.3},
-            {'target_NM': 'VTA-DA', 'subject': 'm_b', 'delta_r2': 0.5},
-            {'target_NM': 'DR-5HT', 'subject': 'm_c', 'delta_r2': 0.2},
-            {'target_NM': 'DR-5HT', 'subject': 'm_c', 'delta_r2': 0.4},
-        ]
-        pooled = _pool_by_group(pd.DataFrame(rows), 'delta_r2',
-                                ['VTA-DA', 'DR-5HT', 'SNc-DA'])
-        assert set(pooled) == {'VTA-DA', 'DR-5HT'}  # SNc-DA absent, dropped
-        assert sorted(pooled['VTA-DA']) == [0.1, 0.3, 0.5]  # both subjects pooled
-        assert sorted(pooled['DR-5HT']) == [0.2, 0.4]
-
-    def test_pool_by_group_pools_by_the_named_column(self):
-        """Grouped by ``predictor``, each label pools its sessions across
-        subjects, in the order given, omitting labels with no rows."""
-        from iblnm.vis import _pool_by_group
-        rows = [
-            {'target_NM': 'VTA-DA', 'subject': 'm_a', 'predictor': 'contrast',
-             'delta_r2': 0.1},
-            {'target_NM': 'VTA-DA', 'subject': 'm_b', 'predictor': 'contrast',
-             'delta_r2': 0.3},
-            {'target_NM': 'VTA-DA', 'subject': 'm_a', 'predictor': 'reward',
-             'delta_r2': 0.2},
-        ]
-        pooled = _pool_by_group(pd.DataFrame(rows), 'delta_r2',
-                                ['reward', 'contrast', 'side'],
-                                group_col='predictor')
-        assert list(pooled) == ['reward', 'contrast']  # side absent, dropped
-        assert sorted(pooled['contrast']) == [0.1, 0.3]
-        assert list(pooled['reward']) == [0.2]
-
-    @staticmethod
-    def _two_target_cell():
-        """One event × 'contrast' cell: VTA-DA (2 subjects) and DR-5HT."""
-        rows = []
-        for tnm, subs in [('VTA-DA', {'m_a': [0.1, 0.3], 'm_b': [0.5, 0.5]}),
-                          ('DR-5HT', {'m_c': [0.2, 0.4]})]:
-            for subj, vals in subs.items():
-                for v in vals:
-                    rows.append({'target_NM': tnm, 'event': 'stimOnTrigger_times',
-                                 'subject': subj, 'predictor': 'contrast',
-                                 'r2': 0.55, 'delta_r2_adj': v})
-        return pd.DataFrame(rows)
-
-    def test_violin_mode_one_body_per_target_colored_by_targetnm(self):
-        """Each target-NM present in a panel gets exactly one violin body, faced
-        in its target-NM color."""
-        from iblnm.vis import plot_ols_dropone_violin
-        from iblnm.config import TARGETNM_COLORS
-        from matplotlib.collections import PolyCollection
-        import matplotlib.colors as mcolors
-        fig = plot_ols_dropone_violin(self._two_target_cell(), 't', 'contrast')
-        assert len(fig.axes) == 1  # one dropped term × 1 event column
-        ax = fig.axes[0]  # the 'contrast' figure, stimOn column
-        bodies = [c for c in ax.collections if isinstance(c, PolyCollection)]
-        assert len(bodies) == 2  # one violin per target, not per subject
-        assert [t.get_text() for t in ax.get_xticklabels()] == [
-            'VTA-DA', 'DR-5HT']
-        # x order follows TARGETNM2POSITION: VTA-DA at slot 0, DR-5HT at slot 1.
-        face_by_slot = sorted(
-            (round(float(b.get_paths()[0].vertices[:, 0].mean())),
-             tuple(np.asarray(b.get_facecolor())[0][:3]))
-            for b in bodies)
-        assert np.allclose(face_by_slot[0][1], mcolors.to_rgb(TARGETNM_COLORS['VTA-DA']))
-        assert np.allclose(face_by_slot[1][1], mcolors.to_rgb(TARGETNM_COLORS['DR-5HT']))
-        plt.close(fig)
-
-    def test_violin_mode_ylim_sets_the_shared_axis(self):
-        """The violin mode takes the same shared range as the other modes, so a
-        term's figure is comparable across them."""
-        from iblnm.vis import plot_ols_dropone_violin
-        fig = plot_ols_dropone_violin(self._two_target_cell(), 't', 'contrast',
-                                      ylim=(-2.0, 3.0))
-        assert all(ax.get_ylim() == (-2.0, 3.0) for ax in fig.axes)
-        plt.close(fig)
-
-    def test_violin_mode_pools_sessions_across_subjects(self):
-        """A target's violin spans the pooled per-session values of all its
-        subjects — VTA-DA's body covers m_b's 0.5, not just m_a's [0.1, 0.3]."""
-        from iblnm.vis import plot_ols_dropone_violin
-        from matplotlib.collections import PolyCollection
-        fig = plot_ols_dropone_violin(self._two_target_cell(), 't', 'contrast')
-        ax = fig.axes[0]
-        vta = min((c for c in ax.collections if isinstance(c, PolyCollection)),
-                  key=lambda b: b.get_paths()[0].vertices[:, 0].mean())  # slot 0
-        ys = vta.get_paths()[0].vertices[:, 1]
-        assert ys.min() <= 0.1 and ys.max() >= 0.5  # spans full pooled range
-        plt.close(fig)
-
-    def test_violin_mode_total_r2_single_row(self):
-        """``plot_ols_total_r2_violin`` is a one-row figure of adjusted
-        full-model R² violins, one per target-NM."""
         from iblnm.vis import plot_ols_total_r2_violin
-        from matplotlib.collections import PolyCollection
-        rows = [
-            {'target_NM': 'VTA-DA', 'event': 'stimOnTrigger_times', 'subject': 'm_a',
-             'predictor': pred, 'r2_reference_adj': r2, 'delta_r2_adj': 0.05}
-            # repeats across the labels sharing the full-model reference
-            for pred in ('contrast:side', 'contrast:reward')
-            for r2 in (0.4, 0.6)
-        ]
-        fig = plot_ols_total_r2_violin(pd.DataFrame(rows), 't')
-        assert len(fig.axes) == 1  # single R² row, single event column
-        assert fig.axes[0].get_ylabel() == 'full model R²'
-        bodies = [c for c in fig.axes[0].collections
-                  if isinstance(c, PolyCollection)]
-        assert len(bodies) == 1  # one target
-        plt.close(fig)
-
-    def test_violin_mode_empty_frame_returns_titled_figure(self):
-        from iblnm.vis import plot_ols_dropone_violin
-        fig = plot_ols_dropone_violin(self._two_target_cell().iloc[0:0], 'Empty',
-                                      'contrast')
-        assert isinstance(fig, plt.Figure)
+        fig = plot_ols_total_r2_violin(self._two_target_rows().iloc[0:0],
+                                       'Empty')
         assert fig._suptitle.get_text() == 'Empty'
         plt.close(fig)
 
 
 class TestPlotOlsDroponeTargetViolin:
-    """``plot_ols_dropone_target_violin`` — one target-NM, one violin per
-    main-effect label."""
+    """``plot_ols_dropone_target_violin`` — one target-NM, one slot per
+    drop-one label: a violin over recordings, one dot per mouse, and the
+    per-target table's pooled marker and interval bar."""
 
-    # Per-mouse session offsets added to a label's base ΔR². VTA-DA's two mice
-    # sit apart, so a violin spanning 0.00-0.04 must pool both; DR-5HT sits far
-    # above, so a violin reaching 0.5 has pooled the wrong target.
+    # Per-mouse recording offsets added to a label's base ΔR². VTA-DA has three
+    # mice; DR-5HT sits far above, so a mark reaching 0.5 read the wrong target.
     _OFFSETS = [('VTA-DA', 'v_a', (0.00, 0.01)), ('VTA-DA', 'v_b', (0.03, 0.04)),
-                ('DR-5HT', 'd_a', (0.50, 0.60))]
+                ('VTA-DA', 'v_c', (0.02,)), ('DR-5HT', 'd_a', (0.50, 0.60))]
+    _EVENT = 'stimOnTrigger_times'
 
     @classmethod
-    def _df(cls):
-        """Two target-NMs × every main effect at one event. A label's base
-        ΔR² is 0.1 × (its index + 1)."""
-        from iblnm.vis import DROPONE_TERM_CLASSES
+    def _df(cls, terms):
+        """Two target-NMs × ``terms`` at one event. A label's base ΔR² is
+        0.1 × (its index + 1); ``delta_r2_adj`` is set far below every
+        ``delta_r2``, so a mark drawn from it is out of place."""
         return pd.DataFrame([
-            {'target_NM': tnm, 'event': 'stimOnTrigger_times',
-             'subject': subject, 'predictor': term,
-             'delta_r2_adj': 0.1 * (i + 1) + offset}
+            {'target_NM': tnm, 'event': cls._EVENT, 'subject': subject,
+             'predictor': term, 'delta_r2': 0.1 * (i + 1) + offset,
+             'delta_r2_adj': -5.0}
             for tnm, subject, offsets in cls._OFFSETS
-            for i, term in enumerate(DROPONE_TERM_CLASSES['main'])
+            for i, term in enumerate(terms)
             for offset in offsets
         ])
 
-    @staticmethod
-    def _bodies_by_slot(ax):
-        """Violin bodies of a panel, left to right."""
-        from matplotlib.collections import PolyCollection
-        return sorted((c for c in ax.collections
-                       if isinstance(c, PolyCollection)),
-                      key=lambda b: b.get_paths()[0].vertices[:, 0].mean())
+    @classmethod
+    def _table(cls, terms, q_value=0.001):
+        """Per-target rows for VTA-DA: pooled ΔR² at base + 0.02, interval
+        base + 0.005 to base + 0.035."""
+        return pd.DataFrame([
+            {'target_NM': 'VTA-DA', 'event': cls._EVENT, 'predictor': term,
+             'q_value': q_value, 'delta_r2': 0.1 * (i + 1) + 0.02,
+             'delta_r2_low': 0.1 * (i + 1) + 0.005,
+             'delta_r2_high': 0.1 * (i + 1) + 0.035}
+            for i, term in enumerate(terms)])
 
-    def test_one_violin_per_label_pooling_the_named_target(self):
-        """One x-tick per main-effect label in class order, and one violin per
-        label spanning exactly the pooled sessions of VTA-DA's two mice."""
+    @staticmethod
+    def _marks(ax, gid):
+        """The panel's artists of one kind, left to right by x."""
+        return sorted((c for c in ax.collections if c.get_gid() == gid),
+                      key=lambda c: np.asarray(c.get_offsets())[:, 0].mean()
+                      if gid != 'interval'
+                      else c.get_segments()[0][0, 0])
+
+    def test_marker_bar_and_mouse_dots_read_the_tables(self):
+        """Each label's marker sits at the table's pooled value, its bar spans
+        the two interval bounds, and it carries one dot per mouse at that
+        mouse's mean."""
         from iblnm.vis import (DROPONE_TERM_CLASSES,
                                plot_ols_dropone_target_violin)
         terms = DROPONE_TERM_CLASSES['main']
-        fig = plot_ols_dropone_target_violin(self._df(), 't', 'VTA-DA', terms)
+        fig = plot_ols_dropone_target_violin(
+            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]
-        assert [t.get_text() for t in ax.get_xticklabels()] == terms
-        bodies = self._bodies_by_slot(ax)
-        assert len(bodies) == len(terms)
+        markers = self._marks(ax, 'pooled')
+        bars = self._marks(ax, 'interval')
+        dots = self._marks(ax, 'mice')
+        assert len(markers) == len(bars) == len(dots) == len(terms)
+        for i, (marker, bar, dot) in enumerate(zip(markers, bars, dots)):
+            base = 0.1 * (i + 1)
+            assert np.asarray(marker.get_offsets())[:, 1] == pytest.approx(
+                [base + 0.02])
+            assert sorted(bar.get_segments()[0][:, 1]) == pytest.approx(
+                [base + 0.005, base + 0.035])
+            assert sorted(np.asarray(dot.get_offsets())[:, 1]) == pytest.approx(
+                [base + 0.005, base + 0.02, base + 0.035])
+        plt.close(fig)
+
+    @pytest.mark.parametrize('q_value, significant', [(0.001, True),
+                                                      (0.05, False),
+                                                      (0.5, False)])
+    def test_marker_gray_unless_qvalue_below_alpha(self, q_value, significant):
+        """The pooled marker keeps the target color below
+        ``PERSESSION_SIGNIFICANCE_ALPHA`` and is gray at or above it."""
+        from iblnm.config import PERSESSION_SIGNIFICANCE_ALPHA, TARGETNM_COLORS
+        from iblnm.vis import (DROPONE_TERM_CLASSES,
+                               plot_ols_dropone_target_violin)
+        assert PERSESSION_SIGNIFICANCE_ALPHA == 0.05
+        terms = DROPONE_TERM_CLASSES['main']
+        fig = plot_ols_dropone_target_violin(
+            self._df(terms), 't', 'VTA-DA', terms,
+            self._table(terms, q_value=q_value))
+        expected = TARGETNM_COLORS['VTA-DA'] if significant else 'gray'
+        faces = {colors.to_hex(m.get_facecolor()[0], keep_alpha=False)
+                 for m in self._marks(fig.axes[0], 'pooled')}
+        assert faces == {colors.to_hex(expected)}
+        plt.close(fig)
+
+    @pytest.mark.parametrize('term_class, n_terms', [('main', 6),
+                                                     ('interaction', 12)])
+    def test_one_slot_per_label_of_the_class_in_order(self, term_class,
+                                                      n_terms):
+        """The main-effect figure lays out six labels in
+        ``PERSESSION_REGRESSORS`` order, the interaction figure twelve, each
+        violin spanning the target's ``delta_r2`` rather than the adjusted
+        value."""
+        from matplotlib.collections import PolyCollection
+        from iblnm.vis import (DROPONE_TERM_CLASSES,
+                               plot_ols_dropone_target_violin)
+        terms = DROPONE_TERM_CLASSES[term_class]
+        fig = plot_ols_dropone_target_violin(
+            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        ax = fig.axes[0]
+        labels = [t.get_text() for t in ax.get_xticklabels()]
+        assert len(labels) == n_terms and labels == terms
+        if term_class == 'main':
+            assert labels == PERSESSION_REGRESSORS
+        bodies = sorted((c for c in ax.collections
+                         if isinstance(c, PolyCollection)),
+                        key=lambda b: b.get_paths()[0].vertices[:, 0].mean())
         for i, body in enumerate(bodies):
             ys = body.get_paths()[0].vertices[:, 1]
             assert (ys.min(), ys.max()) == pytest.approx(
                 (0.1 * (i + 1), 0.1 * (i + 1) + 0.04))
-        plt.close(fig)
-
-    def test_every_violin_faced_in_the_named_targets_color(self):
-        """The slots are drop-one labels, not target-NMs, so every violin takes
-        the one selected target's color."""
-        from iblnm.config import TARGETNM_COLORS
-        from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_ols_dropone_target_violin)
-        fig = plot_ols_dropone_target_violin(self._df(), 't', 'DR-5HT',
-                                             DROPONE_TERM_CLASSES['main'])
-        faces = {colors.to_hex(b.get_facecolor()[0], keep_alpha=False)
-                 for b in self._bodies_by_slot(fig.axes[0])}
-        assert faces == {colors.to_hex(TARGETNM_COLORS['DR-5HT'])}
-        plt.close(fig)
-
-
-class TestPlotOlsDroponePooledMode:
-    """Pooled-mode per-session figure: every recording a dot, one median bar
-    per target-NM colored by the target-level permutation q-value."""
-
-    @staticmethod
-    def _two_target_cell():
-        """One event × 'contrast' cell: VTA-DA (3 recordings, 2 mice) and
-        DR-5HT (1). The per-recording q-values split VTA-DA's dots."""
-        rows = [
-            ('VTA-DA', 'm_a', 0.1, 0.01), ('VTA-DA', 'm_a', 0.3, 0.5),
-            ('VTA-DA', 'm_b', 0.5, 0.01), ('DR-5HT', 'm_c', 0.2, 0.01),
-        ]
-        return pd.DataFrame([
-            {'target_NM': tnm, 'event': 'stimOnTrigger_times', 'subject': subj,
-             'predictor': 'contrast', 'delta_r2_adj': value, 'q_value': q}
-            for tnm, subj, value, q in rows
-        ])
-
-    @staticmethod
-    def _bars_by_slot(ax):
-        """Median bars of a panel, left to right, as (x centre, y, rgb)."""
-        from matplotlib.collections import LineCollection
-        bars = [c for c in ax.collections if isinstance(c, LineCollection)]
-        return sorted(
-            ((float(np.mean(c.get_segments()[0][:, 0])),
-              float(c.get_segments()[0][0, 1]),
-              tuple(np.asarray(c.get_color())[0][:3]))
-             for c in bars),
-            key=lambda bar: bar[0])
-
-    def test_median_bar_colored_by_the_target_level_qvalue(self):
-        """One bar per target at the pooled median of its recordings, in the
-        target's color when its target-level q-value clears alpha and gray when
-        it does not. VTA-DA pools [0.1, 0.3, 0.5] across both mice → 0.3."""
-        from iblnm.vis import plot_ols_dropone_pooled
-        from iblnm.config import TARGETNM_COLORS
-        target_pvalues = pd.DataFrame([
-            {'target_NM': 'VTA-DA', 'event': 'stimOnTrigger_times',
-             'predictor': 'contrast', 'q_value': 0.001},
-            {'target_NM': 'DR-5HT', 'event': 'stimOnTrigger_times',
-             'predictor': 'contrast', 'q_value': 0.5},
-        ])
-        fig = plot_ols_dropone_pooled(self._two_target_cell(), 't', 'contrast',
-                                      target_pvalues=target_pvalues, alpha=0.05)
-        ax = fig.axes[0]
-        bars = self._bars_by_slot(ax)
-        assert len(bars) == 2  # one per target, not per mouse
-        assert bars[0][1] == pytest.approx(0.3)  # VTA-DA pooled median
-        assert np.allclose(bars[0][2],
-                           colors.to_rgb(TARGETNM_COLORS['VTA-DA']))
-        assert bars[1][1] == pytest.approx(0.2)  # DR-5HT, single recording
-        assert np.allclose(bars[1][2], colors.to_rgb('gray'))
-        plt.close(fig)
-
-    def test_offsets_widen_where_values_pile_up(self):
-        """``_beeswarm_offsets`` spreads values sideways by local density: five
-        recordings sharing a value fan out symmetrically around the slot, while
-        a value alone in its row stays on the centre line."""
-        from iblnm.vis import _beeswarm_offsets
-        offsets = _beeswarm_offsets([0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
-        crowded, alone = offsets[:5], offsets[5]
-        assert alone == 0.0
-        assert sum(crowded) == pytest.approx(0.0)  # symmetric about the slot
-        assert len(set(np.round(crowded, 6))) == 5  # no two dots on top
-        assert max(abs(crowded)) > 0
-
-    def test_offsets_never_leave_the_slot(self):
-        """A dense row is squeezed to the slot's half-width rather than running
-        into its neighbour: 300 equal values still span at most that width."""
-        from iblnm.vis import _beeswarm_offsets, _POOLED_MAX_HALFWIDTH
-        offsets = _beeswarm_offsets(np.zeros(300))
-        assert max(abs(offsets)) == pytest.approx(_POOLED_MAX_HALFWIDTH)
-
-    def test_each_dot_keeps_its_own_recordings_qvalue_color(self):
-        """Every recording of a target is drawn, colored by its own q-value, so
-        a significant target can hold non-significant dots. VTA-DA's three
-        recordings carry q 0.01, 0.5, 0.01 → two colored, one gray."""
-        from iblnm.vis import plot_ols_dropone_pooled
-        from iblnm.config import TARGETNM_COLORS
-        fig = plot_ols_dropone_pooled(self._two_target_cell(), 't', 'contrast',
-                                      alpha=0.05)
-        ax = fig.axes[0]
-        # The VTA-DA strip is the collection at slot 0; DR-5HT sits at slot 1.
-        strips = sorted((c for c in ax.collections if c.get_offsets().size),
-                        key=lambda c: c.get_offsets()[:, 0].mean())
-        vta = strips[0]
-        assert len(vta.get_offsets()) == 3  # every recording, both mice
-        edge_colors = [colors.to_hex(rgba) for rgba in vta.get_edgecolor()]
-        assert edge_colors.count(colors.to_hex('gray')) == 1
-        assert edge_colors.count(
-            colors.to_hex(TARGETNM_COLORS['VTA-DA'])) == 2
         plt.close(fig)
 
 
@@ -3527,227 +3040,6 @@ class TestGroupXslots:
         assert list(slots['VTA-DA']) == [0.0, _SUBJECT_SPACING]
         assert list(slots['DR-5HT']) == [2 * _SUBJECT_SPACING + _TARGETNM_GAP]
         assert [group for group, _ in ticks] == ['VTA-DA', 'DR-5HT']
-
-
-class TestPersessionSubjectGridGroupColumn:
-    """``_persession_subject_grid`` groups its x slots by any column."""
-
-    _ALPHA = 0.05
-    # Per-predictor delta_r2_adj, so a point's y names the predictor it read.
-    _PREDICTOR_VALUE = {'contrast': 0.1, 'reward': 0.2}
-
-    @classmethod
-    def _df(cls):
-        """Two target-NMs × two predictors at one event, two sessions a mouse.
-
-        VTA-DA has mice ``v_a`` and ``v_b``, DR-5HT has ``d_a``. Every
-        recording is significant except ``v_b``'s second session.
-        """
-        mice = [('VTA-DA', 'v_a'), ('VTA-DA', 'v_b'), ('DR-5HT', 'd_a')]
-        return pd.DataFrame([
-            {'eid': f'{subject}_{session}',
-             'brain_region': tnm.split('-')[0], 'target_NM': tnm,
-             'event': 'stimOnTrigger_times', 'subject': subject,
-             'predictor': pred, 'delta_r2_adj': value,
-             'q_value': 0.5 if (subject, session) == ('v_b', 1) else 0.001}
-            for tnm, subject in mice
-            for pred, value in cls._PREDICTOR_VALUE.items()
-            for session in range(2)
-        ])
-
-    @classmethod
-    def _grid(cls, df, **kwargs):
-        from iblnm.vis import _persession_subject_grid, _scatter_subject
-        return _persession_subject_grid(
-            df, 't', [('ΔR²', 'delta_r2_adj', 'contrast')], 'y',
-            draw_mark=_scatter_subject, alpha=cls._ALPHA,
-            annotate_counts=True, color_by_qvalue=True, **kwargs)
-
-    def test_default_groups_by_target_nm(self):
-        """With no grouping arguments: one tick per target-NM carrying its
-        counts, two collections per mouse (sessions + mean), and each mouse's
-        mean in its target-NM color."""
-        from iblnm.config import TARGETNM_COLORS
-        fig = self._grid(self._df())
-        ax = fig.axes[0]
-        assert [t.get_text() for t in ax.get_xticklabels()] == [
-            'VTA-DA\nn=4, m=2', 'DR-5HT\nn=2, m=1']
-        assert len(ax.collections) == 6
-        means = ax.collections[1::2]
-        assert [colors.to_hex(c.get_edgecolor()[0]) for c in means] == [
-            colors.to_hex(TARGETNM_COLORS[tnm])
-            for tnm in ('VTA-DA', 'VTA-DA', 'DR-5HT')]
-        plt.close(fig)
-
-    def test_groups_by_predictor_within_one_target(self):
-        """Grouped by predictor with the panel fixed to VTA-DA: one tick per
-        predictor, only VTA-DA's mice in each group, each group reading its own
-        predictor's rows, and a session dot in the VTA-DA color exactly where
-        its q-value clears alpha."""
-        from iblnm.config import TARGETNM_COLORS
-        fig = self._grid(self._df(), group_col='predictor',
-                         group_order=['contrast', 'reward'],
-                         select={'target_NM': 'VTA-DA'})
-        ax = fig.axes[0]
-        assert [t.get_text() for t in ax.get_xticklabels()] == [
-            'contrast\nn=4, m=2', 'reward\nn=4, m=2']
-        assert len(ax.collections) == 8  # 2 predictors × 2 VTA-DA mice × 2
-        dots = ax.collections[0::2]
-        assert [list(np.round(c.get_offsets()[:, 1], 6)) for c in dots] == [
-            [0.1, 0.1], [0.1, 0.1], [0.2, 0.2], [0.2, 0.2]]
-        vta, gray = (colors.to_hex(TARGETNM_COLORS['VTA-DA']),
-                     colors.to_hex('gray'))
-        assert [[colors.to_hex(rgba) for rgba in c.get_edgecolor()]
-                for c in dots] == [[vta, vta], [vta, gray]] * 2
-        plt.close(fig)
-
-    def test_mouse_absent_from_a_predictor_takes_no_slot_there(self):
-        """``v_b`` has contrast rows only, so the contrast group holds two
-        slots, the reward group one, and ``v_b``'s marks sit in contrast."""
-        from iblnm.vis import _SUBJECT_SPACING, _TARGETNM_GAP
-        df = self._df()
-        df = df[~((df['subject'] == 'v_b') & (df['predictor'] == 'reward'))]
-        fig = self._grid(df, group_col='predictor',
-                         group_order=['contrast', 'reward'],
-                         select={'target_NM': 'VTA-DA'})
-        ax = fig.axes[0]
-        reward_x = 2 * _SUBJECT_SPACING + _TARGETNM_GAP
-        assert np.allclose(ax.get_xticks(), [_SUBJECT_SPACING / 2, reward_x])
-        dots = ax.collections[0::2]
-        assert [float(c.get_offsets()[0, 0]) for c in dots] == pytest.approx(
-            [0.0, _SUBJECT_SPACING, reward_x])
-        plt.close(fig)
-
-
-class TestPlotOlsDroponeTarget:
-    """``plot_ols_dropone_target`` — one target-NM, the main effects along x."""
-
-    @staticmethod
-    def _df():
-        """Two target-NMs × every main effect at one event, two sessions a
-        mouse. VTA-DA has mice ``v_a`` and ``v_b``, DR-5HT has ``d_a``. A
-        label's ΔR² is 0.01 × (its index + 1), so a mark's y names its label.
-        """
-        from iblnm.vis import DROPONE_TERM_CLASSES
-        mice = [('VTA-DA', 'v_a'), ('VTA-DA', 'v_b'), ('DR-5HT', 'd_a')]
-        return pd.DataFrame([
-            {'eid': f'{subject}_{session}',
-             'brain_region': tnm.split('-')[0], 'target_NM': tnm,
-             'event': 'stimOnTrigger_times', 'subject': subject,
-             'predictor': term, 'delta_r2_adj': 0.01 * (i + 1),
-             'q_value': 0.001}
-            for tnm, subject in mice
-            for i, term in enumerate(DROPONE_TERM_CLASSES['main'])
-            for session in range(2)
-        ])
-
-    def test_one_tick_per_main_effect_holding_only_the_named_target(self):
-        """One x-tick per main-effect label in class order, each counting
-        VTA-DA's population alone; every mouse mean is a VTA-DA mouse, in
-        VTA-DA's color, at its own label's ΔR²."""
-        from iblnm.config import TARGETNM_COLORS
-        from iblnm.vis import DROPONE_TERM_CLASSES, plot_ols_dropone_target
-        terms = DROPONE_TERM_CLASSES['main']
-        fig = plot_ols_dropone_target(self._df(), 't', 'VTA-DA', terms)
-        ax = fig.axes[0]
-        assert [t.get_text() for t in ax.get_xticklabels()] == [
-            f'{term}\nn=4, m=2' for term in terms]
-        means = ax.collections[1::2]
-        assert len(means) == 2 * len(terms)
-        assert {colors.to_hex(c.get_edgecolor()[0]) for c in means} == {
-            colors.to_hex(TARGETNM_COLORS['VTA-DA'])}
-        assert [round(float(c.get_offsets()[0, 1]), 6) for c in means] == [
-            round(0.01 * (i + 1), 6) for i in range(len(terms)) for _ in (0, 1)]
-        plt.close(fig)
-
-    def test_ylim_sets_the_axis_and_none_autoscales(self):
-        """``ylim`` fixes the y-axis to the range given — wider than the data —
-        while ``ylim=None`` autoscales to the data."""
-        from iblnm.vis import DROPONE_TERM_CLASSES, plot_ols_dropone_target
-        terms = DROPONE_TERM_CLASSES['main']
-        fixed = plot_ols_dropone_target(self._df(), 't', 'VTA-DA', terms,
-                                        ylim=(-2.0, 3.0))
-        assert fixed.axes[0].get_ylim() == (-2.0, 3.0)
-        auto = plot_ols_dropone_target(self._df(), 't', 'VTA-DA', terms)
-        assert auto.axes[0].get_ylim()[1] < 3.0
-        plt.close(fixed)
-        plt.close(auto)
-
-    def test_empty_frame_returns_titled_figure(self):
-        from iblnm.vis import DROPONE_TERM_CLASSES, plot_ols_dropone_target
-        fig = plot_ols_dropone_target(self._df().iloc[0:0], 'Empty', 'VTA-DA',
-                                      DROPONE_TERM_CLASSES['main'])
-        assert fig._suptitle.get_text() == 'Empty'
-        plt.close(fig)
-
-
-class TestPopulationCountsGroupColumn:
-    """``_population_counts`` counts the population behind any grouping column."""
-
-    @staticmethod
-    def _df():
-        # One mouse, one bilateral session (two recordings), two predictors.
-        rows = [('A', 'VTA', 'm1', 'contrast'), ('A', 'SNc', 'm1', 'contrast'),
-                ('A', 'VTA', 'm1', 'reward')]
-        return pd.DataFrame([
-            {'eid': eid, 'brain_region': region, 'subject': subj,
-             'target_NM': 'VTA-DA', 'predictor': pred,
-             'event': 'stimOnTrigger_times'}
-            for eid, region, subj, pred in rows
-        ])
-
-    def test_counts_keyed_on_named_group_column(self):
-        """Grouped by predictor, each recording is counted once per predictor."""
-        from iblnm.vis import _population_counts
-        counts = _population_counts(self._df(), group_col='predictor')
-        assert counts == {('contrast', 'stimOnTrigger_times'): (2, 1),
-                          ('reward', 'stimOnTrigger_times'): (1, 1)}
-
-
-class TestPlotOlsDroponeCounts:
-    """plot_ols_dropone counts annotation — the population behind each x-tick,
-    counted off the plotted frame."""
-
-    def _df(self):
-        # Two targets at one event. VTA-DA: eid 'A' is bilateral (two regions,
-        # so two recordings) plus 'B', over two mice. DR-5HT: one recording.
-        rows = [
-            ('A', 'VTA', 'm1', 'VTA-DA'), ('A', 'SNc', 'm1', 'VTA-DA'),
-            ('B', 'VTA', 'm2', 'VTA-DA'), ('D', 'DR', 'm3', 'DR-5HT'),
-        ]
-        return pd.DataFrame([
-            {'eid': eid, 'brain_region': region, 'subject': subj,
-             'target_NM': tnm, 'event': 'stimOnTrigger_times',
-             'predictor': 'contrast', 'delta_r2_adj': 0.01, 'q_value': 0.01}
-            for eid, region, subj, tnm in rows
-        ])
-
-    def test_counts_appended_to_xticklabels(self):
-        """Recordings are distinct ``(eid, brain_region)`` pairs, so a bilateral
-        session counts twice; mice are distinct subjects."""
-        from iblnm.vis import plot_ols_dropone
-        fig = plot_ols_dropone(self._df(), 'title', 'contrast')
-        # The single event column's panel carries the target ticks.
-        labels = [t.get_text() for t in fig.axes[-1].get_xticklabels()]
-        vta = next(text for text in labels if text.startswith('VTA-DA'))
-        dr = next(text for text in labels if text.startswith('DR-5HT'))
-        assert 'n=3' in vta and 'm=2' in vta
-        assert 'n=1' in dr and 'm=1' in dr
-        plt.close(fig)
-
-    def test_counts_are_per_event(self):
-        """A recording present at one event only is counted at that event."""
-        from iblnm.vis import plot_ols_dropone
-        df = self._df()
-        extra = df.iloc[[0]].assign(event='feedback_times', eid='E')
-        fig = plot_ols_dropone(pd.concat([df, extra], ignore_index=True),
-                               'title', 'contrast')
-        # Two event columns; the last panel is feedback_times.
-        stimon = [t.get_text() for t in fig.axes[-2].get_xticklabels()]
-        feedback = [t.get_text() for t in fig.axes[-1].get_xticklabels()]
-        assert any('n=3' in text for text in stimon)
-        assert feedback == ['VTA-DA\nn=1, m=1']
-        plt.close(fig)
 
 
 class TestStatePosteriorHistograms:

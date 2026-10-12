@@ -2933,11 +2933,9 @@ def plot_lmm_reliability(reliability_df, full_r2, title):
 # x-axis layout (units where one subject occupies a width of 1):
 _SUBJECT_SPACING = 0.7       # x between consecutive subjects within a target-NM
 _TARGETNM_GAP = 1.0          # blank x between consecutive target-NM groups
-_SESSION_MARKER_SIZE = 27    # open-dot marker area for a single session
-_SESSION_MARKER_LINEWIDTH = 2.0  # that dot's ring thickness
-_MEAN_MARKER_SIZE = 260      # '_' marker size for a subject's mean dash
-_MEAN_LINEWIDTH = 3.0        # '_' mean dash thickness
-_MEDIAN_MARKER_SIZE = 6      # errorbar median-point diameter (points)
+_SESSION_MARKER_SIZE = 27    # dot area for a single session or mouse
+_POOLED_MARKER_SIZE = 60     # diamond area for a pooled ΔR²
+_INTERVAL_LINEWIDTH = 3.0    # thickness of a pooled ΔR²'s interval bar
 
 
 def _group_xslots(df, groups, group_col='target_NM'):
@@ -2982,78 +2980,6 @@ def _group_xslots(df, groups, group_col='target_NM'):
     return subjects_by_group, slots_by_group, ticks
 
 
-def _scatter_subject(ax, x, deltas, point_colors, summary_color):
-    """Plot one subject's sessions and its mean at ``x``.
-
-    Each session is a translucent open dot (no fill) stacked at the subject's x,
-    edge-colored by its own entry of ``point_colors``; the subject's mean is a
-    single thicker ``'_'`` marker in ``summary_color`` on top. Either color is
-    gray where significance routing marks that grain non-significant (see
-    ``_significance_color``). The dots stay one ``scatter`` call so a
-    single-point collection unambiguously identifies the mean marker.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    x : float
-        The subject's x position.
-    deltas : np.ndarray
-        That subject's per-session ΔR² in one cell.
-    point_colors : sequence of color
-        One color per session, aligned element-wise to ``deltas``.
-    summary_color : color
-        Color of the mean dash (the subject's target-NM color, or gray).
-    """
-    ax.scatter(np.full(len(deltas), x), deltas, marker='o', facecolors='none',
-               edgecolors=point_colors, s=_SESSION_MARKER_SIZE,
-               linewidths=_SESSION_MARKER_LINEWIDTH, alpha=0.5, zorder=3)
-    ax.scatter(x, np.mean(deltas), marker='_', color=summary_color,
-               s=_MEAN_MARKER_SIZE, linewidths=_MEAN_LINEWIDTH, zorder=4)
-
-
-def _median_iqr_subject(ax, x, vals, point_colors, summary_color):
-    """Draw one subject as a median point with a Q1–Q3 whisker at ``x``.
-
-    The median is a filled point in ``summary_color``; the whisker spans the
-    subject's interquartile range (25th–75th percentile of its per-session
-    ``vals``). Mirrors ``_scatter_subject``'s zorder conventions; ``point_colors``
-    is accepted for that shared draw-mark signature and ignored, since this mode
-    draws no per-session mark.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    x : float
-        The subject's x position.
-    vals : np.ndarray
-        That subject's per-session values in one cell.
-    point_colors : sequence of color
-        Unused.
-    summary_color : color
-        Marker and whisker color (the subject's target-NM color).
-    """
-    median, q1, q3 = _median_iqr(vals)
-    ax.errorbar(x, median, yerr=[[median - q1], [q3 - median]], fmt='o',
-                color=summary_color, markersize=_MEDIAN_MARKER_SIZE, zorder=4)
-
-
-def _median_iqr(vals):
-    """Median and interquartile range of a subject's per-session values.
-
-    Parameters
-    ----------
-    vals : array-like
-        One subject's per-session values in a cell.
-
-    Returns
-    -------
-    tuple[float, float, float]
-        ``(median, q1, q3)`` — the median and the 25th/75th percentiles.
-    """
-    q1, q3 = np.percentile(vals, [25, 75])
-    return float(np.median(vals)), float(q1), float(q3)
-
-
 def _rows_matching(df, keys):
     """Rows of ``df`` whose every column named in ``keys`` equals its value.
 
@@ -3062,37 +2988,6 @@ def _rows_matching(df, keys):
     match = np.logical_and.reduce([(df[col] == value).to_numpy()
                                    for col, value in keys.items()])
     return df[match]
-
-
-def _significance_color(base_color, pvalues, keys, alpha):
-    """Resolve a marker color from a permutation q-value at either grain.
-
-    Serves both the per-mouse table (matched on ``event``, ``predictor``,
-    ``subject``) and the per-session table (matched on ``eid``, ``event``,
-    ``predictor``): the grain is set purely by which columns ``keys`` names.
-    Returns ``base_color`` (the target-NM color) when the matched row's
-    ``q_value`` is below ``alpha``. Returns ``'gray'`` otherwise — when the
-    q-value is at or above ``alpha``, when no row matches, and when ``pvalues``
-    is ``None`` (no significance routing, e.g. ``plot_ols_total_r2``).
-
-    Parameters
-    ----------
-    base_color : color
-        The target-NM color, used when significant.
-    pvalues : pd.DataFrame or None
-        Permutation results carrying ``q_value`` plus every column named in
-        ``keys``. ``None`` disables fading.
-    keys : dict[str, str]
-        Column name -> value the row must equal, jointly identifying one row.
-    alpha : float
-        False-discovery-rate threshold; ``q_value < alpha`` keeps the color.
-    """
-    if pvalues is None:
-        return base_color
-    row = _rows_matching(pvalues, keys)
-    if not len(row):
-        return 'gray'
-    return _qvalue_color(base_color, row['q_value'].iloc[0], alpha)
 
 
 # The drop-one labels grouped into the two classes whose ΔR² figures share a
@@ -3108,38 +3003,24 @@ DROPONE_TERM_CLASSES = {
 }
 
 
-def _dropone_rows(label, predictor=None):
-    """Grid row + shared y-label for a drop-one ΔR² figure.
-
-    Parameters
-    ----------
-    label : str
-        The row label: the dropped term a per-term figure covers, or the
-        target-NM a per-target figure covers.
-    predictor : str or None
-        The ``config.RESPONSE_DROPPED_TERMS`` label the row reads. ``None`` for
-        a grid grouped by predictor, where each x group reads its own label's
-        rows instead.
+def _dropone_rows(target_nm):
+    """Grid row + shared y-label for one target-NM's drop-one ΔR² figure.
 
     Returns
     -------
-    rows : list[tuple[str, str, str | None]]
-        The one ``(row_label, value_column, predictor)`` row, reading
-        ``delta_r2_adj`` — the adjusted difference, which charges each model for
-        its own parameter count and so is not inflated by the reference model's
-        extra terms.
+    rows : list[tuple[str, str, None]]
+        The one ``(row_label, value_column, predictor)`` row, reading the
+        unadjusted ``delta_r2`` — the quantity the per-target table pools and
+        bootstraps, so the violin, mouse dots and pooled marker share a scale.
+        ``predictor`` is ``None``: the grid is grouped by predictor, so each x
+        slot reads its own label's rows.
     supylabel : str
     """
-    return ([(label, 'delta_r2_adj', predictor)],
-            'adjusted ΔR² (per-session, in-sample)')
+    return [(target_nm, 'delta_r2', None)], 'ΔR² (per-session, in-sample)'
 
 
 def _total_r2_rows():
     """Grid rows + shared y-label for the per-session full-model R² figure.
-
-    Adjusted rather than raw R², matching ``_dropone_rows``: a raw R² would
-    put the two figures on different scales — the ΔR² panel charged for its
-    parameters and the total panel not.
 
     Returns
     -------
@@ -3155,455 +3036,17 @@ def _total_r2_rows():
             'adjusted R² (per-session, in-sample)')
 
 
-def _pool_by_group(df_cell, value_col, groups, group_col='target_NM'):
-    """Pool a panel's per-session values by the values of one column.
-
-    Collects ``value_col`` across every session (all subjects) of each value in
-    ``groups``, dropping groups with no rows in this panel.
-
-    Parameters
-    ----------
-    df_cell : pd.DataFrame
-        One panel's rows; needs ``group_col`` and ``value_col``. Each row is one
-        session.
-    value_col : str
-        Column of per-session values to pool (e.g. ``delta_r2`` or ``r2``).
-    groups : sequence of str
-        ``group_col`` values in plot order.
-    group_col : str
-        Column the sessions are pooled by — target-NM by default, drop-one
-        label for a figure fixed to one target.
-
-    Returns
-    -------
-    dict[str, np.ndarray]
-        ``group value -> pooled per-session values``, in ``groups`` order,
-        omitting groups with no values in this panel.
-    """
-    pooled = {group: df_cell.loc[df_cell[group_col] == group, value_col].values
-              for group in groups}
-    return {group: vals for group, vals in pooled.items() if len(vals)}
-
-
 def _qvalue_color(base_color, q_value, alpha):
-    """Resolve a mark color from one row's own permutation q-value.
+    """Resolve a mark color from its per-target table row's q-value.
 
-    The per-recording grain of :func:`_significance_color`, for a frame that
-    carries its own ``q_value`` column rather than a separate table. A row the
-    permutation could not score carries NaN, which fails the comparison and so
-    grays like a non-significant one.
+    A cell the swap test could not score carries NaN, which fails the
+    comparison and so grays like a non-significant one.
     """
     return base_color if q_value < alpha else 'gray'
 
 
-def _population_counts(df, group_col='target_NM'):
-    """Recordings and mice behind each ``(group value, event)`` of a frame.
-
-    A recording is a distinct ``(eid, brain_region)`` pair, not a distinct
-    ``eid``: a bilateral session fits one model per region and contributes both.
-    Rows repeat a recording across the columns not grouped on — predictors, for
-    a frame grouped by ``target_NM`` — so they are deduplicated first.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Long-form per-recording frame with ``eid``, ``brain_region``,
-        ``subject``, ``event`` and ``group_col``.
-    group_col : str
-        Column the counts are grouped by, alongside ``event``.
-
-    Returns
-    -------
-    dict[tuple[str, str], tuple[int, int]]
-        ``(group value, event) -> (n_recordings, n_mice)``.
-    """
-    counts = (df.drop_duplicates(['eid', 'brain_region', group_col, 'event'])
-              .groupby([group_col, 'event'])
-              .agg(n_recordings=('eid', 'size'),
-                   n_mice=('subject', 'nunique')))
-    return {key: (row['n_recordings'], row['n_mice'])
-            for key, row in counts.iterrows()}
-
-
-def _group_tick_label(group, event, counts_lookup):
-    """Group x-tick label, with a ``n=<rec>, m=<mice>`` line if counts given.
-
-    ``counts_lookup`` maps ``(group value, event)`` to
-    ``(n_recordings, n_mice)``; a missing key (or ``None`` lookup) yields the
-    bare group name.
-    """
-    if counts_lookup is None or (group, event) not in counts_lookup:
-        return group
-    n_recordings, n_mice = counts_lookup[(group, event)]
-    return f'{group}\nn={n_recordings}, m={n_mice}'
-
-
-def _persession_subject_grid(df, title, rows, supylabel, draw_mark,
-                             pvalues=None, alpha=PERSESSION_SIGNIFICANCE_ALPHA,
-                             annotate_counts=False, color_by_qvalue=False,
-                             ylim=None, group_col='target_NM',
-                             group_order=None, select=None):
-    """Per-subject-slot grid: ``rows`` by event columns, sharing one y-axis.
-
-    Shared layout for the per-session figures that use a subject-slot x-axis.
-    Each entry of ``rows`` is one grid row; columns are events (``_sort_events``
-    order). Within a panel each subject occupies its own x position, grouped by
-    ``group_col`` — target-NM by default, drop-one label for a figure fixed to
-    one target — with a gap so a group's width scales with its subject count
-    (see ``_group_xslots``); subjects are placed left to right in the
-    alphanumeric order ``_group_xslots`` returns. Each group reads its own rows
-    of the frame. Each subject's cell values are drawn by ``draw_mark`` in the
-    subject's own target-NM color, grayed at whichever grain is marked
-    non-significant for that cell: ``pvalues`` grays the subject's summary
-    mark, ``color_by_qvalue`` grays individual recording marks from the frame's
-    own ``q_value``. One x-tick per group is centred on its subjects. All
-    panels share one y-axis; the figure size scales with the total subject
-    count and the number of rows.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Long-form per-session fits: ``target_NM``, ``event``, ``subject``,
-        ``predictor``, and the value columns named in ``rows``.
-    title : str
-        Figure suptitle.
-    rows : list[tuple[str, str, str]]
-        ``(row_label, value_column, predictor)`` per grid row. ``predictor``
-        selects the frame rows to read (and, since ``r2`` repeats across
-        predictors, dedupes a per-session value to one row), unless
-        ``group_col`` is ``'predictor'``, in which case each group's own value
-        selects them instead.
-    supylabel : str
-        Shared y-axis label.
-    draw_mark : callable
-        ``draw_mark(ax, x, vals, point_colors, summary_color)`` drawing one
-        subject's cell values at ``x`` (e.g. ``_scatter_subject``), with one
-        color per value and one for the subject's summary mark.
-    pvalues : pd.DataFrame or None
-        Per-mouse permutation results. When given, each subject whose cell
-        ``q_value >= alpha`` (or has no row) has its summary mark grayed rather
-        than drawn in its target-NM color (see ``_significance_color``).
-    alpha : float
-        False-discovery-rate threshold; a mark keeps its color when
-        ``q_value < alpha``.
-    annotate_counts : bool
-        Append a ``n=<recordings>, m=<mice>`` line to each group's x-tick
-        label, counted off the selected ``df`` (``_population_counts``, which
-        needs ``eid`` and ``brain_region``).
-    color_by_qvalue : bool
-        Color each recording's mark by its own row's ``q_value`` rather than
-        leaving it in the subject's summary color; requires a ``q_value``
-        column on ``df``.
-    ylim : tuple[float, float] or None
-        ``(bottom, top)`` for the shared y-axis. ``None`` autoscales to the
-        panels' own data; a range makes figures drawn from different frames
-        directly comparable.
-    group_col : str
-        Column the x groups are taken from.
-    group_order : sequence of str or None
-        ``group_col`` values in plot order. ``None`` sorts the values present
-        by ``TARGETNM2POSITION``, the target-NM order.
-    select : dict[str, str] or None
-        Column -> value every plotted row must equal, applied before layout
-        and counts — e.g. ``{'target_NM': 'VTA-DA'}`` fixes a figure grouped by
-        predictor to one target's subjects. ``None`` plots every row.
-
-    Returns
-    -------
-    plt.Figure
-    """
-    if select:
-        df = _rows_matching(df, select)
-    counts_lookup = (_population_counts(df, group_col) if annotate_counts
-                     else None)
-    has_data = len(df) > 0
-    events = _sort_events(df['event'].unique()) if has_data else []
-    n_rows, n_cols = len(rows), max(len(events), 1)
-
-    if not has_data:
-        fig, _ = plt.subplots(n_rows, n_cols, squeeze=False,
-                              layout='constrained')
-        fig.suptitle(title, fontsize=LABELFONTSIZE)
-        return fig
-
-    if group_order is None:
-        group_order = sorted(df[group_col].unique(),
-                             key=lambda x: TARGETNM2POSITION.get(x, 999))
-    layouts = {event: _group_xslots(df[df['event'] == event], group_order,
-                                    group_col)
-               for event in events}
-    col_extent = max(slots.max() + 1 for _, slots_by_group, _ in layouts.values()
-                     for slots in slots_by_group.values())
-    fig, axes = plt.subplots(
-        n_rows, n_cols, squeeze=False, sharex='col', sharey=True,
-        layout='constrained',
-        figsize=((0.35 * col_extent * n_cols + 1) * 0.75,
-                 (2.0 * n_rows + 1) * 1.25))
-
-    for c, event in enumerate(events):
-        subjects_by_group, slots_by_group, ticks = layouts[event]
-        df_event = df[df['event'] == event]
-        for r, (label, value_col, predictor) in enumerate(rows):
-            ax = axes[r, c]
-            for group, subjects in subjects_by_group.items():
-                # The group value overrides the row's predictor when the x
-                # groups are themselves predictors.
-                cell = {'predictor': predictor, group_col: group}
-                df_cell = _rows_matching(df_event, cell)
-                for subject, x in zip(subjects, slots_by_group[group]):
-                    subject_rows = df_cell[df_cell['subject'] == subject]
-                    vals = subject_rows[value_col].values
-                    if len(vals):
-                        base_color = TARGETNM_COLORS.get(
-                            subject_rows['target_NM'].iloc[0], 'gray')
-                        summary_color = _significance_color(
-                            base_color, pvalues,
-                            {'event': event, 'predictor': cell['predictor'],
-                             'subject': subject}, alpha)
-                        point_colors = (
-                            [_qvalue_color(base_color, q, alpha)
-                             for q in subject_rows['q_value']]
-                            if color_by_qvalue
-                            else [summary_color] * len(vals))
-                        draw_mark(ax, x, vals, point_colors, summary_color)
-            ax.axhline(0, ls='--', color='gray', lw=0.5)
-            if r == 0:
-                ax.set_title(event)
-            if c == 0:
-                ax.set_ylabel(label, fontsize=TICKFONTSIZE)
-            if ylim is not None:
-                ax.set_ylim(ylim)
-        axes[-1, c].set_xticks([centre for _, centre in ticks])
-        axes[-1, c].set_xticklabels(
-            [_group_tick_label(group, event, counts_lookup)
-             for group, _ in ticks],
-            rotation=30, ha='right', fontsize=TICKFONTSIZE)
-    fig.supylabel(supylabel)
-    fig.suptitle(title, fontsize=LABELFONTSIZE)
-    return fig
-
-
-def plot_ols_dropone(df, title, predictor, mouse_pvalues=None,
-                     alpha=PERSESSION_SIGNIFICANCE_ALPHA, ylim=None):
-    """Per-session drop-one ΔR² for one dropped term — event columns.
-
-    Plots that term's ``delta_r2_adj`` as translucent per-recording dots plus a
-    per-subject mean dash, one panel per event. See
-    ``_persession_subject_grid``.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        The per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``): one row
-        per recording × event × dropped predictor, carrying the fit, that
-        recording's own ``q_value`` — which colors its dot — and the identity
-        columns the x-tick population counts are taken from.
-    title : str
-        Figure suptitle.
-    predictor : str
-        The dropped-term label this figure covers.
-    mouse_pvalues : pd.DataFrame or None
-        Per-mouse permutation results, the coarser grain that lives in its own
-        frame. When given, a subject non-significant for a cell
-        (``q_value >= alpha`` or no row) has its mean dash grayed instead of
-        drawn in its target-NM color (see ``_significance_color``).
-    alpha : float
-        False-discovery-rate threshold; a mark keeps its color when
-        ``q_value < alpha``.
-    ylim : tuple[float, float] or None
-        Shared y-axis range, so the figures of one term class are comparable
-        (see ``DROPONE_TERM_CLASSES``). ``None`` autoscales to this term's data.
-    """
-    rows, supylabel = _dropone_rows(predictor, predictor)
-    return _persession_subject_grid(df, title, rows, supylabel,
-                                    draw_mark=_scatter_subject,
-                                    pvalues=mouse_pvalues, alpha=alpha,
-                                    annotate_counts=True, color_by_qvalue=True,
-                                    ylim=ylim)
-
-
-def plot_ols_dropone_target(df, title, target_nm, terms, ylim=None,
-                            mouse_pvalues=None,
-                            alpha=PERSESSION_SIGNIFICANCE_ALPHA):
-    """Per-session drop-one ΔR² for one target-NM — drop-one labels along x.
-
-    The per-term figure rearranged: ``plot_ols_dropone`` fixes the dropped term
-    and groups subjects by target-NM, this fixes the target-NM and groups its
-    subjects by dropped term, so one target's terms read against each other.
-    Marks and significance coloring are ``plot_ols_dropone``'s. See
-    ``_persession_subject_grid``.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        The per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``); rows
-        of other target-NMs are ignored.
-    title : str
-        Figure suptitle.
-    target_nm : str
-        The target-NM this figure covers.
-    terms : sequence of str
-        Drop-one labels, one x group each, in plot order — typically
-        ``DROPONE_TERM_CLASSES['main']``.
-    ylim : tuple[float, float] or None
-        Shared y-axis range. ``None`` autoscales to this target's data.
-    mouse_pvalues : pd.DataFrame or None
-        Per-mouse permutation results, graying a non-significant subject's mean
-        dash (see ``plot_ols_dropone``).
-    alpha : float
-        False-discovery-rate threshold; a mark keeps its color when
-        ``q_value < alpha``.
-    """
-    rows, supylabel = _dropone_rows(target_nm)
-    return _persession_subject_grid(df, title, rows, supylabel,
-                                    draw_mark=_scatter_subject,
-                                    pvalues=mouse_pvalues, alpha=alpha,
-                                    annotate_counts=True, color_by_qvalue=True,
-                                    ylim=ylim, group_col='predictor',
-                                    group_order=terms,
-                                    select={'target_NM': target_nm})
-
-
-def plot_ols_total_r2(df, title):
-    """Per-session full-model R² — single row × event columns.
-
-    Same format as ``plot_ols_dropone`` but a separate figure (its own y-axis),
-    plotting the full-model ``r2_reference_adj`` (read off one interaction
-    label, since it repeats across them). See ``_persession_subject_grid``.
-    """
-    rows, supylabel = _total_r2_rows()
-    return _persession_subject_grid(df, title, rows, supylabel,
-                                    draw_mark=_scatter_subject)
-
-
-def plot_ols_dropone_subject(df, title, predictor, ylim=None):
-    """Per-session drop-one ΔR² — one median + Q1–Q3 whisker per subject.
-
-    Same figure as ``plot_ols_dropone`` (one dropped term × event columns) but
-    each subject is drawn as its median with an interquartile whisker instead
-    of per-session dots. ``ylim`` fixes the shared y-axis. See
-    ``_persession_subject_grid``.
-    """
-    rows, supylabel = _dropone_rows(predictor, predictor)
-    return _persession_subject_grid(df, title, rows, supylabel,
-                                    draw_mark=_median_iqr_subject, ylim=ylim)
-
-
-def plot_ols_dropone_target_subject(df, title, target_nm, terms, ylim=None):
-    """Per-session drop-one ΔR² for one target-NM — median + Q1–Q3 per subject.
-
-    Same figure as ``plot_ols_dropone_target`` (drop-one labels along x, one
-    target's subjects in each) but each subject is drawn as its median with an
-    interquartile whisker, as in ``plot_ols_dropone_subject``. See
-    ``_persession_subject_grid``.
-    """
-    rows, supylabel = _dropone_rows(target_nm)
-    return _persession_subject_grid(df, title, rows, supylabel,
-                                    draw_mark=_median_iqr_subject, ylim=ylim,
-                                    group_col='predictor', group_order=terms,
-                                    select={'target_NM': target_nm})
-
-
-def plot_ols_total_r2_subject(df, title):
-    """Per-session full-model R² — one median + Q1–Q3 whisker per subject.
-
-    Same figure as ``plot_ols_total_r2`` but each subject is drawn as its
-    median with an interquartile whisker. See ``_persession_subject_grid``.
-    """
-    rows, supylabel = _total_r2_rows()
-    return _persession_subject_grid(df, title, rows, supylabel,
-                                    draw_mark=_median_iqr_subject)
-
-
-def _target_violin(ax, slot, vals, point_colors, summary_color):
-    """Draw one group's pooled per-session values as a violin at ``slot``.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-    slot : float
-        The group's x position (its index in the group order).
-    vals : np.ndarray
-        Pooled per-session values across the group's subjects in one cell.
-    point_colors : sequence of color
-        Unused; accepted for the shared draw-mark signature, since this mode
-        draws no per-recording mark.
-    summary_color : color
-        Violin face/edge color (the target-NM color).
-    """
-    parts = ax.violinplot([vals], positions=[slot], showextrema=False)
-    for body in parts['bodies']:
-        body.set_facecolor(summary_color)
-        body.set_edgecolor(summary_color)
-        body.set_alpha(0.7)
-
-
-# How a group's pooled dots are laid out around its slot. Values are binned
-# along y and the dots sharing a bin are fanned out sideways, so a slot's width
-# reads as the density at that height rather than as noise. Spacing is the gap
-# between neighbours in a row, in x units where slots sit 1.0 apart; a row too
-# wide for `_POOLED_MAX_HALFWIDTH` is squeezed to it rather than run into the
-# neighbouring slot. The median bar is drawn narrower than that allowance so it
-# stays legible against the dots it crosses.
-_SWARM_BINS = 40
-_SWARM_SPACING = 0.035
-_POOLED_MAX_HALFWIDTH = 0.4
-_POOLED_MEDIAN_HALFWIDTH = 0.2
-
-
-def _beeswarm_offsets(vals, n_bins: int = _SWARM_BINS,
-                      spacing: float = _SWARM_SPACING,
-                      max_halfwidth: float = _POOLED_MAX_HALFWIDTH):
-    """X offsets laying one group's values out as a beeswarm.
-
-    Values falling in the same y bin form a row and are fanned out symmetrically
-    around the slot in value order, so the cloud is widest where the recordings
-    pile up. Deterministic — the same values always draw the same shape.
-
-    Parameters
-    ----------
-    vals : 1-D array-like
-        The group's pooled values, in the order they will be plotted.
-    n_bins : int
-        Rows the value range is cut into. More bins means finer vertical
-        resolution and narrower rows.
-    spacing : float
-        Gap between neighbouring dots in a row, in x units where adjacent slots
-        sit 1.0 apart.
-    max_halfwidth : float
-        Widest half-row allowed. A row wider than this scales the whole group
-        down, keeping relative widths intact rather than clipping the densest
-        row into the neighbouring slot.
-
-    Returns
-    -------
-    np.ndarray
-        One offset per value, aligned element-wise to ``vals`` and centred on
-        zero within every row.
-    """
-    vals = np.asarray(vals, dtype=float)
-    edges = np.histogram_bin_edges(vals, bins=n_bins)
-    rows = np.clip(np.digitize(vals, edges[1:-1]), 0, n_bins - 1)
-    offsets = np.zeros(len(vals))
-    for row in np.unique(rows):
-        in_row = np.flatnonzero(rows == row)
-        rank = np.empty(len(in_row))
-        rank[np.argsort(vals[in_row], kind='stable')] = np.arange(len(in_row))
-        offsets[in_row] = (rank - (len(in_row) - 1) / 2) * spacing
-    widest = np.abs(offsets).max(initial=0.0)
-    if widest > max_halfwidth:
-        offsets *= max_halfwidth / widest
-    return offsets
-
-
-def _strip_median(ax, slot, vals, point_colors, summary_color):
-    """Draw one group's pooled values as a beeswarm under a median bar.
-
-    The pooled counterpart of ``_scatter_subject``: every recording of the
-    group is one translucent open dot, edge-colored by its own entry of
-    ``point_colors`` and placed sideways by ``_beeswarm_offsets``, so the cloud
-    is widest where the recordings pile up. The group's median is a horizontal
-    bar in ``summary_color`` across the middle of the slot.
+def _target_violin(ax, slot, vals, color):
+    """Draw one group's pooled per-recording values as a violin at ``slot``.
 
     Parameters
     ----------
@@ -3612,36 +3055,65 @@ def _strip_median(ax, slot, vals, point_colors, summary_color):
         The group's x position (its index in the group order).
     vals : np.ndarray
         Pooled per-recording values across the group's subjects in one cell.
-    point_colors : sequence of color
-        One color per value, aligned element-wise to ``vals``.
-    summary_color : color
-        Color of the median bar (the target-NM color, or gray).
+    color : color
+        Violin face/edge color (the target-NM color).
     """
-    ax.scatter(slot + _beeswarm_offsets(vals), vals, marker='o',
-               facecolors='none', edgecolors=point_colors,
-               s=_SESSION_MARKER_SIZE, linewidths=_SESSION_MARKER_LINEWIDTH,
-               alpha=0.5, zorder=3)
-    ax.hlines(np.median(vals), slot - _POOLED_MEDIAN_HALFWIDTH,
-              slot + _POOLED_MEDIAN_HALFWIDTH, color=summary_color,
-              linewidth=_MEAN_LINEWIDTH, zorder=4)
+    parts = ax.violinplot([vals], positions=[slot], showextrema=False)
+    for body in parts['bodies']:
+        body.set_facecolor(color)
+        body.set_edgecolor(color)
+        body.set_alpha(0.7)
+
+
+def _pooled_estimate(ax, slot, mouse_means, summary, color):
+    """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
+
+    The mouse means are plain black dots; the pooled value is a larger marker
+    in ``color`` over a vertical bar spanning the hierarchical-bootstrap
+    interval. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
+    ``'interval'``), which names it in the written SVG.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+    slot : float
+        The cell's x position.
+    mouse_means : np.ndarray
+        One mean ΔR² per mouse, over that mouse's recordings in the cell.
+    summary : pd.Series
+        The cell's per-target table row (``data.RESPONSE_OLS_PVAL_COLUMNS``):
+        ``delta_r2``, ``delta_r2_low`` and ``delta_r2_high`` are read.
+    color : color
+        Marker and bar color: the target-NM color, or gray where the cell's
+        ``q_value`` is not significant (``_qvalue_color``).
+    """
+    ax.scatter(np.full(len(mouse_means), slot), mouse_means, marker='o',
+               color='k', s=_SESSION_MARKER_SIZE, alpha=0.6, zorder=3,
+               gid='mice')
+    ax.vlines(slot, summary['delta_r2_low'], summary['delta_r2_high'],
+              color=color, linewidth=_INTERVAL_LINEWIDTH, zorder=4,
+              gid='interval')
+    ax.scatter(slot, summary['delta_r2'], marker='D', color=color,
+               edgecolors='k', s=_POOLED_MARKER_SIZE, zorder=5, gid='pooled')
 
 
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                             group_col='target_NM', group_order=None,
-                            select=None, draw_mark=_target_violin,
-                            pvalues=None, alpha=PERSESSION_SIGNIFICANCE_ALPHA,
-                            color_by_qvalue=False):
+                            select=None, pvalues=None,
+                            alpha=PERSESSION_SIGNIFICANCE_ALPHA):
     """Pooled-violin grid: ``rows`` by event columns, sharing one y-axis.
 
     Shared layout for the per-session figures that pool subjects into one
     violin per x-slot. Each entry of ``rows`` is one grid row; columns are
     events (``_sort_events`` order). Within a panel each ``group_col`` value —
     target-NM by default, drop-one label for a figure fixed to one target —
-    occupies one x-slot, drawn as a violin of the pooled per-session values
-    across all its subjects (see ``_pool_by_group``). A violin is faced in the
-    ``TARGETNM_COLORS`` entry of its own rows' target-NM, so a figure grouped by
-    label draws every violin in the selected target's color. One x-tick per
-    group. All panels share one y-axis. An empty frame returns a titled figure.
+    occupies one x-slot, drawn as a violin of the pooled per-recording values
+    across all its subjects. A violin is faced in the ``TARGETNM_COLORS`` entry
+    of its own rows' target-NM, so a figure grouped by label draws every violin
+    in the selected target's color. Given ``pvalues``, each slot with a table
+    row also carries its mouse means and pooled estimate
+    (``_pooled_estimate``). One x-tick per group. All panels share one y-axis.
+    An empty frame returns a titled figure.
 
     Parameters
     ----------
@@ -3668,22 +3140,13 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         Column -> value every plotted row must equal, applied before layout —
         e.g. ``{'target_NM': 'VTA-DA'}`` fixes a figure grouped by predictor to
         one target's sessions. ``None`` plots every row.
-    draw_mark : callable
-        ``draw_mark(ax, slot, vals, point_colors, summary_color)`` drawing one
-        group's pooled values at ``slot`` — a violin by default,
-        ``_strip_median`` for the pooled-dot display.
     pvalues : pd.DataFrame or None
-        Per-target permutation results carrying ``q_value`` keyed on
-        ``target_NM``, ``event`` and ``predictor``. When given, a group whose
-        cell is not significant has its summary mark grayed rather than drawn
-        in the target-NM color (see ``_significance_color``).
+        The per-target table (``data.RESPONSE_OLS_PVAL_COLUMNS``), keyed on
+        ``target_NM``, ``event`` and ``predictor``. ``None`` draws violins
+        alone.
     alpha : float
-        False-discovery-rate threshold; a mark keeps its color when
-        ``q_value < alpha``.
-    color_by_qvalue : bool
-        Color each pooled recording's mark by its own row's ``q_value`` rather
-        than by the group's summary color; requires a ``q_value`` column on
-        ``df``.
+        False-discovery-rate threshold; a pooled marker keeps its color when
+        its row's ``q_value < alpha``.
 
     Returns
     -------
@@ -3717,30 +3180,27 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
             # rather than the row's predictor.
             df_cell = (df_event if group_col == 'predictor'
                        else df_event[df_event['predictor'] == predictor])
-            pooled = _pool_by_group(df_cell, value_col, group_order, group_col)
-            # Pooled the same way off the same rows, so a group's q-values stay
-            # aligned element-wise with its values.
-            pooled_qvalues = (
-                _pool_by_group(df_cell, 'q_value', group_order, group_col)
-                if color_by_qvalue else {})
-            target_by_group = df_cell.groupby(group_col)['target_NM'].first()
             for slot, group in enumerate(group_order):
-                if group not in pooled:
+                group_rows = df_cell[df_cell[group_col] == group]
+                if not len(group_rows):
                     continue
-                target_nm = target_by_group[group]
+                target_nm = group_rows['target_NM'].iloc[0]
                 base_color = TARGETNM_COLORS.get(target_nm, 'gray')
-                summary_color = _significance_color(
-                    base_color, pvalues,
-                    {'event': event, 'target_NM': target_nm,
-                     'predictor': group if group_col == 'predictor'
-                     else predictor},
-                    alpha)
-                point_colors = (
-                    [_qvalue_color(base_color, q, alpha)
-                     for q in pooled_qvalues[group]]
-                    if color_by_qvalue
-                    else [summary_color] * len(pooled[group]))
-                draw_mark(ax, slot, pooled[group], point_colors, summary_color)
+                _target_violin(ax, slot, group_rows[value_col].values,
+                               base_color)
+                if pvalues is None:
+                    continue
+                summary = _rows_matching(
+                    pvalues, {'event': event, 'target_NM': target_nm,
+                              'predictor': group if group_col == 'predictor'
+                              else predictor})
+                if len(summary):
+                    _pooled_estimate(
+                        ax, slot,
+                        group_rows.groupby('subject')[value_col].mean().values,
+                        summary.iloc[0],
+                        _qvalue_color(base_color, summary['q_value'].iloc[0],
+                                      alpha))
             ax.axhline(0, ls='--', color='gray', lw=0.5)
             if r == 0:
                 ax.set_title(event)
@@ -3756,115 +3216,51 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     return fig
 
 
-def plot_ols_dropone_violin(df, title, predictor, ylim=None):
-    """Per-session drop-one ΔR² — one violin per target-NM of pooled sessions.
+def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
+                                   ylim=None,
+                                   alpha=PERSESSION_SIGNIFICANCE_ALPHA):
+    """Per-session drop-one ΔR² for one target-NM — drop-one labels along x.
 
-    Same figure as ``plot_ols_dropone`` (one dropped term × event columns) but
-    each target-NM is drawn as a violin of the pooled per-session ΔR² across
-    all its subjects, instead of per-subject marks. ``ylim`` fixes the shared
-    y-axis. See ``_persession_target_grid``.
-    """
-    rows, supylabel = _dropone_rows(predictor, predictor)
-    return _persession_target_grid(df, title, rows, supylabel, ylim=ylim)
-
-
-def plot_ols_dropone_target_violin(df, title, target_nm, terms, ylim=None):
-    """Per-session drop-one ΔR² for one target-NM — one violin per label.
-
-    Same figure as ``plot_ols_dropone_target`` (drop-one labels along x, one
-    target's sessions in each) but each label is drawn as a violin of that
-    target's per-session ΔR² pooled across its subjects, as in
-    ``plot_ols_dropone_violin``. Every violin takes the target's color.
-    ``ylim`` fixes the shared y-axis. See ``_persession_target_grid``.
-    """
-    rows, supylabel = _dropone_rows(target_nm)
-    return _persession_target_grid(df, title, rows, supylabel, ylim=ylim,
-                                   group_col='predictor', group_order=terms,
-                                   select={'target_NM': target_nm})
-
-
-def plot_ols_total_r2_violin(df, title):
-    """Per-session full-model R² — one violin per target-NM of pooled sessions.
-
-    Same figure as ``plot_ols_total_r2`` but each target-NM is drawn as a violin
-    of its pooled per-session full-model R². See ``_persession_target_grid``.
-    """
-    rows, supylabel = _total_r2_rows()
-    return _persession_target_grid(df, title, rows, supylabel)
-
-
-def plot_ols_dropone_pooled(df, title, predictor, ylim=None,
-                            target_pvalues=None,
-                            alpha=PERSESSION_SIGNIFICANCE_ALPHA):
-    """Per-session drop-one ΔR² — every recording a dot, one median per target.
-
-    The summary form of ``plot_ols_dropone``: the mouse axis is dropped, so a
-    target-NM's recordings pool into one jittered strip of dots at one x-slot
-    with the pooled median drawn over them. Each dot keeps its own recording's
-    q-value coloring; the median bar takes the target-level q-value. See
-    ``_persession_target_grid``.
-
-    The dots and the bar are the adjusted ΔR² the other displays plot, while
-    the test behind the bar's color pools the raw ``delta_r2`` its permutation
-    null was built from — the same split as the per-mouse dashes of
-    ``plot_ols_dropone``.
+    Each label is a violin of the target's per-recording ``delta_r2`` in the
+    target's color, one black dot per mouse at that mouse's mean, and the
+    per-target table's pooled ΔR² as a marker over its bootstrap interval. The
+    marker and bar take the target's color where the label's ``q_value`` is
+    below ``alpha`` and gray otherwise. See ``_persession_target_grid``.
 
     Parameters
     ----------
     df : pd.DataFrame
-        The per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``),
-        carrying each recording's own ``q_value``.
+        The per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``); rows
+        of other target-NMs are ignored.
     title : str
         Figure suptitle.
-    predictor : str
-        The dropped-term label this figure covers.
+    target_nm : str
+        The target-NM this figure covers.
+    terms : sequence of str
+        Drop-one labels, one x slot each, in plot order — a
+        ``DROPONE_TERM_CLASSES`` entry.
+    target_pvalues : pd.DataFrame
+        The per-target table (``data.RESPONSE_OLS_PVAL_COLUMNS``). A label with
+        no row draws its violin alone.
     ylim : tuple[float, float] or None
-        Shared y-axis range. ``None`` autoscales to this term's data.
-    target_pvalues : pd.DataFrame or None
-        Per-target permutation results
-        (``data.assemble_pvalue_table``). When given, a target
-        whose cell is not significant has its median bar grayed.
+        Shared y-axis range. ``None`` autoscales to this target's data.
     alpha : float
-        False-discovery-rate threshold; a mark keeps its color when
-        ``q_value < alpha``.
-    """
-    rows, supylabel = _dropone_rows(predictor, predictor)
-    return _persession_target_grid(df, title, rows, supylabel, ylim=ylim,
-                                   draw_mark=_strip_median,
-                                   pvalues=target_pvalues, alpha=alpha,
-                                   color_by_qvalue=True)
-
-
-def plot_ols_dropone_target_pooled(df, title, target_nm, terms, ylim=None,
-                                   target_pvalues=None,
-                                   alpha=PERSESSION_SIGNIFICANCE_ALPHA):
-    """Per-session drop-one ΔR² for one target-NM — pooled dots per label.
-
-    ``plot_ols_dropone_pooled`` rearranged the way
-    ``plot_ols_dropone_target_violin`` rearranges the violin figure: the
-    target-NM is fixed and its drop-one labels run along x, each a strip of
-    that target's pooled recordings under its median bar. See
-    ``_persession_target_grid``.
+        False-discovery-rate threshold on ``q_value``.
     """
     rows, supylabel = _dropone_rows(target_nm)
     return _persession_target_grid(df, title, rows, supylabel, ylim=ylim,
                                    group_col='predictor', group_order=terms,
                                    select={'target_NM': target_nm},
-                                   draw_mark=_strip_median,
-                                   pvalues=target_pvalues, alpha=alpha,
-                                   color_by_qvalue=True)
+                                   pvalues=target_pvalues, alpha=alpha)
 
 
-def plot_ols_total_r2_pooled(df, title):
-    """Per-session full-model R² — pooled dots and a median per target-NM.
+def plot_ols_total_r2_violin(df, title):
+    """Per-session full-model R² — one violin per target-NM of pooled sessions.
 
-    Same figure as ``plot_ols_total_r2_violin`` but each target-NM is drawn as
-    its recordings' dots under their median. No test scores a full model, so
-    every mark takes the target-NM color. See ``_persession_target_grid``.
+    See ``_persession_target_grid``.
     """
     rows, supylabel = _total_r2_rows()
-    return _persession_target_grid(df, title, rows, supylabel,
-                                   draw_mark=_strip_median)
+    return _persession_target_grid(df, title, rows, supylabel)
 
 
 def plot_decoding_summary(coefficients, contributions, fig=None):

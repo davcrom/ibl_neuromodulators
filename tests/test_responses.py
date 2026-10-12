@@ -872,150 +872,52 @@ class TestPlotPersessionFigures:
         return pd.concat([frame, frame.assign(
             target_NM='DR-5HT', brain_region='DR',
             subject='d' + frame['subject'], eid='d' + frame['eid'],
-            delta_r2_adj=3 * frame['delta_r2_adj'])], ignore_index=True)
+            delta_r2=3 * frame['delta_r2'])], ignore_index=True)
+
+    @staticmethod
+    def _target_table(results):
+        """A per-target table over ``results``: one row per target × event ×
+        label, pooled ΔR² at the cell mean and the interval at its range."""
+        return (results.groupby(['target_NM', 'event', 'predictor'])['delta_r2']
+                .agg(delta_r2='mean', delta_r2_low='min', delta_r2_high='max')
+                .reset_index().assign(q_value=0.01))
 
     def test_ylim_padded_around_the_class_values(self):
-        """``dropone_ylim`` spans the class's values with a 5% pad, and has no
-        range to give when the values are absent or all equal."""
+        """``dropone_ylim`` spans the class's ``delta_r2`` with a 5% pad, and
+        has no range to give when the values are absent or all equal."""
         from scripts.responses import dropone_ylim
         from iblnm.vis import DROPONE_TERM_CLASSES
         frame = self._stub_frame()
 
         low, high = dropone_ylim(frame, DROPONE_TERM_CLASSES['main'])
-        assert (low, high) == pytest.approx((0.1 - 0.005, 0.2 + 0.005))
-        flat = frame.assign(delta_r2_adj=0.03)
+        assert (low, high) == pytest.approx((0.12 - 0.005, 0.22 + 0.005))
+        flat = frame.assign(delta_r2=0.03)
         assert dropone_ylim(flat, ['contrast']) is None  # one value repeated
         assert dropone_ylim(frame, ['no_such_term']) is None
 
-    def test_one_file_per_dropped_term_and_per_target_nm(self, tmp_path):
-        """The frame and the output directory are the whole input — no group.
-        One drop-one figure per label, named for it with the interaction colon
-        replaced, one per target-NM named for it, plus the single full-model R²
-        figure, all in one directory. This exercises the real figures rather
-        than a mock."""
+    def test_two_files_per_target_nm_and_the_total_r2(self, tmp_path):
+        """The frame, the per-target table and the output directory are the
+        whole input — no group. Each target-NM gets a main-effect and an
+        interaction figure, plus the single full-model R² figure, and no
+        per-label figure. This exercises the real figures rather than a
+        mock."""
         from scripts import responses
+        results = self._two_target_frame()
 
         fig_dir = tmp_path / 'persession'
         fig_dir.mkdir()
-        responses.plot_persession_figures(self._two_target_frame(), fig_dir)
+        responses.plot_persession_figures(results, self._target_table(results),
+                                          fig_dir)
 
         names = {p.name for p in fig_dir.glob('*.svg')}
-        assert len(names) == len(RESPONSE_DROPPED_TERMS) + 2 + 1
-        assert all(':' not in name for name in names)
-        assert {'contrast.svg', 'contrast-side.svg'} <= names
-        assert {'VTA-DA.svg', 'DR-5HT.svg'} <= names
+        assert names == {'VTA-DA_main.svg', 'VTA-DA_interaction.svg',
+                         'DR-5HT_main.svg', 'DR-5HT_interaction.svg',
+                         'response_ols_persession_total_r2.svg'}
         assert all(p.stat().st_size > 0 for p in fig_dir.glob('*.svg'))
 
-    @pytest.mark.parametrize(
-        'display, dropone_name, target_name, total_r2_name', [
-        ('session', 'plot_ols_dropone', 'plot_ols_dropone_target',
-         'plot_ols_total_r2'),
-        ('subject', 'plot_ols_dropone_subject',
-         'plot_ols_dropone_target_subject', 'plot_ols_total_r2_subject'),
-        ('target', 'plot_ols_dropone_violin', 'plot_ols_dropone_target_violin',
-         'plot_ols_total_r2_violin'),
-        ('pooled', 'plot_ols_dropone_pooled', 'plot_ols_dropone_target_pooled',
-         'plot_ols_total_r2_pooled'),
-    ])
-    def test_display_maps_to_function_triple(self, display, dropone_name,
-                                             target_name, total_r2_name):
-        """The dispatch table gives each display mode its matching (per-term
-        drop-one, per-target drop-one, full-model R²) vis functions."""
-        from scripts import responses
-        from iblnm import vis
-        dropone_fn, target_fn, total_r2_fn = (
-            responses._PERSESSION_DISPLAY_FNS[display])
-        assert dropone_fn is getattr(vis, dropone_name)
-        assert target_fn is getattr(vis, target_name)
-        assert total_r2_fn is getattr(vis, total_r2_name)
-
-    def test_invokes_mapped_functions_and_threads_pvalues(self, tmp_path):
-        """Each mode calls its dispatch-table functions — the per-term drop-one
-        function once per dropped term, the per-target one once per target-NM,
-        the full-model R² function once; no p-value table reaches the
-        non-pooled modes."""
-        import matplotlib.pyplot as plt
-        from scripts import responses
-        results = self._two_target_frame()
-
-        fig_dir = tmp_path / 'persession'
-        fig_dir.mkdir()
-        mocks = {mode: tuple(MagicMock(return_value=plt.figure())
-                             for _ in range(3))
-                 for mode in ('session', 'subject', 'target')}
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch.dict(responses._PERSESSION_DISPLAY_FNS, mocks))
-            for mode in ('session', 'subject', 'target'):
-                responses.plot_persession_figures(results, fig_dir,
-                                                  display=mode)
-
-        for mode, (dropone_mock, target_mock, total_r2_mock) in mocks.items():
-            assert dropone_mock.call_count == len(RESPONSE_DROPPED_TERMS)
-            assert target_mock.call_count == 2
-            total_r2_mock.assert_called_once()
-            assert all('target_pvalues' not in fn_mock.call_args.kwargs
-                       for fn_mock in (dropone_mock, target_mock))
-
-    def test_pooled_mode_threads_the_target_table(self, tmp_path):
-        """``pooled`` mode colors its median bars by the per-target table, so
-        that table reaches the drop-one calls under ``target_pvalues``."""
-        import matplotlib.pyplot as plt
-        from scripts import responses
-        target_pvalues = pd.DataFrame({'target_NM': ['VTA-DA'],
-                                       'q_value': [0.01]})
-
-        fig_dir = tmp_path / 'persession'
-        fig_dir.mkdir()
-        mocks = tuple(MagicMock(return_value=plt.figure()) for _ in range(3))
-        with patch.dict(responses._PERSESSION_DISPLAY_FNS,
-                        {'pooled': mocks}):
-            responses.plot_persession_figures(
-                self._two_target_frame(), fig_dir,
-                display='pooled', target_pvalues=target_pvalues)
-
-        for fn_mock in mocks[:2]:
-            assert fn_mock.call_args.kwargs['target_pvalues'] is target_pvalues
-
-    def test_ylim_shared_within_term_class_and_differs_between(self, tmp_path):
-        """Every main-effect figure carries one range and every interaction
-        figure another, so a term near zero renders on its class's range
-        rather than autoscaled to itself."""
-        import matplotlib.pyplot as plt
-        from scripts import responses
-        from iblnm.vis import DROPONE_TERM_CLASSES
-
-        fig_dir = tmp_path / 'persession'
-        fig_dir.mkdir()
-        # One interaction contributes nothing, so its figure's range can only
-        # come from the class rather than from its own values.
-        results = self._stub_frame()
-        flat = results['predictor'] == 'contrast:side'
-        results.loc[flat, 'delta_r2_adj'] = 0.0
-        dropone_mock = MagicMock(return_value=plt.figure())
-        with patch.dict(responses._PERSESSION_DISPLAY_FNS,
-                        {'session': (dropone_mock,
-                                     MagicMock(return_value=plt.figure()),
-                                     MagicMock(return_value=plt.figure()))}):
-            responses.plot_persession_figures(results, fig_dir)
-
-        ylim_by_term = {call.kwargs['predictor']: call.kwargs['ylim']
-                        for call in dropone_mock.call_args_list}
-        mains = {ylim_by_term[term] for term in DROPONE_TERM_CLASSES['main']}
-        interactions = {ylim_by_term[term]
-                        for term in DROPONE_TERM_CLASSES['interaction']}
-        assert len(mains) == 1 and len(interactions) == 1
-        assert mains != interactions
-        # The stub's mains span 0.10-0.20, the interactions 0.001-0.002: each
-        # class's range covers its own values and not the other's.
-        (main_low, main_high), = mains
-        (int_low, int_high), = interactions
-        assert main_low < 0.1 and main_high > 0.2
-        assert int_low < 0.001 and int_high > 0.002 and int_high < 0.1
-
-    def test_ylim_per_target_nm_from_its_own_rows(self, tmp_path):
-        """Each per-target figure spans its own target's main-effect ΔR², so
-        two targets with different spreads get different ranges."""
+    def test_ylim_per_target_and_term_class_from_its_own_rows(self, tmp_path):
+        """Each figure spans its own target's ΔR² over its own term class, and
+        is handed that class's labels and the per-target table."""
         import matplotlib.pyplot as plt
         from scripts import responses
         from iblnm.vis import DROPONE_TERM_CLASSES
@@ -1023,23 +925,28 @@ class TestPlotPersessionFigures:
         fig_dir = tmp_path / 'persession'
         fig_dir.mkdir()
         results = self._two_target_frame()
-        target_mock = MagicMock(return_value=plt.figure())
-        with patch.dict(responses._PERSESSION_DISPLAY_FNS,
-                        {'session': (MagicMock(return_value=plt.figure()),
-                                     target_mock,
-                                     MagicMock(return_value=plt.figure()))}):
-            responses.plot_persession_figures(results, fig_dir)
+        table = self._target_table(results)
+        target_mock = MagicMock(side_effect=lambda *a, **k: plt.figure())
+        with patch.object(responses, 'plot_ols_dropone_target_violin',
+                          target_mock):
+            responses.plot_persession_figures(results, table, fig_dir)
 
-        ylim_by_target = {call.kwargs['target_nm']: call.kwargs['ylim']
-                          for call in target_mock.call_args_list}
-        # VTA-DA's mains span 0.10-0.20, DR-5HT's three times that.
-        mains = DROPONE_TERM_CLASSES['main']
-        assert ylim_by_target['VTA-DA'] == pytest.approx(
-            (0.1 - 0.005, 0.2 + 0.005))
-        assert ylim_by_target['DR-5HT'] == pytest.approx(
-            (0.3 - 0.015, 0.6 + 0.015))
-        assert all(call.kwargs['terms'] == mains
-                   for call in target_mock.call_args_list)
+        calls = {(call.kwargs['target_nm'], tuple(call.kwargs['terms'])):
+                 call.kwargs for call in target_mock.call_args_list}
+        mains = tuple(DROPONE_TERM_CLASSES['main'])
+        interactions = tuple(DROPONE_TERM_CLASSES['interaction'])
+        assert set(calls) == {(t, terms) for t in ('VTA-DA', 'DR-5HT')
+                              for terms in (mains, interactions)}
+        # VTA-DA's mains span 0.12-0.22, its interactions 0.021-0.022;
+        # DR-5HT's are three times VTA-DA's.
+        assert calls[('VTA-DA', mains)]['ylim'] == pytest.approx(
+            (0.12 - 0.005, 0.22 + 0.005))
+        assert calls[('DR-5HT', mains)]['ylim'] == pytest.approx(
+            (0.36 - 0.015, 0.66 + 0.015))
+        assert calls[('VTA-DA', interactions)]['ylim'] == pytest.approx(
+            (0.021 - 0.00005, 0.022 + 0.00005))
+        assert all(kwargs['target_pvalues'] is table
+                   for kwargs in calls.values())
 
 
 class TestWindowOutputs:
@@ -1107,20 +1014,11 @@ class TestParseArgs:
         with pytest.raises(SystemExit):
             parse_args([])
 
-    def test_the_other_flags_are_unchanged(self):
+    def test_reprocess_is_off_unless_named(self):
         from scripts.responses import parse_args
-        args = parse_args(['feedback', '--reprocess',
-                           '--persession-display', 'target'])
 
-        assert (args.reprocess, args.persession_display) == (True, 'target')
-
-    def test_persession_display_takes_the_pooled_summary_mode(self):
-        """The summary display — every recording a dot, one median bar per
-        target-NM — is selectable from the command line."""
-        from scripts.responses import parse_args
-        args = parse_args(['feedback', '--persession-display', 'pooled'])
-
-        assert args.persession_display == 'pooled'
+        assert parse_args(['feedback']).reprocess is False
+        assert parse_args(['feedback', '--reprocess']).reprocess is True
 
     def test_normalize_eta_is_off_unless_named(self):
         from scripts.responses import parse_args

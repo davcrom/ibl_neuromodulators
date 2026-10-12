@@ -58,17 +58,7 @@ from iblnm.vis import (
     plot_masking_diagnostics,
     plot_mean_response_traces,
     plot_relative_contrast,
-    plot_ols_dropone,
-    plot_ols_dropone_pooled,
-    plot_ols_dropone_subject,
-    plot_ols_dropone_target,
-    plot_ols_dropone_target_pooled,
-    plot_ols_dropone_target_subject,
     plot_ols_dropone_target_violin,
-    plot_ols_dropone_violin,
-    plot_ols_total_r2,
-    plot_ols_total_r2_pooled,
-    plot_ols_total_r2_subject,
     plot_ols_total_r2_violin,
 )
 from iblnm.analysis import add_fdr_qvalues, aggregate_conditions
@@ -659,19 +649,6 @@ def plot_masking_figures(diagnostics: pd.DataFrame, figures_dir) -> None:
         plt.close(fig)
 
 
-# display mode → (per-term drop-one figure fn, per-target drop-one figure fn,
-# full-model R² figure fn).
-_PERSESSION_DISPLAY_FNS = {
-    'session': (plot_ols_dropone, plot_ols_dropone_target, plot_ols_total_r2),
-    'subject': (plot_ols_dropone_subject, plot_ols_dropone_target_subject,
-                plot_ols_total_r2_subject),
-    'target': (plot_ols_dropone_violin, plot_ols_dropone_target_violin,
-               plot_ols_total_r2_violin),
-    'pooled': (plot_ols_dropone_pooled, plot_ols_dropone_target_pooled,
-               plot_ols_total_r2_pooled),
-}
-
-
 def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     """Pool the per-recording fits into the per-target permutation test.
 
@@ -713,9 +690,9 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     Parameters
     ----------
     results : pandas.DataFrame
-        The merged per-recording OLS frame; ``predictor`` and ``delta_r2_adj``
-        are the columns read. Every display mode reduces these same values, so
-        one range computed here covers all three.
+        The merged per-recording OLS frame; ``predictor`` and ``delta_r2`` are
+        the columns read. The pooled marker and its interval lie within the
+        range of the recordings they pool, so this range covers them too.
     terms : list of str
         The class's drop-one labels — a ``vis.DROPONE_TERM_CLASSES`` entry.
     margin : float
@@ -725,7 +702,7 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     -------
     tuple[float, float] or None
     """
-    values = results.loc[results['predictor'].isin(terms), 'delta_r2_adj']
+    values = results.loc[results['predictor'].isin(terms), 'delta_r2']
     low, high = (values.min(), values.max()) if len(values) else (0.0, 0.0)
     if low == high:
         return None
@@ -733,27 +710,19 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     return low - pad, high + pad
 
 
-def plot_persession_figures(results: pd.DataFrame, figures_dir,
-                            display: str = 'session',
-                            target_pvalues: pd.DataFrame | None = None) -> None:
-    """Save drop-one ΔR² figures per dropped term and per target-NM, plus R².
+def plot_persession_figures(results: pd.DataFrame,
+                            target_pvalues: pd.DataFrame,
+                            figures_dir) -> None:
+    """Save two drop-one ΔR² figures per target-NM, plus the full-model R².
 
-    Each ``config.RESPONSE_DROPPED_TERMS`` label gets its own figure — event
-    columns, no predictor axis — written as ``{predictor}.svg`` with the
-    interaction colon replaced by a hyphen, which a shell and a non-Linux
-    filesystem both prefer. Y-limits are shared within a term class and differ
-    between the two (``vis.DROPONE_TERM_CLASSES``): main-effect ΔR² runs an
-    order of magnitude above interaction ΔR², so one common axis flattens the
-    interactions, and autoscaling each figure to itself removes the comparison
-    across terms. Each target-NM in ``results`` then gets ``{target_NM}.svg``,
-    the main effects along its x-axis so that target's terms read against each
-    other; its y-limits come from that target's rows alone, since a scale set
-    by whichever target has the largest ΔR² would flatten the rest. The
-    full-model R² figure has no predictor axis and stays one per display mode.
-    ``display`` selects how each session's values are drawn — per-session dots
-    (``session``), per-subject median+IQR (``subject``), a per-target violin
-    (``target``), or every recording as a dot under its target's median bar
-    (``pooled``, the summary display) — via ``_PERSESSION_DISPLAY_FNS``.
+    Each target-NM in ``results`` gets one figure per
+    ``vis.DROPONE_TERM_CLASSES`` entry, ``{target_NM}_main.svg`` and
+    ``{target_NM}_interaction.svg``, the class's labels along the x-axis so
+    that target's terms read against each other. Each figure's y-limits come
+    from that target's rows of that class alone: main-effect ΔR² runs an order
+    of magnitude above interaction ΔR², and a scale set by whichever target has
+    the largest ΔR² would flatten the rest. The full-model R² figure has no
+    predictor axis and is written once.
 
     Parameters
     ----------
@@ -761,54 +730,32 @@ def plot_persession_figures(results: pd.DataFrame, figures_dir,
         The merged per-recording OLS frame
         (``config.OLS_PERSESSION_COLUMNS``), one row per recording x event x
         dropped predictor.
+    target_pvalues : pandas.DataFrame
+        The per-target table (``target_pvalue_table``), whose pooled ΔR²,
+        interval and ``q_value`` each label's marker draws.
     figures_dir : Path
         Output directory for the SVG figures.
-    display : {'session', 'subject', 'target', 'pooled'}
-        Per-session value display mode.
-    target_pvalues : pandas.DataFrame or None
-        The per-target p-value table (``target_pvalue_table``), the grain that
-        colors the pooled median bars. Read in ``pooled`` mode alone.
     """
-    dropone_fn, target_fn, total_r2_fn = _PERSESSION_DISPLAY_FNS[display]
-    # Only the pooled mode draws a mark at the target grain significance is
-    # computed at; the other modes read no table.
-    dropone_kwargs = ({'target_pvalues': target_pvalues}
-                      if display == 'pooled' else {})
-
-    for terms in DROPONE_TERM_CLASSES.values():
-        ylim = dropone_ylim(results, terms)
-        for term in terms:
-            fig = dropone_fn(
+    by_target = results.groupby('target_NM')
+    for target_nm, target_rows in by_target:
+        for term_class, terms in DROPONE_TERM_CLASSES.items():
+            fig = plot_ols_dropone_target_violin(
                 results,
-                title=f'Per-session OLS drop-one ΔR²: {term}'
-                      '\nevery session is a point',
-                predictor=term, ylim=ylim, **dropone_kwargs)
-            fig.savefig(figures_dir / f"{term.replace(':', '-')}.svg",
+                title=f'Per-session OLS drop-one ΔR²: {target_nm}, '
+                      f'{term_class} terms',
+                target_nm=target_nm, terms=terms,
+                target_pvalues=target_pvalues,
+                ylim=dropone_ylim(target_rows, terms))
+            fig.savefig(figures_dir / f'{target_nm}_{term_class}.svg',
                         dpi=FIGURE_DPI, bbox_inches='tight')
             plt.close(fig)
 
-    mains = DROPONE_TERM_CLASSES['main']
-    by_target = results.groupby('target_NM')
-    for target_nm, target_rows in by_target:
-        fig = target_fn(
-            results,
-            title=f'Per-session OLS drop-one ΔR²: {target_nm}'
-                  '\nevery session is a point',
-            target_nm=target_nm, terms=mains,
-            ylim=dropone_ylim(target_rows, mains), **dropone_kwargs)
-        fig.savefig(figures_dir / f'{target_nm}.svg', dpi=FIGURE_DPI,
-                    bbox_inches='tight')
-        plt.close(fig)
-
-    fig = total_r2_fn(
-        results,
-        title='Per-session full-model R²\nevery session is a point')
+    fig = plot_ols_total_r2_violin(results, title='Per-session full-model R²')
     fig.savefig(figures_dir / 'response_ols_persession_total_r2.svg',
                 dpi=FIGURE_DPI, bbox_inches='tight')
     plt.close(fig)
-    print(f"  {len(RESPONSE_DROPPED_TERMS)} per-session OLS drop-one figures, "
-          f"{len(by_target)} per-target figures and the full-model R² figure "
-          "saved")
+    print(f"  {len(DROPONE_TERM_CLASSES) * len(by_target)} per-target "
+          "drop-one figures and the full-model R² figure saved")
 
 
 # The frames --reprocess writes and the no-flag branch reads back, each under
@@ -914,14 +861,6 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument('--reprocess', action='store_true',
                         help='re-extract responses and re-fit per-session models; '
                              'default plots from existing parquet files')
-    parser.add_argument('--persession-display',
-                        choices=tuple(_PERSESSION_DISPLAY_FNS),
-                        default='session',
-                        help='per-session OLS figure display mode: per-session '
-                             'dots (session), per-subject median+IQR (subject), '
-                             'per-target violin (target), or every recording a '
-                             'dot under its target-NM median bar, colored by '
-                             'the per-target permutation test (pooled)')
     parser.add_argument('--normalize-eta', action='store_true',
                         help='divide each target-NM cohort\'s event-triggered '
                              'averages by that cohort\'s peak absolute mean, '
@@ -1106,7 +1045,5 @@ if __name__ == '__main__':
     print(f"  Per-target p-values saved to {target_pvalues_path}")
 
     print("\nGenerating per-session OLS drop-one figure...")
-    plot_persession_figures(ols, fig_dirs['persession'],
-                            display=args.persession_display,
-                            target_pvalues=target_pvalues)
+    plot_persession_figures(ols, target_pvalues, fig_dirs['persession'])
     print(f"Per-session OLS figures saved to {fig_dirs['persession']}")

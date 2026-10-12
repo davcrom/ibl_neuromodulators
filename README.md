@@ -744,9 +744,7 @@ dict.
 
 #### Statistical design decisions
 
-Each entry is a settled choice and the source it rests on. An entry marked
-*pending* is decided but not yet in the code; the changes are specified in
-`specs/dropone-system-inference.md`.
+Each entry is a settled choice and the source it rests on.
 
 - **ΔR² is a unique contribution.** A label's drop-one ΔR² is the variance no
   other term in the model can explain, what Darlington (1968) called a
@@ -955,8 +953,17 @@ written to `results/responses/{window}/ols_persession_target.csv`:
 | `delta_r2_low`, `delta_r2_high` | 2.5th and 97.5th percentiles of its hierarchical bootstrap; not a test, not corrected |
 | `n_mice`, `n_recordings` | units pooled |
 
-Only `--persession-display pooled` reads the table, to color its median bars;
-the other displays draw no significance until the figures are replaced.
+The table feeds the drop-one figures in `figures/responses/{window}/persession/`,
+two per target: `{target_NM}_main.svg` with the six main effects along x and
+`{target_NM}_interaction.svg` with the twelve interactions, one column per
+event. Each label is a violin over the target's recordings, one black dot per
+mouse at that mouse's mean, and a diamond at the table's pooled `delta_r2` on a
+bar spanning `delta_r2_low` to `delta_r2_high`. The diamond and bar take the
+target's color where `q_value` is below `config.PERSESSION_SIGNIFICANCE_ALPHA`
+and are gray otherwise. Every mark is unadjusted ΔR². The y-range is set per
+figure from that target's recordings of that term class. Beside them,
+`response_ols_persession_total_r2.svg` draws the adjusted R² of the full
+`RESPONSE_MODEL_FORMULA` model as one violin per target.
 
 #### Biological interpretation of the interaction terms
 
