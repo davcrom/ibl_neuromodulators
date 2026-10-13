@@ -9,7 +9,7 @@ from iblnm.analysis import (
     add_fdr_qvalues,
     align_traces_at_transitions,
     compute_response_slope,
-    first_component_scores,
+    principal_component_scores,
     fit_lagged_kernels,
     grouped_permutation_spearman,
     transition_delta_stats,
@@ -4543,7 +4543,7 @@ class TestFitLaggedKernels:
         assert planted < 3.0
 
 
-class TestFirstComponentScores:
+class TestPrincipalComponentScores:
     def test_scores_follow_the_planted_axis(self):
         # Two correlated columns define the dominant axis; the third is noise.
         rng = np.random.default_rng(0)
@@ -4551,10 +4551,10 @@ class TestFirstComponentScores:
         matrix = np.column_stack([axis, axis + 0.01 * rng.normal(size=200),
                                   0.01 * rng.normal(size=200)])
 
-        scores = first_component_scores(matrix)
+        scores, _ = principal_component_scores(matrix)
 
-        assert scores.shape == (200,)
-        assert abs(np.corrcoef(scores, axis)[0, 1]) > 0.99
+        assert scores.shape == (200, 1)
+        assert abs(np.corrcoef(scores[:, 0], axis)[0, 1]) > 0.99
 
     def test_sign_is_fixed_by_the_largest_loading(self):
         """The component's sign is a convention, so pin it down."""
@@ -4562,9 +4562,26 @@ class TestFirstComponentScores:
         axis = rng.normal(size=50)
         matrix = np.column_stack([axis, -axis + 0.01 * rng.normal(size=50)])
 
-        scores = first_component_scores(matrix)
+        scores, _ = principal_component_scores(matrix)
 
-        assert np.corrcoef(scores, matrix[:, 0])[0, 1] > 0
+        assert np.corrcoef(scores[:, 0], matrix[:, 0])[0, 1] > 0
+
+    def test_second_component_follows_the_weaker_axis(self):
+        # Columns are standardized, so an axis's variance is the number of
+        # columns carrying it: three carry the strong axis, two the weak one,
+        # which is negated so PC2's sign has to be fixed by the rule.
+        rng = np.random.default_rng(2)
+        strong, weak = rng.normal(size=300), rng.normal(size=300)
+        matrix = (np.column_stack([strong, strong, strong, -weak, -weak])
+                  + 0.05 * rng.normal(size=(300, 5)))
+
+        scores, loadings = principal_component_scores(matrix, n_components=2)
+
+        assert scores.shape == (300, 2)
+        assert loadings.shape == (2, 5)
+        assert abs(np.corrcoef(scores[:, 1], weak)[0, 1]) > 0.99
+        largest = loadings[np.arange(2), np.argmax(np.abs(loadings), axis=1)]
+        assert (largest > 0).all()
 
 
 class TestGroupedPermutationSpearman:

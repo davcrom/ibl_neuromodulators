@@ -65,8 +65,9 @@ from iblnm.config import (
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
-    first_component_scores, fit_lagged_kernels, normalized_outcome_difference,
-    state_dwell_times, switch_indexers, transition_traces,
+    fit_lagged_kernels, normalized_outcome_difference,
+    principal_component_scores, state_dwell_times, switch_indexers,
+    transition_traces,
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
@@ -575,9 +576,9 @@ def state_colors(params: pd.DataFrame) -> dict[tuple[str, int], tuple]:
     dict of (str, int) to tuple
         ``(mouse, state)`` -> RGBA.
     """
-    scores = first_component_scores(
+    scores = principal_component_scores(
         np.column_stack([np.log10(params['B']), np.log10(params['k']),
-                         params['a0']]))
+                         params['a0']]))[0][:, 0]
     colors = PARAM_COMPONENT_CMAP(
         plt.Normalize(scores.min(), scores.max())(scores))
     return {(mouse, int(state)): tuple(color) for mouse, state, color

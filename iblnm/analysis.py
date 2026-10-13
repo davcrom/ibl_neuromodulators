@@ -4390,11 +4390,13 @@ def fit_lagged_kernels(
             'sem': np.sqrt(np.diag(variance)).reshape(shape)}
 
 
-def first_component_scores(matrix: np.ndarray) -> np.ndarray:
-    """Project rows onto the first principal component of the z-scored columns.
+def principal_component_scores(
+    matrix: np.ndarray, n_components: int = 1,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Project rows onto the leading principal components of the z-scored columns.
 
     Columns are standardized before the decomposition, so features on different
-    scales weigh equally. The component's sign is arbitrary in the
+    scales weigh equally. Each component's sign is arbitrary in the
     decomposition and is fixed here by making its largest-magnitude loading
     positive, so repeated calls on the same data order the rows the same way.
 
@@ -4404,15 +4406,21 @@ def first_component_scores(matrix: np.ndarray) -> np.ndarray:
     ----------
     matrix : numpy.ndarray, shape (n_samples, n_features)
         Numeric feature matrix; no column may be constant.
+    n_components : int
+        Number of leading components to return.
 
     Returns
     -------
-    numpy.ndarray, shape (n_samples,)
-        Each row's coordinate on the first component, in units of the z-scored
+    scores : numpy.ndarray, shape (n_samples, n_components)
+        Each row's coordinate on each component, in units of the z-scored
         features.
+    loadings : numpy.ndarray, shape (n_components, n_features)
+        Each component's unit-norm weights on the z-scored columns.
     """
     matrix = np.asarray(matrix, dtype=float)
     standardized = (matrix - matrix.mean(axis=0)) / matrix.std(axis=0)
-    loadings = np.linalg.svd(standardized, full_matrices=False)[2][0]
-    loadings = loadings * np.sign(loadings[np.argmax(np.abs(loadings))])
-    return standardized @ loadings
+    loadings = np.linalg.svd(standardized, full_matrices=False)[2][:n_components]
+    largest = loadings[np.arange(n_components),
+                       np.argmax(np.abs(loadings), axis=1)]
+    loadings = loadings * np.sign(largest)[:, None]
+    return standardized @ loadings.T, loadings
