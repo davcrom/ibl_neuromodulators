@@ -3289,6 +3289,21 @@ class TestStateParamScatter:
         assert ax.get_zlabel() == 'a₀ (bias)'
         plt.close(fig)
 
+    def test_pairwise_axes_plot_each_parameter_pair(self):
+        from iblnm.vis import plot_state_param_scatter
+        params = self._params().assign(k=[5.0, 6.0, 7.0, 8.0],
+                                       a0=[9.0, 10.0, 11.0, 12.0])
+        fig = plot_state_param_scatter(params, self.LABELS)
+        pairs = fig.axes[1:]
+        assert [(ax.get_xlabel(), ax.get_ylabel()) for ax in pairs] == [
+            ('B (bound)', 'k (drift-rate gain)'),
+            ('B (bound)', 'a₀ (bias)'),
+            ('k (drift-rate gain)', 'a₀ (bias)')]
+        # Third pair, ZFM-B: k on x, a0 on y.
+        assert pairs[2].collections[1].get_offsets().tolist() == [
+            [7.0, 11.0], [8.0, 12.0]]
+        plt.close(fig)
+
     def test_one_legend_entry_per_mouse(self):
         from iblnm.vis import plot_state_param_scatter
         fig = plot_state_param_scatter(self._params(), self.LABELS)

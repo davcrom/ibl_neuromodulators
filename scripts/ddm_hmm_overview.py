@@ -38,8 +38,9 @@ a mouse's states are not independent points.
 
 It also writes one across-mouse figure,
 ``figures/ddm-hmm/ddm_param_scatter.svg``: a 3D scatter of every mouse's
-per-state ``B``, ``k`` and ``a0``, one point per (mouse, DDM state) and one
-color per mouse.
+per-state raw ``B``, ``k`` and ``|a0 − 0.5|``, with one 2D scatter per
+parameter pair beneath it, one point per (mouse, DDM state) and one color per
+mouse.
 
 The ``PhotometrySessionGroup`` is the source of truth for which sessions are in
 scope, and the two per-mouse figures do not share one: the behavioral figures
@@ -88,7 +89,7 @@ SWITCH_WINDOW = 5  # half-window in trials around a state switch
 SWITCH_BASELINE = 2  # trials before a switch defining the Δ-measure baseline
 # feedbackType -> outcome label; splits the chronometric curves.
 OUTCOMES = {'correct': 1, 'incorrect': -1}
-# The scattered DDM parameters, in x/y/z order, with their plain-English names.
+# The DDM parameters read from each fit's attrs, with their plain-English names.
 PARAM_LABELS = {'B': 'B (bound)', 'k': 'k (drift-rate gain)', 'a0': 'a₀ (bias)'}
 # The `config.RESPONSES` entries measured per trial, in figure row order, with
 # their plain-English names.
@@ -115,7 +116,8 @@ POPULATION_QUANTITIES = {'magnitude': 'mean response',
                          'contrast': '100 % − 6.25 % contrast (SD)'}
 # The DDM parameters the population figure plots against, one block each.
 POPULATION_PARAMS = {'k': 'k', 'a0': 'a₀', 'abs_bias': '|a₀ − 0.5|'}
-# The DDM parameters the PCA runs on, with their names in the PC block labels.
+# The DDM parameters the PCA runs on and the parameter scatter plots raw, with
+# their names in the PC block labels and on the scatter's axes.
 # Bias enters as its strength, |a0 − 0.5|: many mice hold states biased each
 # way, and the components should carry how biased a state is, not to which side.
 PCA_PARAMS = {'B': 'B', 'k': 'k', 'abs_bias': '|a₀ − 0.5|'}
@@ -681,12 +683,11 @@ def main(one=None, show: bool = False) -> None:
         params.append(state_params(subject, mouse_fits[0]['attrs']))
         print(f"  {subject}: {len(mouse_fits)} sessions, {len(frame)} trials")
 
-    params = pd.concat(params, ignore_index=True)
-    _save(plot_state_param_scatter(params, PARAM_LABELS), 'ddm_param_scatter',
-          keep_open=show)
     # Every mouse's states on shared PC axes, so each cohort's PC figure reads
     # against another's. Built here because it needs every mouse's fit.
-    params, pc_labels = param_components(params)
+    params, pc_labels = param_components(pd.concat(params, ignore_index=True))
+    _save(plot_state_param_scatter(params, PCA_PARAMS), 'ddm_param_scatter',
+          keep_open=show)
 
     # The responses analysis's scope: the target-NM and photometry-QC filters
     # the behavioral pass switches off, since the measures are read off the

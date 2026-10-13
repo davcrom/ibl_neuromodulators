@@ -4315,9 +4315,10 @@ def plot_state_param_scatter(
     """3D scatter of per-state DDM parameters, one color per mouse.
 
     One point per (mouse, state) in the space of the three parameters
-    ``labels`` names. Color encodes the mouse, so a mouse whose states spread
-    across the space reads apart from one whose states cluster. State labels
-    are unaligned across mice and so are not encoded.
+    ``labels`` names, and beneath it one 2D scatter per parameter pair. Color
+    encodes the mouse, so a mouse whose states spread across the space reads
+    apart from one whose states cluster. State labels are unaligned across
+    mice and so are not encoded.
 
     Parameters
     ----------
@@ -4330,21 +4331,33 @@ def plot_state_param_scatter(
     Returns
     -------
     matplotlib.figure.Figure
-        One 3D axes, with an outside mouse->color legend.
+        The 3D axes first, then the pairwise axes in ``itertools.combinations``
+        order of ``labels``, with an outside mouse->color legend.
     """
     x_param, y_param, z_param = labels
     mice = sorted(params_df['mouse'].unique())
     colors = dict(zip(mice, plt.cm.tab10(range(len(mice)))))
+    by_mouse = {mouse: params_df[params_df['mouse'] == mouse] for mouse in mice}
 
-    fig = plt.figure(figsize=(6, 6), layout='constrained')
-    ax = fig.add_subplot(projection='3d')
+    fig = plt.figure(figsize=(9, 9), layout='constrained')
+    grid = fig.add_gridspec(2, 3, height_ratios=[2, 1])
+    ax = fig.add_subplot(grid[0, :], projection='3d')
     for mouse, color in colors.items():
-        sub = params_df[params_df['mouse'] == mouse]
+        sub = by_mouse[mouse]
         ax.scatter(sub[x_param], sub[y_param], sub[z_param], color=color,
                    alpha=POINT_ALPHA, depthshade=False)
     ax.set_xlabel(labels[x_param])
     ax.set_ylabel(labels[y_param])
     ax.set_zlabel(labels[z_param])
+
+    for column, (x, y) in enumerate(itertools.combinations(labels, 2)):
+        pair_ax = fig.add_subplot(grid[1, column])
+        for mouse, color in colors.items():
+            pair_ax.scatter(by_mouse[mouse][x], by_mouse[mouse][y], s=16,
+                            color=color, alpha=POINT_ALPHA)
+        pair_ax.set_xlabel(labels[x], fontsize=8)
+        pair_ax.set_ylabel(labels[y], fontsize=8)
+        pair_ax.tick_params(labelsize=7)
 
     fig.legend(handles=[Line2D([], [], marker='o', linestyle='none',
                                color=color, label=mouse)

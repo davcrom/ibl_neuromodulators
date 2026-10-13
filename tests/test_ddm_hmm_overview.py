@@ -717,7 +717,9 @@ def test_main_scatters_one_row_per_mouse_and_state(monkeypatch):
     assert len(scattered) == 1
     assert list(params['mouse']) == ['M1', 'M1', 'M2', 'M2']
     assert list(params['state']) == [1, 2, 1, 2]
-    assert labels is ddm.PARAM_LABELS
+    # Raw parameters, bias as its strength: the PCA's columns, uncentered.
+    assert labels is ddm.PCA_PARAMS
+    assert np.allclose(params['abs_bias'], (params['a0'] - 0.5).abs())
 
 
 def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatch):
