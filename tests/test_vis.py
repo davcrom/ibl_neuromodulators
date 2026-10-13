@@ -2763,37 +2763,6 @@ class TestPlotDeltaRSquared:
         plt.close(ax.figure)
 
 
-class TestPlotBlockSwitch:
-
-    def test_each_line_draws_its_switch_and_column(self):
-        """Every (block side, column) cell holds its own constant, so each
-        labelled line shows which trace it was drawn from; the x-axis is
-        trials from the switch."""
-        from iblnm.vis import plot_block_switch
-        window = 2
-        traces = {side: {'mean': np.tile(offset + np.arange(3.0),
-                                         (2 * window + 1, 1)),
-                         'sem': np.zeros((2 * window + 1, 3))}
-                  for side, offset in (('contra', 0.0), ('ipsi', 10.0))}
-
-        fig = plot_block_switch(traces, 'VTA-DA')
-
-        baseline_ax, choice_ax = fig.axes
-        baseline_lines = {ln.get_label(): ln for ln in baseline_ax.lines}
-        choice_lines = {ln.get_label(): ln for ln in choice_ax.lines}
-        assert np.allclose(baseline_lines['into contra block'].get_ydata(), 0)
-        assert np.allclose(baseline_lines['into ipsi block'].get_ydata(), 10)
-        expected = {'contra choice, into contra block': 1,
-                    'ipsi choice, into contra block': 2,
-                    'contra choice, into ipsi block': 11,
-                    'ipsi choice, into ipsi block': 12}
-        for label, value in expected.items():
-            assert np.allclose(choice_lines[label].get_ydata(), value)
-            np.testing.assert_array_equal(choice_lines[label].get_xdata(),
-                                          np.arange(-window, window + 1))
-        plt.close(fig)
-
-
 class TestGroupXslots:
     """``_group_xslots`` lays x slots in one contiguous block per group value."""
 

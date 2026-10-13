@@ -279,64 +279,6 @@ CAUSAL_OUTCOME_LABELS = {
 }
 
 
-def _lighten(color, amount: float = 0.55) -> tuple:
-    """Blend ``color`` toward white by ``amount`` (0 = unchanged, 1 = white)."""
-    rgb = np.array(colors.to_rgb(color))
-    return tuple(rgb + (1.0 - rgb) * amount)
-
-
-def plot_block_switch(traces: dict, target_nm: str) -> plt.Figure:
-    """Baseline and choice around switches into a biased block, one target.
-
-    Top panel: the baseline after a switch into a contra-likely block (the
-    target's color) and into an ipsi-likely block (gray). Bottom panel, on the
-    same trials: the fraction of contra choices (full color) and of ipsi
-    choices (lightened) after each kind of switch. Each line is the
-    across-mouse mean with a ±SEM band; the switch is at trial 0.
-
-    Parameters
-    ----------
-    traces : dict
-        ``{block_side: {'mean': arr, 'sem': arr}}`` for ``block_side`` in
-        ``'contra'``, ``'ipsi'``; each ``arr`` of shape ``(2*window+1, 3)``,
-        its columns the baseline, the contra-choice and the ipsi-choice
-        fractions (``scripts/baseline.py → block_switch_traces``).
-    target_nm : str
-        Titles the figure and picks the color from ``TARGETNM_COLORS``.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        Two stacked axes sharing the trial axis.
-    """
-    color = TARGETNM_COLORS.get(target_nm, 'black')
-    sides = [side for side in ('contra', 'ipsi') if side in traces]
-    side_colors = {'contra': color, 'ipsi': 'gray'}
-    window = next(iter(traces.values()))['mean'].shape[0] // 2
-
-    def panel(columns: list[int]) -> dict[str, np.ndarray]:
-        """Stack ``columns`` of every side's trace, side-major."""
-        return {stat: np.column_stack([traces[side][stat][:, columns]
-                                       for side in sides])
-                for stat in ('mean', 'sem')}
-
-    fig, (baseline_ax, choice_ax) = plt.subplots(2, 1, figsize=(4, 6),
-                                                 sharex=True)
-    draw_lag_lines(baseline_ax, panel([0]), window, 'baseline (z)', '',
-                   [f'into {side} block' for side in sides],
-                   [side_colors[side] for side in sides])
-    draw_lag_lines(choice_ax, panel([1, 2]), window, 'fraction of choices',
-                   'trials from block switch',
-                   [f'{choice} choice, into {side} block'
-                    for side in sides for choice in ('contra', 'ipsi')],
-                   [hue for side in sides
-                    for hue in (side_colors[side], _lighten(side_colors[side]))])
-    for ax in (baseline_ax, choice_ax):
-        ax.legend(fontsize=6, frameon=False)
-    fig.suptitle(target_nm)
-    return fig
-
-
 def plot_dispersion_scatter(df, events, blocks):
     """Grid of behavioral-vs-neural coefficient-dispersion scatters.
 

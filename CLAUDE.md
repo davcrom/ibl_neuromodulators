@@ -43,7 +43,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Preprocessing pipeline steps | `config.py → PREPROCESSING_PIPELINES` |
 | Analysis windows | `config.py → RESPONSE_WINDOW, BASELINE_WINDOW, RESPONSE_MAGNITUDE_WINDOW` |
 | Response OLS model, drop-one labels | `config.py → RESPONSE_MODEL_FORMULA, RESPONSE_MAIN_EFFECTS_FORMULA, RESPONSE_DROPPED_TERMS` (label → reference formula and dropped terms), `PREDICTOR_TRANSFORMS`; `wheel_speed` is the in-window movement control, in every model and never a label; interpretation in `README.md`; per-target figures `scripts/responses.py → plot_model_figures`, drawer `vis.py → plot_unique_contribution`; the fit and swap take the engine as an argument (`analysis.SubstitutableModel` subclasses: `SubstitutableOLS`, `SubstitutableLogit`) through `data.py → PhotometrySession.fit_region_responses` and `analysis.py → permutation_null_likelihood_ratio`, and the per-target assembler its cell keys (`data.py → assemble_pvalue_table`) |
-| Causal models (behavior ~ photometry: baseline and stimulus slope predicting RT, accuracy, choice) | `scripts/baseline.py → measure_activity, prepare_donor, fit_session, target_table, block_switch_traces`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, CAUSAL_STIMULUS_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; block switches `analysis.py → switch_indexers, transition_traces`; design decisions in `README.md` |
+| Causal models (behavior ~ photometry: baseline and stimulus slope predicting RT, accuracy, choice) | `scripts/baseline.py → measure_activity, prepare_donor, fit_session, target_table`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, CAUSAL_STIMULUS_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; design decisions in `README.md` |
 | Colors and plot params | `config.py → NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR` |
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |
@@ -717,7 +717,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_vis.py` | Plotting functions |
 | `test_dataset_overview.py` | Dataset flag construction |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
-| `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, baseline-tercile trials, block-switch frame and traces, figure loops, CLI |
+| `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, baseline-tercile trials, figure loops, CLI |
 | `test_download.py` | Catalog fixups, the per-modality build pass, the download CLI |
 | `test_import_ddm_hmm.py` | DDM-HMM fit reading, trial alignment, the per-session `hmm` write |
 | `test_ddm_hmm_overview.py` | Stored-fit join, no-response-state stripping, state curves and transition traces, per-state parameter table, response-measure join, per-mouse behavioral and neural figure loops |

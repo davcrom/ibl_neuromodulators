@@ -39,8 +39,8 @@ from iblnm.config import (AGGREGATION_MODES, AGGREGATION_UNITS,
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
                         assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
-from iblnm.vis import (CAUSAL_OUTCOME_LABELS, plot_block_switch,
-                       plot_relative_contrast, plot_unique_contribution)
+from iblnm.vis import (CAUSAL_OUTCOME_LABELS, plot_relative_contrast,
+                       plot_unique_contribution)
 
 from iblphotometry import processing
 
@@ -372,86 +372,6 @@ def baseline_trials(ps, outcome: str) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-# The values traced around a block switch: the recording's baseline and the
-# two choice indicators, whose means are the fractions of contra and ipsi
-# choices.
-BLOCK_SWITCH_COLUMNS = ['baseline', 'contra', 'ipsi']
-BLOCK_SWITCH_WINDOW = 10  # trials either side of a switch
-
-
-def block_switch_frame(ps) -> pd.DataFrame:
-    """Every recording's trials as the block-switch traces read them.
-
-    All trials, unmasked, so the trial sequence the switches are found in has
-    no gaps. ``contra`` and ``ipsi`` indicate the chosen side relative to the
-    fiber's hemisphere, NaN on a trial with no choice; ``block_side`` is the
-    side the block makes likely, relative to the same hemisphere.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per recording x trial, in trial order within each recording:
-        ``subject``, ``target_NM``, ``brain_region``, ``recording`` (unique
-        per session and fiber), ``trial``, ``block_side`` and
-        ``BLOCK_SWITCH_COLUMNS``.
-    """
-    activity = measure_activity(ps)
-    targets = dict(zip(ps.brain_region, ps.target_NM))
-    frames = []
-    for region in activity.index.unique('brain_region'):
-        select_recording(ps, activity, region)
-        trials = _relative_trials(ps, region)
-        chose = trials['choice'].isin([-1, 1])
-        frames.append(trials[['trial', 'block_side', 'baseline']].assign(
-            subject=ps.subject, target_NM=targets[region],
-            brain_region=region, recording=f'{ps.eid}/{region}',
-            contra=(trials['choice_side'] == 'contra').astype(float)
-            .where(chose),
-            ipsi=(trials['choice_side'] == 'ipsi').astype(float).where(chose)))
-    return pd.concat(frames, ignore_index=True)
-
-
-def block_switch_traces(frame: pd.DataFrame,
-                        window: int = BLOCK_SWITCH_WINDOW) -> dict:
-    """``BLOCK_SWITCH_COLUMNS`` around switches into each biased block.
-
-    Per mouse, the windows around every switch into a contra-likely and into an
-    ipsi-likely block are averaged over the mouse's recordings
-    (:func:`iblnm.analysis.transition_traces`, raw values, switches found
-    within each recording); the per-mouse means are then averaged across the
-    target's mice, so a mouse counts once however many recordings it has. A
-    switch out of the unbiased first block counts as a switch into the block
-    it enters.
-
-    Parameters
-    ----------
-    frame : pandas.DataFrame
-        :func:`block_switch_frame` rows, any number of sessions.
-    window : int
-        Half-window in trials around each switch.
-
-    Returns
-    -------
-    dict
-        ``{target_NM: {block_side: {'mean': arr, 'sem': arr}}}``, each ``arr``
-        of shape ``(2*window+1, len(BLOCK_SWITCH_COLUMNS))``, the SEM across
-        mice. A block side no mouse of the target switched into is absent.
-    """
-    indexers = analysis.switch_indexers('block_side', ['contra', 'ipsi'])
-    traces = {}
-    for target_nm, target in frame.groupby('target_NM', sort=False):
-        mouse_means = {}
-        for _, mouse in target.groupby('subject', sort=False):
-            for side, stats in analysis.transition_traces(
-                    mouse, BLOCK_SWITCH_COLUMNS, indexers, window,
-                    unit_col='recording').items():
-                mouse_means.setdefault(side, []).append(stats['mean'])
-        traces[target_nm] = {
-            side: analysis.transition_delta_stats(np.stack(means), None)
-            for side, means in mouse_means.items()}
-    return traces
-
-
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
 EFFECT_MEASURES = {'ols': 'ΔR²', 'logit': 'deviance explained'}
 
@@ -567,16 +487,6 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
             plt.close(fig)
 
 
-def plot_block_switch_figures(frame: pd.DataFrame, figures_dir: Path) -> None:
-    """Save ``{target_NM}.svg`` per target from :func:`block_switch_traces`
-    over ``frame``."""
-    for target_nm, traces in block_switch_traces(frame).items():
-        fig = plot_block_switch(traces, target_nm)
-        fig.savefig(figures_dir / f'{target_nm}.svg',
-                    dpi=FIGURE_DPI, bbox_inches='tight')
-        plt.close(fig)
-
-
 if __name__ == '__main__':
     args = parse_args()
 
@@ -622,12 +532,9 @@ if __name__ == '__main__':
     table.to_csv(BASELINE_RESULTS_DIR / 'causal_target.csv', index=False)
     print(table[table['outcome'] == args.outcome].to_string(index=False))
 
-    # One folder per outcome, as responses.py keeps one per window; the block
-    # switches read no outcome, so they get a folder of their own.
+    # One folder per outcome, as responses.py keeps one per window.
     outcome_dir = BASELINE_FIGURES_DIR / args.outcome
-    switch_dir = BASELINE_FIGURES_DIR / 'block_switch'
-    for directory in (outcome_dir, switch_dir):
-        directory.mkdir(parents=True, exist_ok=True)
+    outcome_dir.mkdir(parents=True, exist_ok=True)
     plot_target_figures(fits, table, args.outcome, outcome_dir)
     print("Measuring tercile curves...")
     plot_tercile_figures(
@@ -635,9 +542,4 @@ if __name__ == '__main__':
             baseline_trials, outcome=args.outcome) if frame is not None],
             ignore_index=True),
         args.outcome, outcome_dir)
-    print("Tracing block switches...")
-    plot_block_switch_figures(
-        pd.concat([frame for frame in group.process(block_switch_frame)
-                   if frame is not None], ignore_index=True),
-        switch_dir)
-    print(f"Figures saved to {outcome_dir} and {switch_dir}")
+    print(f"Figures saved to {outcome_dir}")
