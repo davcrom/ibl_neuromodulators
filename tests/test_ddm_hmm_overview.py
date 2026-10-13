@@ -742,8 +742,10 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
     monkeypatch.setattr(ddm, 'plot_state_neural',
                         lambda title, *args: titles.append(title))
     population = []
-    monkeypatch.setattr(ddm, 'plot_state_encoding_population',
-                        lambda table, title, *args: population.append((table, title)))
+    monkeypatch.setattr(
+        ddm, 'plot_state_encoding_population',
+        lambda table, title, measures, quantities, params, *args:
+            population.append((table, title, params)))
     saved = []
     monkeypatch.setattr(ddm, '_save', lambda fig, name, **kwargs: saved.append(name))
 
@@ -751,13 +753,17 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
 
     assert [name for name in saved if name.endswith('_neural')] == ['M1_neural']
     assert titles == ['M1 SNc-DA']
-    # One population figure per cohort; only the measured mouse enters it,
-    # with its states' parameters attached.
-    assert saved[-1] == 'state_encoding_SNc-DA'
-    table, title = population[0]
-    assert len(population) == 1 and title == 'SNc-DA'
-    assert set(table['mouse']) == {'M1'}
-    assert set(table['k']) == {3.0, 4.0}
+    # Two population figures per cohort, raw parameters then PCs; only the
+    # measured mouse enters them, with its states' parameters attached.
+    assert saved[-2:] == ['state_encoding_SNc-DA', 'state_encoding_pca_SNc-DA']
+    assert len(population) == 2
+    (raw, raw_title, raw_params), (pca, pca_title, pca_params) = population
+    assert raw_title == pca_title == 'SNc-DA'
+    assert raw_params is ddm.POPULATION_PARAMS
+    assert list(pca_params) == ['PC1', 'PC2']
+    assert set(raw['mouse']) == {'M1'}
+    assert set(raw['k']) == {3.0, 4.0}
+    assert {'PC1', 'PC2'} <= set(pca.columns)
 
 
 def _offset_mice():

@@ -4146,19 +4146,16 @@ def plot_state_neural(
     contrast_labels: Mapping[str, str],
     window: int,
     kernel_window: int,
-    state_colors: Sequence,
 ) -> plt.Figure:
     """One mouse's DDM-HMM neural figure, one row per measure.
 
     One row per ``measure_labels`` entry. Columns: the measure's change around
     entry into each state (one line per entered state); one column per
     ``contrast_labels`` entry, the per-session difference between that
-    contrast's two trial levels in the measure (one violin per state); the
-    measure's ridge kernel on the state posteriors (one line per state); and
-    the first column again under ``state_colors``. All but the last column
-    color states by position within the mouse, which carries no meaning across
-    mice; the last recolors the onset traces by a quantity shared across mice,
-    so one mouse's panel can be read against another's.
+    contrast's two trial levels in the measure (one violin per state); and the
+    measure's ridge kernel on the state posteriors (one line per state). States
+    are colored by position within the mouse, which carries no meaning across
+    mice.
 
     The trace and violin columns read against a state assignment and the
     kernel does not: it regresses on the posteriors themselves, so it stands
@@ -4188,36 +4185,30 @@ def plot_state_neural(
     window, kernel_window : int
         Half-window in trials of the lag traces and of the kernels; the two
         columns carry their own x axes.
-    state_colors : sequence
-        Line color per state for the fourth column, in the state order the
-        ``'traces'`` arrays are stacked in.
 
     Returns
     -------
     matplotlib.figure.Figure
-        Axes row-major: (trace, one violin panel per contrast, kernel,
-        recolored trace) per measure.
+        Axes row-major: (trace, one violin panel per contrast, kernel) per
+        measure.
     """
     traces, differences, kernels = (panels['traces'], panels['differences'],
                                     panels['kernels'])
-    n_columns = len(contrast_labels) + 3
+    n_columns = len(contrast_labels) + 2
     fig, axes = plt.subplots(len(measure_labels), n_columns,
                              figsize=(3.5 * n_columns,
                                       len(measure_labels) * ROW_HEIGHT),
                              layout='constrained')
     for (measure, label), row in zip(measure_labels.items(), axes):
-        ax_trace, *ax_violins, ax_kernel, ax_recolored = row
+        ax_trace, *ax_violins, ax_kernel = row
         stats = traces.get(measure)
         if stats is None:
             ax_trace.axis('off')
-            ax_recolored.axis('off')
         else:
-            for ax, colors in ((ax_trace, None), (ax_recolored, state_colors)):
-                draw_lag_lines(
-                    ax, stats, window=window, ylabel=f'Δ {label}',
-                    xlabel='trial from state onset',
-                    line_labels=_state_line_labels(stats['mean'].shape[1]),
-                    colors=colors)
+            draw_lag_lines(
+                ax_trace, stats, window=window, ylabel=f'Δ {label}',
+                xlabel='trial from state onset',
+                line_labels=_state_line_labels(stats['mean'].shape[1]))
         for ax_violin, contrast in zip(ax_violins, contrast_labels):
             draw_state_violins(ax_violin, differences[contrast][measure], measure)
             ax_violin.set_ylabel(label, fontsize=8)
@@ -4230,8 +4221,7 @@ def plot_state_neural(
         axes[0, 0].legend(fontsize=6, frameon=False)
     for ax, contrast_title in zip(axes[0, 1:], contrast_labels.values()):
         ax.set_title(contrast_title, fontsize=9)
-    axes[0, -2].set_title('posterior kernel', fontsize=9)
-    axes[0, -1].set_title('states colored by parameter PC1', fontsize=9)
+    axes[0, -1].set_title('posterior kernel', fontsize=9)
     fig.suptitle(title)
     return fig
 

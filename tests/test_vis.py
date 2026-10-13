@@ -3064,7 +3064,7 @@ class TestStateViolins:
 
 
 class TestStateNeural:
-    """The per-mouse 3x6 neural figure."""
+    """The per-mouse 3x5 neural figure."""
 
     MEASURE_LABELS = {'baseline': 'pre-stimulus baseline',
                       'stimulus': 'stimulus response',
@@ -3073,7 +3073,6 @@ class TestStateNeural:
                        'side': 'contra − ipsi stimulus (SD)',
                        'contrast': '100 % − 6.25 % contrast (SD)'}
     KERNEL_WINDOW = 3
-    STATE_COLORS = [(1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)]
 
     @classmethod
     def _panels(cls, traces=True):
@@ -3102,16 +3101,14 @@ class TestStateNeural:
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(),
                                 self.MEASURE_LABELS, self.CONTRAST_LABELS,
                                 window=5,
-                                kernel_window=self.KERNEL_WINDOW,
-                                state_colors=self.STATE_COLORS)
+                                kernel_window=self.KERNEL_WINDOW)
 
-        axes = np.array(fig.axes).reshape(3, 6)
+        axes = np.array(fig.axes).reshape(3, len(self.CONTRAST_LABELS) + 2)
         # Rows are the measures; columns are trace, one violin panel per
-        # contrast, kernel, recolored.
+        # contrast, kernel.
         for row, label in zip(axes, self.MEASURE_LABELS.values()):
             assert [ax.get_ylabel() for ax in row] == [
-                f'Δ {label}', label, label, label, f'{label} weight',
-                f'Δ {label}']
+                f'Δ {label}', label, label, label, f'{label} weight']
         assert [ax.get_title() for ax in axes[0, 1:4]] == list(
             self.CONTRAST_LABELS.values())
         # Each violin column draws its own contrast: the medians scale 1, 2, 3.
@@ -3132,8 +3129,7 @@ class TestStateNeural:
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(),
                                 self.MEASURE_LABELS, self.CONTRAST_LABELS,
                                 window=5,
-                                kernel_window=self.KERNEL_WINDOW,
-                                state_colors=self.STATE_COLORS)
+                                kernel_window=self.KERNEL_WINDOW)
 
         ax = fig.axes[4]
         kernels = [ln for ln in ax.lines if len(ln.get_ydata()) > 2]
@@ -3148,27 +3144,6 @@ class TestStateNeural:
         assert np.allclose([extent.y0, extent.y1], [0.25, 0.35])
         plt.close(fig)
 
-    def test_last_column_repeats_the_onset_traces_in_the_given_colors(self):
-        """Same data as column 1, drawn under the caller's state colors."""
-        from iblnm.vis import plot_state_neural
-
-        fig = plot_state_neural('ZFM-A SNc-DA', self._panels(),
-                                self.MEASURE_LABELS, self.CONTRAST_LABELS,
-                                window=5,
-                                kernel_window=self.KERNEL_WINDOW,
-                                state_colors=self.STATE_COLORS)
-
-        onset = [ln for ln in fig.axes[0].lines if len(ln.get_ydata()) > 2]
-        recolored = [ln for ln in fig.axes[5].lines if len(ln.get_ydata()) > 2]
-        assert len(recolored) == len(onset) == 2
-        for drawn, same in zip(recolored, onset):
-            assert np.allclose(drawn.get_ydata(), same.get_ydata())
-            assert np.allclose(drawn.get_xdata(), same.get_xdata())
-        assert [ln.get_color() for ln in recolored] == self.STATE_COLORS
-        assert not np.allclose(np.array([ln.get_color() for ln in onset]),
-                               np.array(self.STATE_COLORS))
-        plt.close(fig)
-
     def test_measure_with_no_trace_leaves_its_panel_blank(self):
         from iblnm.vis import plot_state_neural
         # A mouse that never switched state has no trace for any measure; its
@@ -3177,11 +3152,10 @@ class TestStateNeural:
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(traces=False),
                                 self.MEASURE_LABELS, self.CONTRAST_LABELS,
                                 window=5,
-                                kernel_window=self.KERNEL_WINDOW,
-                                state_colors=self.STATE_COLORS)
+                                kernel_window=self.KERNEL_WINDOW)
 
-        assert [ax.axison for ax in fig.axes] == [False, True, True, True, True,
-                                                  False] * 3
+        assert [ax.axison for ax in fig.axes] == [False, True, True, True,
+                                                  True] * 3
         plt.close(fig)
 
 

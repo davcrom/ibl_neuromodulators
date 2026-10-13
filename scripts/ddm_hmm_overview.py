@@ -12,7 +12,7 @@ behavioral figure per mouse to ``figures/ddm-hmm/{subject}_behavior.svg``, 3x2:
 6. The same around R->L block switches.
 
 It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
-3x6, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
+3x5, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
 
 1. The measure's change around entry into each state, one line per state.
 2-4. Per-state violins of each session's difference in that measure between
@@ -24,15 +24,17 @@ It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
    weight's standard error. The panels before it read against an assigned
    state; this one regresses on the posteriors themselves, so it stands
    whether or not a trial's state is crisp.
-6. Panel 1 again, its states colored by where they sit on the first principal
-   component of the pooled DDM parameters rather than by their within-mouse
-   order, so one mouse's panel can be read against another's.
 
-An across-mouse neural figure per target-NM cohort,
-``state_encoding_{target_NM}.svg``, plots each (mouse, DDM state)'s
-session-averaged mean response, side difference and contrast difference
-against the state's ``k`` in one block and ``a0`` in another, one row per
-window, one marker per mouse.
+Two across-mouse neural figures per target-NM cohort plot each (mouse, DDM
+state)'s session-averaged mean response, side difference and contrast
+difference, one row per window, one marker per mouse.
+``state_encoding_{target_NM}.svg`` plots them against the state's ``k``,
+``a0`` and bias strength ``|a0 − 0.5|``, one block each.
+``state_encoding_pca_{target_NM}.svg`` plots them against the state's PC1 and
+PC2 of ``B``, ``k`` and ``|a0 − 0.5|``, each centered within mouse, from one
+PCA over every fitted mouse; each block's label lists its loadings. Every
+panel carries Spearman's rho with a p-value from shuffling within mouse, since
+a mouse's states are not independent points.
 
 It also writes one across-mouse figure, ``ddm_param_scatter.svg``: a 3D scatter
 of every mouse's per-state ``B``, ``k`` and ``a0``, one point per (mouse, DDM
@@ -125,9 +127,6 @@ SPEARMAN_SEED = 0
 # outer lags of a wider kernel sit in neighbouring states.
 KERNEL_WINDOW = 3
 KERNEL_ALPHA = 1.0
-# Colormap of the states' position on the parameters' first principal
-# component, shared by every mouse's recolored panel.
-PARAM_COMPONENT_CMAP = plt.cm.viridis
 # What one measured row is, before the three measures are pivoted apart: one
 # fiber's response on one trial.
 MEASURE_KEYS = ['trial', 'target_NM', 'brain_region', 'hemisphere']
@@ -563,36 +562,6 @@ def state_encoding(frame: pd.DataFrame, differences: dict,
     return table.merge(params, on='state')
 
 
-def state_colors(params: pd.DataFrame) -> dict[tuple[str, int], tuple]:
-    """Color every mouse's states by where they sit on the parameters' PC1.
-
-    The component is taken over every mouse's states at once, on z-scored
-    ``log10 B``, ``log10 k`` and ``a0`` — the two rates are logged because both
-    span more than two orders of magnitude across states, which would otherwise
-    let a single extreme state define the axis. The color scale spans the
-    pooled scores, so the same color means the same position in every mouse's
-    panel.
-
-    Parameters
-    ----------
-    params : pandas.DataFrame
-        Every mouse's per-state rows, ``['mouse', 'state', *PARAM_LABELS]``,
-        concatenated from :func:`state_params`.
-
-    Returns
-    -------
-    dict of (str, int) to tuple
-        ``(mouse, state)`` -> RGBA.
-    """
-    scores = principal_component_scores(
-        np.column_stack([np.log10(params['B']), np.log10(params['k']),
-                         params['a0']]))[0][:, 0]
-    colors = PARAM_COMPONENT_CMAP(
-        plt.Normalize(scores.min(), scores.max())(scores))
-    return {(mouse, int(state)): tuple(color) for mouse, state, color
-            in zip(params['mouse'], params['state'], colors)}
-
-
 def param_components(params: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]]:
     """Place every mouse's states on the leading PCs of their DDM parameters.
 
@@ -711,9 +680,9 @@ def main(one=None, show: bool = False) -> None:
     params = pd.concat(params, ignore_index=True)
     _save(plot_state_param_scatter(params, PARAM_LABELS), 'ddm_param_scatter',
           keep_open=show)
-    # Every mouse's states on one scale, so the recolored neural panels can be
-    # read against each other. Built here because it needs every mouse's fit.
-    colors = state_colors(params)
+    # Every mouse's states on shared PC axes, so each cohort's PC figure reads
+    # against another's. Built here because it needs every mouse's fit.
+    params, pc_labels = param_components(params)
 
     # The responses analysis's scope: the target-NM and photometry-QC filters
     # the behavioral pass switches off, since the measures are read off the
@@ -732,15 +701,11 @@ def main(one=None, show: bool = False) -> None:
                            for session in sessions], ignore_index=True)
         panels = neural_panels(frame)
         targets = ', '.join(dict.fromkeys(frame['target_NM']))
-        # The traces stack the states ascending, which is the order the colors
-        # are read in.
-        states = sorted(frame['state'].unique().astype(int))
         _save(plot_state_neural(f'{subject} {targets}', panels,
                                 MEASURE_LABELS,
                                 {contrast: entry[-1] for contrast, entry
                                  in STATE_CONTRASTS.items()},
-                                SWITCH_WINDOW, KERNEL_WINDOW,
-                                [colors[(subject, state)] for state in states]),
+                                SWITCH_WINDOW, KERNEL_WINDOW),
               f'{subject}_neural')
         encoding.append(state_encoding(frame, panels['differences'],
                                        params[params['mouse'] == subject]))
@@ -748,14 +713,17 @@ def main(one=None, show: bool = False) -> None:
 
     cohorts = (pd.concat(encoding, ignore_index=True).groupby('target_NM')
                if encoding else [])
+    blocks = {'state_encoding': POPULATION_PARAMS, 'state_encoding_pca': pc_labels}
     for target_nm, cohort in cohorts:
-        _save(plot_state_encoding_population(
-                  cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
-                  POPULATION_PARAMS, TARGETNM_COLORS[target_nm],
-                  SPEARMAN_PERMUTATIONS, SPEARMAN_SEED),
-              f'state_encoding_{target_nm}')
+        for name, param_labels in blocks.items():
+            _save(plot_state_encoding_population(
+                      cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
+                      param_labels, TARGETNM_COLORS[target_nm],
+                      SPEARMAN_PERMUTATIONS, SPEARMAN_SEED),
+                  f'{name}_{target_nm}')
 
-    n_figures = len(by_subject) + len(measured_by_subject) + len(cohorts) + 1
+    n_figures = (len(by_subject) + len(measured_by_subject)
+                 + len(blocks) * len(cohorts) + 1)
     print(f"Wrote {n_figures} figures to {DDM_HMM_FIGURES_DIR}")
     if show:
         print("Close the parameter-scatter window to finish.")
