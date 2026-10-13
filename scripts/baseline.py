@@ -424,6 +424,47 @@ def block_switch_frame(ps) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def block_switch_traces(frame: pd.DataFrame,
+                        window: int = BLOCK_SWITCH_WINDOW) -> dict:
+    """``BLOCK_SWITCH_COLUMNS`` around switches into each biased block.
+
+    Per mouse, the windows around every switch into a contra-likely and into an
+    ipsi-likely block are averaged over the mouse's recordings
+    (:func:`iblnm.analysis.transition_traces`, raw values, switches found
+    within each recording); the per-mouse means are then averaged across the
+    target's mice, so a mouse counts once however many recordings it has. A
+    switch out of the unbiased first block counts as a switch into the block
+    it enters.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        :func:`block_switch_frame` rows, any number of sessions.
+    window : int
+        Half-window in trials around each switch.
+
+    Returns
+    -------
+    dict
+        ``{target_NM: {block_side: {'mean': arr, 'sem': arr}}}``, each ``arr``
+        of shape ``(2*window+1, len(BLOCK_SWITCH_COLUMNS))``, the SEM across
+        mice. A block side no mouse of the target switched into is absent.
+    """
+    indexers = analysis.switch_indexers('block_side', ['contra', 'ipsi'])
+    traces = {}
+    for target_nm, target in frame.groupby('target_NM', sort=False):
+        mouse_means = {}
+        for _, mouse in target.groupby('subject', sort=False):
+            for side, stats in analysis.transition_traces(
+                    mouse, BLOCK_SWITCH_COLUMNS, indexers, window,
+                    unit_col='recording').items():
+                mouse_means.setdefault(side, []).append(stats['mean'])
+        traces[target_nm] = {
+            side: analysis.transition_delta_stats(np.stack(means), None)
+            for side, means in mouse_means.items()}
+    return traces
+
+
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
 EFFECT_LABELS = {'ols': 'ΔR² (per-session, in-sample)',
                  'logit': 'deviance explained (per-session, in-sample)'}

@@ -225,6 +225,50 @@ class TestBlockSwitchFrame:
         assert frame['baseline'].notna().all()
 
 
+def _switch_recording(subject, recording, level, target_nm='VTA-DA'):
+    """Twenty trials of one recording switching into a contra-likely block at
+    trial 10, its baseline held at ``level``, every choice contra."""
+    return pd.DataFrame({
+        'subject': subject, 'target_NM': target_nm, 'recording': recording,
+        'trial': np.arange(20),
+        'block_side': ['unbiased'] * 10 + ['contra'] * 10,
+        'baseline': level, 'contra': 1.0, 'ipsi': 0.0})
+
+
+class TestBlockSwitchTraces:
+
+    def test_a_mouse_counts_once_however_many_recordings(self):
+        """Mouse A's three recordings sit at baseline 1, mouse B's one at 0:
+        the across-mouse mean is 0.5, not the recordings' 0.75, and its SEM
+        is that of two values."""
+        from scripts.baseline import block_switch_traces
+        frame = pd.concat(
+            [_switch_recording('A', f'a{i}', 1.0) for i in range(3)]
+            + [_switch_recording('B', 'b0', 0.0)], ignore_index=True)
+
+        traces = block_switch_traces(frame, window=2)
+
+        assert set(traces) == {'VTA-DA'}
+        assert set(traces['VTA-DA']) == {'contra'}
+        mean, sem = (traces['VTA-DA']['contra']['mean'],
+                     traces['VTA-DA']['contra']['sem'])
+        assert mean.shape == (5, 3)
+        np.testing.assert_allclose(mean[:, 0], 0.5)
+        np.testing.assert_allclose(sem[:, 0], 0.5)  # std([1, 0], ddof=1) / √2
+        np.testing.assert_allclose(mean[:, 1:], [[1.0, 0.0]] * 5)
+
+    def test_targets_are_kept_apart(self):
+        from scripts.baseline import block_switch_traces
+        frame = pd.concat([_switch_recording('A', 'a0', 1.0),
+                           _switch_recording('B', 'b0', 0.0, 'DR-5HT')],
+                          ignore_index=True)
+
+        traces = block_switch_traces(frame, window=2)
+
+        np.testing.assert_allclose(traces['VTA-DA']['contra']['mean'][:, 0], 1)
+        np.testing.assert_allclose(traces['DR-5HT']['contra']['mean'][:, 0], 0)
+
+
 class TestPlotTargetFigures:
 
     def test_each_target_figure_receives_its_four_labels(self, tmp_path):
