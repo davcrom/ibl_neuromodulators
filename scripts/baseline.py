@@ -1,31 +1,37 @@
-"""Session-swap permutation tests of pre-stimulus baseline coding.
+"""Causal models of behavior on pre- and early post-stimulus activity.
 
-Tests whether a recording's within-session baseline fluctuations carry
-information about behaviour. Each --model is one independent analysis; run them
-as separate processes to parallelize.
+Asks whether a recording's activity predicts behavior on the same trial beyond
+what the task sets: each --outcome is regressed, per recording, on the
+pre-stimulus ``baseline`` and the early ``stimulus_slope`` with the contrast,
+the block side and the quiescence period held as controls. Two models per
+outcome, ``config.CAUSAL_DROPPED_TERMS``: ``baseline`` on every selected trial,
+and ``joint`` on the trials with no movement inside the slope's window. Each
+label is scored against a cross-session swap null drawn from other mice
+recording the same target.
+
+Each --outcome is one independent analysis, written to its own file,
+``results/baseline/causal_persession_{outcome}.parquet``, so outcomes run as
+separate processes in parallel without contending for one file. Its rows carry
+an ``outcome`` column, so the four files concatenate into one table.
 
 Usage:
-    python scripts/baseline.py --model performance              # plot from saved parquet
-    python scripts/baseline.py --model performance --reprocess  # rerun ~10h test, then plot
+    python scripts/baseline.py --outcome choice              # read saved fits
+    python scripts/baseline.py --outcome choice --reprocess  # refit, then save
 """
 import argparse
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import statsmodels.formula.api as smf
-from tqdm import tqdm
 
-from iblnm.config import (SESSIONS_FPATH, SESSION_SCHEMA, PROJECT_ROOT,
-                          FIGURE_DPI, STIM_ONSET_EVENT)
+from iblnm import analysis, task
+from iblnm.config import (CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
+                          CAUSAL_STIMULUS_WINDOW, MIN_TRIALS_PERSESSION,
+                          OLS_PERSESSION_COLUMNS, PERSESSION_PVAL_SEED,
+                          RESPONSES, RESULTS_DIR, SESSIONS_FPATH,
+                          SESSIONS_H5_DIR, STIM_ONSET_EVENT, zscore)
+from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
+                        response_column)
 from iblnm.io import _get_default_connection
-from iblnm.util import enforce_schema
-from iblnm.data import PhotometrySession, PhotometrySessionGroup
-from iblnm import analysis
-from iblnm.vis import (plot_baseline_propsig, plot_baseline_r2,
-                       plot_baseline_slope, plot_baseline_schematic,
-                       plot_baseline_tercile_curves,
-                       plot_baseline_tercile_difference)
 
 from iblphotometry import processing
 
@@ -35,6 +41,8 @@ from iblphotometry import processing
 # derived in code.
 EXAMPLE_EID = '26d93d1d-97f1-40f0-b84c-28229135f6fa'
 
+# Unused: kept as a reminder to consider a gentler low-pass bleach correction
+# than the stored preprocessing applies.
 PIPELINE = [
         dict(
             function=processing.lowpass_bleachcorrect,
@@ -73,169 +81,272 @@ PIPELINE = [
         ),
     ]
 
-def prepare_session(ps):
-    assert len(ps.brain_region) == 1
-    # load_trials only fetches, so the stored table is read off the H5 instead;
-    # load_photometry then reads the preprocessed signal or rebuilds it.
-    ps.load_h5(groups=['trials'])
-    ps.load_photometry()
-    ps.trials = ps.trials[
-        (ps.trials['choice'] != 0)
-        & ((ps.trials['firstMovement_times']
-            - ps.trials[STIM_ONSET_EVENT]) >= 0.05)
-        ].copy()
-    ps.trials['rt'] = ps.trials['feedback_times'] - ps.trials[STIM_ONSET_EVENT]
-    ps.trials['log_rt'] = ps.trials['rt'].apply(lambda x: np.log(x) if x > 0 else np.nan)
-    ps.correct = ps.trials['feedbackType'].apply(lambda x: 1 if x > 0 else 0).to_numpy()
-    ps.log_rt = ps.trials['log_rt'].to_numpy()
-    ps.contrast = ps.trials['contrast'].to_numpy()
-    # Signed contrast (percent, negative = left) for the tercile curves. Read
-    # straight from the H5 trials frame (the loader stores it precomputed;
-    # contrastLeft/contrastRight are not persisted) so it stays aligned with
-    # ps.baseline and the per-trial outcome selectors after the trial filter.
-    ps.signed_contrast = ps.trials['signed_contrast'].to_numpy()
-    responses = ps.extract_responses(
-        ps.photometry['GCaMP_preprocessed'],
-        events=[STIM_ONSET_EVENT], window=[-0.4, -0.1],
-    )
-    baseline = responses[ps.brain_region[0]].sel(
-        event=STIM_ONSET_EVENT).mean(axis=1).to_numpy()
-    # z-score within session so the slope is comparable across recordings and
-    # the donor-swap null injects no cross-session scale differences
-    ps.baseline = (baseline - np.nanmean(baseline)) / np.nanstd(baseline)
-    return ps
 
-def linear_regression(outcome, contrast, baseline):
-    """OLS fit of a behavioral outcome on baseline, controlling for contrast.
+# The activity predictors, measured per recording off the stored stimulus-onset
+# cut; the columns a donor swaps in for the focal recording's own.
+ACTIVITY_COLUMNS = ['baseline', 'stimulus_slope']
 
-    Serves both models: continuous ``log_rt`` and the binary ``correct`` as a
-    linear probability model (LPM). OLS on a 0/1 outcome is used deliberately —
-    the permutation null supplies inference, so the logit link buys nothing,
-    and OLS cannot fail to converge under the perfect separation a ceiling
-    (all-correct) contrast level induces in a logistic fit.
+# config.CAUSAL_OUTCOMES engine name -> the substitutable model family fitted.
+ENGINES = {'ols': analysis.SubstitutableOLS,
+           'logit': analysis.SubstitutableLogit}
 
-    Contrast enters as a categorical covariate ``C(contrast)`` so the baseline
-    term measures deviation in the outcome beyond what the trial's visual
-    contrast predicts. ``r2`` is baseline's incremental R^2 over the
-    contrast-only model (full minus contrast-only), isolating baseline's unique
-    contribution.
+# The per-recording table: the response models' columns, with the outcome and
+# the model naming the cell within the recording where they name the event.
+_EVENT_POSITION = OLS_PERSESSION_COLUMNS.index('event')
+CAUSAL_PERSESSION_COLUMNS = (OLS_PERSESSION_COLUMNS[:_EVENT_POSITION]
+                             + ['outcome', 'model']
+                             + OLS_PERSESSION_COLUMNS[_EVENT_POSITION + 1:])
+
+
+def _model_criteria(min_reaction_time: float,
+                    activity: list[str]) -> dict:
+    """One model's `filter_trials` criteria, its outcome not yet named.
+
+    Go trials whose reaction and response times are positive, so both have a
+    log, and that carry every control and the model's activity predictors.
     """
-    data = pd.DataFrame(
-        {'outcome': outcome, 'contrast': contrast, 'baseline': baseline}
-        ).dropna()
-    reduced = smf.ols('outcome ~ C(contrast)', data=data).fit()
-    full = smf.ols('outcome ~ C(contrast) + baseline', data=data).fit()
-    return {'slope': full.params['baseline'], 'r2': full.rsquared - reduced.rsquared}
+    return {
+        'exclude_nogo': True,
+        'complete': ['contrast', 'signed_contrast', 'stim_side',
+                     'probabilityLeft', 'quiescencePeriod', *activity],
+        'bounds': {'reaction_time': ('>', min_reaction_time),
+                   'response_time': ('>', 0)},
+    }
 
 
-# Each model is one independent permutation analysis; run them as separate
-# processes (one per --model) to parallelize. Maps the selector to its
-# (statistic function, fixed regressor, output filename).
-MODELS = {
-    'performance': (linear_regression, ['correct', 'contrast'], 'performance.pqt'),
-    'reaction_time': (linear_regression, ['log_rt', 'contrast'], 'reaction_time.pqt'),
+# Model -> its trial criteria. The joint model reads the slope over
+# CAUSAL_STIMULUS_WINDOW, so it keeps only the trials with no movement before
+# that window ends; the baseline model is not charged those trials.
+CAUSAL_TRIAL_CRITERIA = {
+    'baseline': _model_criteria(0, ['baseline']),
+    'joint': _model_criteria(CAUSAL_STIMULUS_WINDOW[1], ACTIVITY_COLUMNS),
 }
 
-# Per-model per-trial outcome for the tercile behavioral curves (analysis choice,
-# so it lives in the script). ``performance`` -> rightward-choice indicator
-# (IBL choice == -1 = chose right); ``reaction_time`` -> log reaction time.
-TERCILE_OUTCOME = {
-    'performance': lambda ps: (ps.trials['choice'] == -1).to_numpy(),
-    'reaction_time': lambda ps: ps.log_rt,
+
+def measure_activity(ps) -> pd.DataFrame:
+    """Every recording's activity predictors, one row per region x trial.
+
+    ``baseline`` is the mean over the ``baseline`` response window, not
+    baseline-corrected, z-scored within the recording; ``stimulus_slope`` the
+    least-squares slope over ``CAUSAL_STIMULUS_WINDOW``, not baseline-corrected
+    either. Both read the stored cut at ``STIM_ONSET_EVENT``, unmasked.
+    Loads the trials, their timings and the responses on the way.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Indexed by (``brain_region``, ``trial``), columns
+        ``ACTIVITY_COLUMNS``.
+    """
+    ps.load_trials()
+    ps.extract_trial_timings()
+    ps.load_responses('photometry')
+    measures = {}
+    for name, window, reduction in (
+            ('baseline', RESPONSES['baseline']['window'],
+             analysis.compute_response_magnitude),
+            ('stimulus_slope', CAUSAL_STIMULUS_WINDOW,
+             analysis.compute_response_slope)):
+        magnitudes = ps.extract_response_magnitudes(
+            window, [], False, events=[STIM_ONSET_EVENT], reduction=reduction)
+        measures[name] = magnitudes.set_index(['brain_region',
+                                               'trial'])['response']
+    activity = pd.DataFrame(measures)
+    activity['baseline'] = activity.groupby(level='brain_region')[
+        'baseline'].transform(zscore)
+    return activity
+
+
+def select_recording(ps, activity: pd.DataFrame, region: str) -> None:
+    """Put one recording's activity predictors on the trials table.
+
+    The formulas name ``baseline`` and ``stimulus_slope`` whichever fiber is
+    fitted, so each recording's values are written under those names in turn,
+    replacing the last one's. The mask is cleared first, so they land on the
+    whole table.
+    """
+    ps.filter_trials()
+    ps.trials = ps.trials.drop(columns=ACTIVITY_COLUMNS, errors='ignore')
+    ps.add_trial_columns(activity.loc[region])
+
+
+def _relative_trials(ps, region: str) -> pd.DataFrame:
+    """The masked trials with sides and contrast relative to ``region``'s
+    hemisphere (:func:`iblnm.task.add_relative_contrast`)."""
+    hemisphere = dict(zip(ps.brain_region, ps.hemisphere))[region]
+    return task.add_relative_contrast(ps.trials.assign(hemisphere=hemisphere))
+
+
+# Outcome dependent column (config.CAUSAL_OUTCOMES) -> its per-trial values,
+# from the hemisphere-relative trials. Reaction and response time end at the
+# first movement and at the choice, never at feedback. A trial with no
+# outcome scores NaN, so the completeness criterion drops it.
+OUTCOME_VALUES = {
+    'log_reaction_time': lambda trials: np.log(
+        trials['reaction_time'].where(trials['reaction_time'] > 0)),
+    'log_response_time': lambda trials: np.log(
+        trials['response_time'].where(trials['response_time'] > 0)),
+    'accuracy': lambda trials: (trials['feedbackType'] == 1).astype(float)
+    .where(trials['feedbackType'].notna()),
+    'choice': lambda trials: (trials['choice_side'] == 'contra').astype(float)
+    .where(trials['choice'].isin([-1, 1])),
 }
+
+
+def outcome_values(ps, region: str, dependent: str) -> pd.Series:
+    """One recording's outcome per trial, indexed by ``trial``.
+
+    Per recording because ``choice`` is the contralateral choice, and which
+    side is contralateral depends on the fiber's hemisphere.
+    """
+    trials = _relative_trials(ps, region)
+    return OUTCOME_VALUES[dependent](trials).set_axis(trials['trial'])
+
+
+def _coded_frame(ps, region: str) -> pd.DataFrame:
+    """The masked trials coded relative to ``region``'s hemisphere."""
+    return PhotometrySession.code_predictors(_relative_trials(ps, region))
+
+
+def prepare_donor(ps) -> dict[str, list[DonorFrame]]:
+    """First pass: one session's contribution to each model's swap null.
+
+    :func:`fit_session`'s measurement, then per recording and per model the
+    coded frame under that model's trial criteria. No outcome is required:
+    a donor contributes its activity columns and their trial order, never its
+    behavior. Each frame names its fiber and that fiber's target, so the pool
+    is keyed per recording and ``same_target`` admits a donor by the
+    population it recorded.
+
+    Returns
+    -------
+    dict[str, list[DonorFrame]]
+        ``CAUSAL_TRIAL_CRITERIA`` model -> one frame per recording, in
+        ``ps.brain_region`` order, for
+        :meth:`PhotometrySessionGroup.collect_donor_frames`.
+    """
+    activity = measure_activity(ps)
+    targets = dict(zip(ps.brain_region, ps.target_NM))
+    donors = {model: [] for model in CAUSAL_TRIAL_CRITERIA}
+    for region in activity.index.unique('brain_region'):
+        select_recording(ps, activity, region)
+        for model, criteria in CAUSAL_TRIAL_CRITERIA.items():
+            ps.filter_trials(**criteria)
+            donors[model].append(DonorFrame(
+                ps.eid, ps.subject, (targets[region],),
+                _coded_frame(ps, region), region))
+    return donors
+
+
+def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
+    """Second pass: fit one session's causal models of one outcome.
+
+    Per recording, the activity predictors and the outcome go onto the trials
+    table, then per model the trials are masked to that model's criteria with
+    the outcome required present, and the model's drop-one table is fitted
+    through :meth:`PhotometrySession.fit_region_responses` with the outcome's
+    engine. Only the activity columns are swapped, so ``baseline:C(contrast)``
+    is nulled by the donor's baseline against the focal contrast, the focal
+    ``baseline`` main effect kept. A recording-model the mask leaves under
+    ``MIN_TRIALS_PERSESSION`` trials contributes nothing.
+
+    Parameters
+    ----------
+    ps : PhotometrySession
+        The session to fit.
+    outcome : str
+        A ``config.CAUSAL_OUTCOMES`` key.
+    donors : dict
+        Model -> that model's donor pool, keyed by (eid, region)
+        (:func:`prepare_donor`). A model absent from it is fitted unscored.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``CAUSAL_PERSESSION_COLUMNS``, one row per recording x model x label.
+    """
+    dependent, engine, family = CAUSAL_OUTCOMES[outcome]
+    activity = measure_activity(ps)
+    targets = dict(zip(ps.brain_region, ps.target_NM))
+    rng = np.random.default_rng(PERSESSION_PVAL_SEED)
+    fits = []
+    for region in activity.index.unique('brain_region'):
+        # `same_target` compares a donor with the whole session's targets, so
+        # a session recording two populations would admit the other fiber's
+        # donors too; the pool is narrowed to this fiber's target first.
+        pools = {model: {key: donor for key, donor in pool.items()
+                         if targets[region] in donor.target_NM}
+                 for model, pool in donors.items()}
+        select_recording(ps, activity, region)
+        column = response_column(region, dependent)
+        ps.add_trial_columns(outcome_values(ps, region, dependent)
+                             .rename(column))
+        for model, dropped_terms in CAUSAL_DROPPED_TERMS[family].items():
+            criteria = CAUSAL_TRIAL_CRITERIA[model]
+            ps.filter_trials(**{**criteria,
+                                'complete': [*criteria['complete'], column]})
+            if len(ps.trials) < MIN_TRIALS_PERSESSION:
+                continue
+            fits.append(ps.fit_region_responses(
+                region, column, {'outcome': outcome, 'model': model},
+                dropped_terms, pools.get(model, {}), engine=ENGINES[engine],
+                swapped=ACTIVITY_COLUMNS, columns=CAUSAL_PERSESSION_COLUMNS,
+                donor_scope='same_target', rng=rng))
+    return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame(
+        columns=CAUSAL_PERSESSION_COLUMNS)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', choices=MODELS, required=True,
-                        help='which baseline analysis to run')
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--outcome', choices=list(CAUSAL_OUTCOMES),
+                        required=True,
+                        help='the behavioral outcome to model, a '
+                             'config.CAUSAL_OUTCOMES key')
     parser.add_argument('--reprocess', action='store_true',
-                        help='rerun the ~10h permutation test and overwrite the '
-                             'saved parquet; default re-plots from the saved '
-                             'parquet')
+                        help='refit every recording and overwrite the saved '
+                             'parquet; default reads the saved parquet')
     return parser.parse_args(argv)
 
 
 if __name__ == '__main__':
     args = parse_args()
-    model_fn, fixed_var, fname = MODELS[args.model]
-    out_dir = Path('results/baseline')
+    fits_path = (RESULTS_DIR / 'baseline'
+                 / f'causal_persession_{args.outcome}.parquet')
 
     one = _get_default_connection()
     group = PhotometrySessionGroup.from_catalog(
-        pd.read_parquet(SESSIONS_FPATH), one=one)
-    group.filter_sessions(
-        session_types=('biased', 'ephys',)
-    )
-    _ = group.deduplicate()
+        pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
+    group.filter_sessions(session_types=('biased', 'ephys'))
+    group.deduplicate()
+    print(f"Recordings: {len(group.recordings)}, "
+          f"mice: {group.recordings['subject'].nunique()}")
 
     if args.reprocess:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        results = group.session_permutation_test(
-            prepare_session,
-            model_fn,
-            fixed_var=fixed_var,
-            swapped_var=['baseline'],
-            statistic_key='r2',
-            alternative='greater',
-            n_iter=1000,
-            # ~ eids_to_process=pd.read_csv('eids4parallel.csv').iloc[:10, 0].to_list()
-            )
-        results.to_parquet(out_dir / fname)
+        # Pass 1: each model's donor pool, one frame per recording, held in
+        # memory. Both passes run at `workers=1`: `process` pickles its kwargs
+        # once per session, so a parallel pass would serialize the whole pool
+        # once for every session in it.
+        print("Preparing donor frames...")
+        prepared = group.process(prepare_donor)
+        donors = {model: group.collect_donor_frames(
+                      [None if frames is None else frames[model]
+                       for frames in prepared])
+                  for model in CAUSAL_TRIAL_CRITERIA}
+        print(f"Fitting {args.outcome} models...")
+        fits = group.collect_fits(
+            group.process(fit_session, outcome=args.outcome, donors=donors),
+            columns=CAUSAL_PERSESSION_COLUMNS)
+        fits_path.parent.mkdir(parents=True, exist_ok=True)
+        fits.to_parquet(fits_path, index=False)
+        print(f"Saved per-recording fits to {fits_path}")
     else:
-        results = pd.read_parquet(out_dir / fname)
+        if not fits_path.exists():
+            print(f"Error: {fits_path} not found. Run `python scripts/"
+                  f"baseline.py --outcome {args.outcome} --reprocess` first.")
+            raise SystemExit(1)
+        fits = group.filter_to_recordings(pd.read_parquet(fits_path))
 
-    fig_dir = PROJECT_ROOT / 'figures/baseline'
-    fig_dir.mkdir(parents=True, exist_ok=True)
-    propsig_fig = plot_baseline_propsig(results)
-    propsig_fig.savefig(fig_dir / f'{args.model}_propsig.svg',
-                        dpi=FIGURE_DPI, bbox_inches='tight')
-    r2_fig = plot_baseline_r2(results)
-    r2_fig.savefig(fig_dir / f'{args.model}_r2.svg',
-                   dpi=FIGURE_DPI, bbox_inches='tight')
-    slope_fig = plot_baseline_slope(results)
-    slope_fig.savefig(fig_dir / f'{args.model}_slope.svg',
-                      dpi=FIGURE_DPI, bbox_inches='tight')
-
-    # Tercile behavioral curves: reload the significant recordings through the
-    # group object, split each session's behavior into low/high baseline
-    # terciles per signed-contrast level, and aggregate across sessions by target.
-    #
-    # Match significance at the recording level (eid, brain_region), not by eid:
-    # a catalog session may list filled/fixed brain regions absent from its H5,
-    # and multi-region sessions have only some recordings significant. Build a
-    # fresh PhotometrySession per recording (as session_permutation_test does) so
-    # the brain region comes from the catalog recordings row, not a stale
-    # per-eid cache -- ps.brain_region[0] then keys the correct H5 response.
-    sig = results[results['p_value'] <= 0.05]
-    sig_recordings = set(zip(sig['eid'], sig['brain_region']))
-    outcome_selector = TERCILE_OUTCOME[args.model]
-    recordings = group.recordings[
-        [(e, r) in sig_recordings
-         for e, r in zip(group.recordings['eid'], group.recordings['brain_region'])]
-    ]
-    curves_by_target = {}
-    for _, rec in tqdm(recordings.iterrows(), total=len(recordings),
-                       desc='Tercile curves'):
-        ps = prepare_session(PhotometrySession(rec, one=one))
-        curve = analysis.tercile_split_curves(
-            ps.baseline, ps.signed_contrast, outcome_selector(ps), min_count=5)
-        curves_by_target.setdefault(rec['target_NM'], []).append(curve)
-    tercile_fig = plot_baseline_tercile_curves(curves_by_target, model=args.model)
-    tercile_fig.savefig(fig_dir / f'{args.model}_tercile.svg',
-                        dpi=FIGURE_DPI, bbox_inches='tight')
-    diff_fig = plot_baseline_tercile_difference(curves_by_target, model=args.model)
-    diff_fig.savefig(fig_dir / f'{args.model}_tercile_diff.svg',
-                     dpi=FIGURE_DPI, bbox_inches='tight')
-
-    # Schematic intro figure: recompute the example session from the ONE cache
-    # (the H5 preprocessing differs from PIPELINE) and draw its modelled traces,
-    # scatter, and the permutation cartoon. fixed_var[0] names the behavior
-    # attribute prepare_session sets ('correct' or 'log_rt').
-    sessions = enforce_schema(pd.read_parquet(SESSIONS_FPATH), SESSION_SCHEMA)
-    row = sessions[sessions['eid'] == EXAMPLE_EID].iloc[0]
-    ps = prepare_session(PhotometrySession(row, one=one))
-    schematic_fig = plot_baseline_schematic(
-        ps.baseline, getattr(ps, fixed_var[0]), args.model)
-    schematic_fig.savefig(fig_dir / f'{args.model}_schematic.svg',
-                          dpi=FIGURE_DPI, bbox_inches='tight')
+    print(fits.groupby(['target_NM', 'model', 'predictor'])['delta_r2']
+          .describe()[['count', 'mean', '50%']].to_string())
