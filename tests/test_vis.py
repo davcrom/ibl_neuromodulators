@@ -1337,6 +1337,32 @@ class TestPlotOlsDroponeTargetViolin:
                 (0.1 * (i + 1), 0.1 * (i + 1) + 0.04))
         plt.close(fig)
 
+    def test_columns_from_caller_named_field(self):
+        """Columns taken from ``outcome`` on a frame with no ``event``: one
+        panel column per outcome present, in the caller's order, each reading
+        its own outcome's table rows for the pooled marker."""
+        from iblnm.vis import plot_ols_dropone_target_violin
+        terms = ['baseline', 'stimulus_slope']
+        outcomes = ['choice', 'accuracy']
+        df = pd.concat([self._df(terms).drop(columns='event').assign(
+            outcome=outcome) for outcome in outcomes])
+        table = pd.concat([
+            self._table(terms).drop(columns='event').assign(
+                outcome=outcome, delta_r2=lambda t, k=k: t['delta_r2'] + k)
+            for k, outcome in enumerate(outcomes)])
+
+        fig = plot_ols_dropone_target_violin(
+            df, 't', 'VTA-DA', terms, table, column_col='outcome',
+            column_order=lambda values: sorted(values, reverse=True))
+
+        assert [ax.get_title() for ax in fig.axes] == outcomes
+        for k, ax in enumerate(fig.axes):
+            pooled = [np.asarray(m.get_offsets())[0, 1]
+                      for m in self._marks(ax, 'pooled')]
+            assert pooled == pytest.approx(
+                [0.1 * (i + 1) + 0.02 + k for i in range(len(terms))])
+        plt.close(fig)
+
 
 # =============================================================================
 # plot_within_target_similarity Tests

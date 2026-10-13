@@ -3099,13 +3099,15 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color):
 
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                             group_col='target_NM', group_order=None,
-                            select=None, pvalues=None,
+                            select=None, pvalues=None, column_col='event',
+                            column_order=_sort_events,
                             alpha=PERSESSION_SIGNIFICANCE_ALPHA):
-    """Pooled-violin grid: ``rows`` by event columns, sharing one y-axis.
+    """Pooled-violin grid: ``rows`` by ``column_col`` columns, one y-axis.
 
     Shared layout for the per-session figures that pool subjects into one
-    violin per x-slot. Each entry of ``rows`` is one grid row; columns are
-    events (``_sort_events`` order). Within a panel each ``group_col`` value —
+    violin per x-slot. Each entry of ``rows`` is one grid row; columns are the
+    ``column_col`` values present — events by default — in ``column_order``.
+    Within a panel each ``group_col`` value —
     target-NM by default, drop-one label for a figure fixed to one target —
     occupies one x-slot, drawn as a violin of the pooled per-recording values
     across all its subjects. A violin is faced in the ``TARGETNM_COLORS`` entry
@@ -3118,8 +3120,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     Parameters
     ----------
     df : pd.DataFrame
-        Long-form per-session fits: ``target_NM``, ``event``, ``subject``,
-        ``predictor``, and the value columns named in ``rows``.
+        Long-form per-session fits: ``target_NM``, ``column_col``,
+        ``subject``, ``predictor``, and the value columns named in ``rows``.
     title : str
         Figure suptitle.
     rows : list[tuple[str, str, str | None]]
@@ -3141,9 +3143,14 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         e.g. ``{'target_NM': 'VTA-DA'}`` fixes a figure grouped by predictor to
         one target's sessions. ``None`` plots every row.
     pvalues : pd.DataFrame or None
-        The per-target table (``data.RESPONSE_OLS_PVAL_COLUMNS``), keyed on
-        ``target_NM``, ``event`` and ``predictor``. ``None`` draws violins
-        alone.
+        The per-target table (``data.assemble_pvalue_table``), keyed on
+        ``target_NM``, ``column_col`` and ``predictor``. ``None`` draws
+        violins alone.
+    column_col : str
+        Column the panel columns are taken from, one per value present.
+    column_order : callable
+        Takes the ``column_col`` values present and returns them in plot
+        order.
     alpha : float
         False-discovery-rate threshold; a pooled marker keeps its color when
         its row's ``q_value < alpha``.
@@ -3155,8 +3162,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     if select:
         df = _rows_matching(df, select)
     has_data = len(df) > 0
-    events = _sort_events(df['event'].unique()) if has_data else []
-    n_rows, n_cols = len(rows), max(len(events), 1)
+    columns = column_order(df[column_col].unique()) if has_data else []
+    n_rows, n_cols = len(rows), max(len(columns), 1)
 
     if not has_data:
         fig, _ = plt.subplots(n_rows, n_cols, squeeze=False,
@@ -3172,14 +3179,14 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         layout='constrained',
         figsize=(1.2 * len(group_order) * n_cols + 1, 2.0 * n_rows + 1))
 
-    for c, event in enumerate(events):
-        df_event = df[df['event'] == event]
+    for c, column in enumerate(columns):
+        df_column = df[df[column_col] == column]
         for r, (label, value_col, predictor) in enumerate(rows):
             ax = axes[r, c]
             # Grouped by predictor, each violin reads its own label's rows
             # rather than the row's predictor.
-            df_cell = (df_event if group_col == 'predictor'
-                       else df_event[df_event['predictor'] == predictor])
+            df_cell = (df_column if group_col == 'predictor'
+                       else df_column[df_column['predictor'] == predictor])
             for slot, group in enumerate(group_order):
                 group_rows = df_cell[df_cell[group_col] == group]
                 if not len(group_rows):
@@ -3191,7 +3198,7 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                 if pvalues is None:
                     continue
                 summary = _rows_matching(
-                    pvalues, {'event': event, 'target_NM': target_nm,
+                    pvalues, {column_col: column, 'target_NM': target_nm,
                               'predictor': group if group_col == 'predictor'
                               else predictor})
                 if len(summary):
@@ -3203,7 +3210,7 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                                       alpha))
             ax.axhline(0, ls='--', color='gray', lw=0.5)
             if r == 0:
-                ax.set_title(event)
+                ax.set_title(column)
             if c == 0:
                 ax.set_ylabel(label, fontsize=TICKFONTSIZE)
             if ylim is not None:
@@ -3217,7 +3224,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
 
 
 def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
-                                   ylim=None,
+                                   ylim=None, select=None, column_col='event',
+                                   column_order=_sort_events,
                                    alpha=PERSESSION_SIGNIFICANCE_ALPHA):
     """Per-session drop-one ΔR² for one target-NM — drop-one labels along x.
 
@@ -3240,18 +3248,28 @@ def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
         Drop-one labels, one x slot each, in plot order — a
         ``DROPONE_TERM_CLASSES`` entry.
     target_pvalues : pd.DataFrame
-        The per-target table (``data.RESPONSE_OLS_PVAL_COLUMNS``). A label with
-        no row draws its violin alone.
+        The per-target table (``data.assemble_pvalue_table``), keyed on
+        ``target_NM``, ``column_col`` and ``predictor``. A label with no row
+        draws its violin alone.
     ylim : tuple[float, float] or None
         Shared y-axis range. ``None`` autoscales to this target's data.
+    select : dict[str, str] or None
+        Column -> value every plotted row must equal. ``None`` selects
+        ``{'target_NM': target_nm}``.
+    column_col : str
+        Column the panel columns are taken from, one per value present.
+    column_order : callable
+        Takes the ``column_col`` values present and returns them in plot
+        order.
     alpha : float
         False-discovery-rate threshold on ``q_value``.
     """
     rows, supylabel = _dropone_rows(target_nm)
-    return _persession_target_grid(df, title, rows, supylabel, ylim=ylim,
-                                   group_col='predictor', group_order=terms,
-                                   select={'target_NM': target_nm},
-                                   pvalues=target_pvalues, alpha=alpha)
+    return _persession_target_grid(
+        df, title, rows, supylabel, ylim=ylim, group_col='predictor',
+        group_order=terms, select=select or {'target_NM': target_nm},
+        pvalues=target_pvalues, column_col=column_col,
+        column_order=column_order, alpha=alpha)
 
 
 def plot_ols_total_r2_violin(df, title):
