@@ -20,7 +20,7 @@ from iblnm.config import (
     TARGETNM_COLORS, TARGETNMS_TO_ANALYZE,
     TICKFONTSIZE, LABELFONTSIZE,
 )
-from iblnm.analysis import raised_cosine_basis
+from iblnm.analysis import grouped_permutation_spearman, raised_cosine_basis
 from iblnm.util import get_contrast_coding
 
 
@@ -4243,6 +4243,8 @@ def plot_state_encoding_population(
     quantity_labels: Mapping[str, str],
     param_labels: Mapping[str, str],
     color: str,
+    n_permutations: int = 1000,
+    seed: int = 0,
 ) -> plt.Figure:
     """One cohort's per-state neural values against its DDM parameters.
 
@@ -4251,7 +4253,10 @@ def plot_state_encoding_population(
     column per ``quantity_labels`` entry, each plotted against that parameter.
     Each point is one (mouse, state), in the cohort ``color``, with one marker
     per mouse. State labels are unaligned across mice, so the parameter on x
-    is what places a state, not its label.
+    is what places a state, not its label. Each panel is annotated top-left
+    with Spearman's rho and a p-value from shuffling values within mouse
+    (``analysis.grouped_permutation_spearman``), or ``ρ=n/a (n<3)`` when it
+    holds fewer than 3 finite points; the points are drawn either way.
 
     Parameters
     ----------
@@ -4265,6 +4270,10 @@ def plot_state_encoding_population(
         Key -> plain-English name, each in row, column and block order.
     color : str
         The cohort's color.
+    n_permutations : int
+        Within-mouse shuffles in each panel's Spearman null.
+    seed : int
+        Seed of every panel's shuffles, so the p-values are reproducible.
 
     Returns
     -------
@@ -4289,6 +4298,13 @@ def plot_state_encoding_population(
                     ax.scatter(points[param], points['value'], s=16,
                                marker=markers[mouse], color=color,
                                alpha=POINT_ALPHA)
+                rho, p = grouped_permutation_spearman(
+                    cell[param], cell['value'], cell['mouse'],
+                    n_permutations, seed)
+                ax.annotate('ρ=n/a (n<3)' if np.isnan(rho)
+                            else f'ρ={rho:.2f} p={p:.3f}',
+                            (0.05, 0.95), xycoords='axes fraction',
+                            ha='left', va='top', fontsize=6)
                 ax.axhline(0, color='gray', linestyle='--', alpha=0.5)
                 ax.set_title(quantity_label, fontsize=9)
                 ax.set_xlabel(param_label, fontsize=8)

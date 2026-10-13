@@ -3206,11 +3206,45 @@ class TestStateEncodingPopulation:
                                  'value': 10 * offset + k})
         return pd.DataFrame(rows)
 
-    def _figure(self):
+    def _monotone_table(self):
+        # Three states per mouse, value rising with k in every panel.
+        rows = []
+        for mouse, shift in [('M1', 0.0), ('M2', 10.0)]:
+            for state, k in enumerate([1.0, 2.0, 3.0]):
+                for measure in self.MEASURE_LABELS:
+                    for quantity in self.QUANTITY_LABELS:
+                        rows.append({'mouse': mouse, 'target_NM': 'VTA-DA',
+                                     'state': state, 'measure': measure,
+                                     'quantity': quantity, 'k': k + shift,
+                                     'a0': 0.1 * k, 'value': 2 * (k + shift)})
+        return pd.DataFrame(rows)
+
+    def _figure(self, table=None):
         from iblnm.vis import plot_state_encoding_population
         return plot_state_encoding_population(
-            self._table(), 'VTA-DA', self.MEASURE_LABELS, self.QUANTITY_LABELS,
-            self.PARAM_LABELS, self.COLOR)
+            self._table() if table is None else table, 'VTA-DA',
+            self.MEASURE_LABELS, self.QUANTITY_LABELS, self.PARAM_LABELS,
+            self.COLOR, n_permutations=50, seed=0)
+
+    @staticmethod
+    def _annotation(ax):
+        return ax.texts[0].get_text()
+
+    def test_panel_annotated_with_spearman_rho_and_p(self):
+        fig = self._figure(self._monotone_table())
+
+        ax = fig.subfigs[0].axes[0]  # k block, baseline, mean response
+        assert self._annotation(ax).startswith('ρ=1.00 p=')
+        plt.close(fig)
+
+    def test_panel_with_fewer_than_three_points_reads_na_and_keeps_points(self):
+        fig = self._figure()
+
+        for block in fig.subfigs:
+            for ax in block.axes:
+                assert self._annotation(ax) == 'ρ=n/a (n<3)'
+                assert sum(len(c.get_offsets()) for c in ax.collections) == 2
+        plt.close(fig)
 
     def test_one_block_per_parameter_each_plotting_every_quantity(self):
         fig = self._figure()

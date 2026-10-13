@@ -112,6 +112,10 @@ POPULATION_QUANTITIES = {'magnitude': 'mean response',
                          'contrast': '100 % − 6.25 % contrast (SD)'}
 # The DDM parameters the population figure plots against, one block each.
 POPULATION_PARAMS = {'k': 'k', 'a0': 'a₀'}
+# Within-mouse shuffles behind each population panel's Spearman p-value, and
+# their seed, so the p-values are the same on every run.
+SPEARMAN_PERMUTATIONS = 1000
+SPEARMAN_SEED = 0
 # Half-window in trials of the posterior kernels, and their ridge penalty.
 # Narrower than SWITCH_WINDOW: the median state run is ~2 trials, so the
 # outer lags of a wider kernel sit in neighbouring states.
@@ -706,7 +710,8 @@ def main(one=None, show: bool = False) -> None:
     for target_nm, cohort in cohorts:
         _save(plot_state_encoding_population(
                   cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
-                  POPULATION_PARAMS, TARGETNM_COLORS[target_nm]),
+                  POPULATION_PARAMS, TARGETNM_COLORS[target_nm],
+                  SPEARMAN_PERMUTATIONS, SPEARMAN_SEED),
               f'state_encoding_{target_nm}')
 
     n_figures = len(by_subject) + len(measured_by_subject) + len(cohorts) + 1
