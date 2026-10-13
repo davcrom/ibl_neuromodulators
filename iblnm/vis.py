@@ -2667,7 +2667,7 @@ def plot_lmm_reliability(reliability_df, full_r2, title):
 _SUBJECT_SPACING = 0.7       # x between consecutive subjects within a target-NM
 _TARGETNM_GAP = 1.0          # blank x between consecutive target-NM groups
 _SESSION_MARKER_SIZE = 27    # dot area for a single session or mouse
-_POOLED_MARKER_SIZE = 60     # diamond area for a pooled ΔR²
+_POOLED_BAR_WIDTH = 0.3      # x width of a pooled ΔR²'s bar, in slots
 _INTERVAL_LINEWIDTH = 3.0    # thickness of a pooled ΔR²'s interval bar
 
 
@@ -2783,12 +2783,13 @@ def _target_violin(ax, slot, vals, color):
         body.set_alpha(None)
 
 
-def _pooled_estimate(ax, slot, mouse_means, summary, color):
+def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
 
-    The mouse means are plain black dots, jittered along x; the pooled value is a larger marker
-    in ``color`` over a vertical bar spanning the hierarchical-bootstrap
-    interval. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
+    The pooled value is a half-filled bar in ``color`` with a vertical line in
+    the same color spanning the hierarchical-bootstrap interval. The mouse
+    means are dots jittered along x, outlined in ``mouse_color`` and faintly
+    filled with it. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
     ``'interval'``), which names it in the written SVG.
 
     Parameters
@@ -2802,19 +2803,23 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color):
         The cell's per-target table row (``data.RESPONSE_OLS_PVAL_COLUMNS``):
         ``delta_r2``, ``delta_r2_low`` and ``delta_r2_high`` are read.
     color : color
-        Marker and bar color: the target-NM color, or gray where the cell's
+        Bar and interval color: the target-NM color, or gray where the cell's
         ``q_value`` is not significant (``_qvalue_color``).
+    mouse_color : color
+        Dot color: the violin's target-NM color, whatever the significance.
     """
+    ax.bar(slot, summary['delta_r2'], width=_POOLED_BAR_WIDTH,
+           facecolor=colors.to_rgba(color, 0.5), edgecolor=color, zorder=2,
+           gid='pooled')
     # Fixed seed, so a redrawn figure places every dot where it was.
     jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(mouse_means))
     ax.scatter(slot + jitter, mouse_means, marker='o',
-               color='k', s=_SESSION_MARKER_SIZE, alpha=0.6, zorder=3,
+               facecolors=colors.to_rgba(mouse_color, 0.2),
+               edgecolors=mouse_color, s=_SESSION_MARKER_SIZE, zorder=3,
                gid='mice')
     ax.vlines(slot, summary['delta_r2_low'], summary['delta_r2_high'],
               color=color, linewidth=_INTERVAL_LINEWIDTH, zorder=4,
               gid='interval')
-    ax.scatter(slot, summary['delta_r2'], marker='D', color=color,
-               edgecolors='k', s=_POOLED_MARKER_SIZE, zorder=5, gid='pooled')
 
 
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
@@ -2872,7 +2877,7 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         Takes the ``column_col`` values present and returns them in plot
         order.
     alpha : float
-        False-discovery-rate threshold; a pooled marker keeps its color when
+        False-discovery-rate threshold; a pooled bar keeps its color when
         its row's ``q_value < alpha``.
 
     Returns
@@ -2928,7 +2933,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                         group_rows.groupby('subject')[value_col].mean().values,
                         summary.iloc[0],
                         _qvalue_color(base_color, summary['q_value'].iloc[0],
-                                      alpha))
+                                      alpha),
+                        base_color)
             ax.axhline(0, ls='--', color='gray', lw=0.5)
             if r == 0:
                 ax.set_title(column)
@@ -2953,10 +2959,11 @@ def plot_unique_contribution(df, target_nm, terms, target_pvalues,
     """Each drop-one label's unique contribution for one target-NM, along x.
 
     Each label is a violin of the target's per-recording ``delta_r2`` in the
-    target's color, one black dot per mouse at that mouse's mean, and the
-    per-target table's pooled ΔR² as a marker over its bootstrap interval. The
-    marker and bar take the target's color where the label's ``q_value`` is
-    below ``alpha`` and gray otherwise. See ``_persession_target_grid``.
+    target's color, one dot per mouse at that mouse's mean in the same color,
+    and the per-target table's pooled ΔR² as a bar with its bootstrap
+    interval. The bar and interval take the target's color where the label's
+    ``q_value`` is below ``alpha`` and gray otherwise. See
+    ``_persession_target_grid``.
 
     Parameters
     ----------

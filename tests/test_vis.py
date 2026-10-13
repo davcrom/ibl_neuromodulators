@@ -1226,7 +1226,7 @@ class TestPlotOlsTotalR2Violin:
 class TestPlotOlsDroponeTargetViolin:
     """``plot_unique_contribution`` — one target-NM, one slot per
     drop-one label: a violin over recordings, one dot per mouse, and the
-    per-target table's pooled marker and interval bar."""
+    per-target table's pooled bar and interval."""
 
     # Per-mouse recording offsets added to a label's base ΔR². VTA-DA has three
     # mice; DR-5HT sits far above, so a mark reaching 0.5 read the wrong target.
@@ -1262,14 +1262,17 @@ class TestPlotOlsDroponeTargetViolin:
     @staticmethod
     def _marks(ax, gid):
         """The panel's artists of one kind, left to right by x."""
+        if gid == 'pooled':
+            return sorted((p for p in ax.patches if p.get_gid() == gid),
+                          key=lambda p: p.get_x())
         return sorted((c for c in ax.collections if c.get_gid() == gid),
                       key=lambda c: np.asarray(c.get_offsets())[:, 0].mean()
                       if gid != 'interval'
                       else c.get_segments()[0][0, 0])
 
-    def test_marker_bar_and_mouse_dots_read_the_tables(self):
-        """Each label's marker sits at the table's pooled value, its bar spans
-        the two interval bounds, and it carries one dot per mouse at that
+    def test_bar_interval_and_mouse_dots_read_the_tables(self):
+        """Each label's bar rises to the table's pooled value, its interval
+        spans the two bounds, and it carries one dot per mouse at that
         mouse's mean."""
         from iblnm.vis import (DROPONE_TERM_CLASSES,
                                plot_unique_contribution)
@@ -1277,15 +1280,15 @@ class TestPlotOlsDroponeTargetViolin:
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]
-        markers = self._marks(ax, 'pooled')
-        bars = self._marks(ax, 'interval')
+        bars = self._marks(ax, 'pooled')
+        intervals = self._marks(ax, 'interval')
         dots = self._marks(ax, 'mice')
-        assert len(markers) == len(bars) == len(dots) == len(terms)
-        for i, (marker, bar, dot) in enumerate(zip(markers, bars, dots)):
+        assert len(bars) == len(intervals) == len(dots) == len(terms)
+        for i, (bar, interval, dot) in enumerate(zip(bars, intervals, dots)):
             base = 0.1 * (i + 1)
-            assert np.asarray(marker.get_offsets())[:, 1] == pytest.approx(
-                [base + 0.02])
-            assert sorted(bar.get_segments()[0][:, 1]) == pytest.approx(
+            assert (bar.get_y(), bar.get_height()) == pytest.approx(
+                (0, base + 0.02))
+            assert sorted(interval.get_segments()[0][:, 1]) == pytest.approx(
                 [base + 0.005, base + 0.035])
             assert sorted(np.asarray(dot.get_offsets())[:, 1]) == pytest.approx(
                 [base + 0.005, base + 0.02, base + 0.035])
@@ -1309,9 +1312,12 @@ class TestPlotOlsDroponeTargetViolin:
     @pytest.mark.parametrize('q_value, significant', [(0.001, True),
                                                       (0.05, False),
                                                       (0.5, False)])
-    def test_marker_gray_unless_qvalue_below_alpha(self, q_value, significant):
-        """The pooled marker keeps the target color below
-        ``PERSESSION_SIGNIFICANCE_ALPHA`` and is gray at or above it."""
+    def test_bar_and_interval_gray_unless_qvalue_below_alpha(self, q_value,
+                                                             significant):
+        """The pooled bar and its interval keep the target color below
+        ``PERSESSION_SIGNIFICANCE_ALPHA`` and are gray at or above it; the
+        mouse dots keep the target color, outlined solid and faintly
+        filled."""
         from iblnm.config import PERSESSION_SIGNIFICANCE_ALPHA, TARGETNM_COLORS
         from iblnm.vis import (DROPONE_TERM_CLASSES,
                                plot_unique_contribution)
@@ -1320,10 +1326,19 @@ class TestPlotOlsDroponeTargetViolin:
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms,
             self._table(terms, q_value=q_value))
-        expected = TARGETNM_COLORS['VTA-DA'] if significant else 'gray'
-        faces = {colors.to_hex(m.get_facecolor()[0], keep_alpha=False)
-                 for m in self._marks(fig.axes[0], 'pooled')}
-        assert faces == {colors.to_hex(expected)}
+        target = colors.to_hex(TARGETNM_COLORS['VTA-DA'])
+        expected = target if significant else colors.to_hex('gray')
+        ax = fig.axes[0]
+        hexes = lambda rgba: {colors.to_hex(c, keep_alpha=False) for c in rgba}
+        assert hexes(b.get_facecolor() for b in self._marks(ax, 'pooled')) \
+            == {expected}
+        assert hexes(i.get_color()[0] for i in self._marks(ax, 'interval')) \
+            == {expected}
+        dots = self._marks(ax, 'mice')
+        assert hexes(d.get_edgecolor()[0] for d in dots) == {target}
+        assert hexes(d.get_facecolor()[0] for d in dots) == {target}
+        assert all(d.get_edgecolor()[0][3] == 1
+                   and d.get_facecolor()[0][3] < 0.5 for d in dots)
         plt.close(fig)
 
     @pytest.mark.parametrize('term_class, n_terms', [('main', 5),
@@ -1357,7 +1372,7 @@ class TestPlotOlsDroponeTargetViolin:
     def test_columns_from_caller_named_field(self):
         """Columns taken from ``outcome`` on a frame with no ``event``: one
         panel column per outcome present, in the caller's order, each reading
-        its own outcome's table rows for the pooled marker."""
+        its own outcome's table rows for the pooled bar."""
         from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
         outcomes = ['choice', 'accuracy']
@@ -1374,8 +1389,7 @@ class TestPlotOlsDroponeTargetViolin:
 
         assert [ax.get_title() for ax in fig.axes] == outcomes
         for k, ax in enumerate(fig.axes):
-            pooled = [np.asarray(m.get_offsets())[0, 1]
-                      for m in self._marks(ax, 'pooled')]
+            pooled = [bar.get_height() for bar in self._marks(ax, 'pooled')]
             assert pooled == pytest.approx(
                 [0.1 * (i + 1) + 0.02 + k for i in range(len(terms))])
         plt.close(fig)
