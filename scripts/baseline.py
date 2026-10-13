@@ -39,17 +39,10 @@ from iblnm.config import (AGGREGATION_MODES, AGGREGATION_UNITS,
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
                         assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
-from iblnm.vis import (CAUSAL_OUTCOME_DISPLAY, plot_baseline_schematic,
-                       plot_block_switch, plot_relative_contrast,
-                       plot_unique_contribution)
+from iblnm.vis import (CAUSAL_OUTCOME_LABELS, plot_block_switch,
+                       plot_relative_contrast, plot_unique_contribution)
 
 from iblphotometry import processing
-
-# VTA-DA recording used for the schematic intro figure. Dominant-direction and
-# significant in both models (performance slope < 0, RT slope > 0; both p < 0.05)
-# with a flat, non-drifting z-scored baseline across trials. Hardcoded; not
-# derived in code.
-EXAMPLE_EID = '26d93d1d-97f1-40f0-b84c-28229135f6fa'
 
 # Unused: kept as a reminder to consider a gentler low-pass bleach correction
 # than the stored preprocessing applies.
@@ -567,7 +560,7 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
                 f"{target_trials['eid'].nunique()} sessions, "
                 f"{target_trials['subject'].nunique()} mice; "
                 f'mean ± SEM over {AGGREGATION_UNITS[mode]}',
-                ylabel=CAUSAL_OUTCOME_DISPLAY[outcome]['curve_label'],
+                ylabel=CAUSAL_OUTCOME_LABELS[outcome],
                 line_col='tercile', line_styles=TERCILE_LINE_STYLES,
                 ylim=ylim)
             fig.savefig(
@@ -634,25 +627,14 @@ if __name__ == '__main__':
     BASELINE_FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     plot_target_figures(fits, table, args.outcome, BASELINE_FIGURES_DIR)
     print("Measuring tercile curves...")
-    trials = pd.concat([frame for frame in group.process(
-        baseline_trials, outcome=args.outcome) if frame is not None],
-        ignore_index=True)
-    plot_tercile_figures(trials, args.outcome, BASELINE_FIGURES_DIR)
+    plot_tercile_figures(
+        pd.concat([frame for frame in group.process(
+            baseline_trials, outcome=args.outcome) if frame is not None],
+            ignore_index=True),
+        args.outcome, BASELINE_FIGURES_DIR)
     print("Tracing block switches...")
     plot_block_switch_figures(
         pd.concat([frame for frame in group.process(block_switch_frame)
                    if frame is not None], ignore_index=True),
         BASELINE_FIGURES_DIR)
-
-    example = trials[trials['eid'] == EXAMPLE_EID]
-    if len(example):
-        # The example session's first recording.
-        example = example[example['brain_region']
-                          == example['brain_region'].iloc[0]]
-        fig = plot_baseline_schematic(example['baseline'].to_numpy(),
-                                      example['outcome'].to_numpy(),
-                                      args.outcome)
-        fig.savefig(BASELINE_FIGURES_DIR / f'{args.outcome}_schematic.svg',
-                    dpi=FIGURE_DPI, bbox_inches='tight')
-        plt.close(fig)
     print(f"Figures saved to {BASELINE_FIGURES_DIR}")

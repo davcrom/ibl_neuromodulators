@@ -1060,7 +1060,6 @@ Outputs go to `results/baseline/` and `figures/baseline/`:
 | `{target_NM}_{outcome}_{model}.svg` | the drop-one figure of one model, its labels along x |
 | `{target_NM}_{outcome}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
 | `{target_NM}_block_switch.svg` | baseline and the fractions of contra and ipsi choices from 10 trials before to 10 after a switch into a contra-likely or ipsi-likely block, averaged within mouse, then across mice |
-| `{outcome}_schematic.svg` | the example session's baseline and outcome per trial |
 
 For the logistic outcomes the `delta_r2` column holds deviance explained, so
 the assembler and the figure read it unchanged.

@@ -9,7 +9,6 @@ from matplotlib import colors
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
-from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import quantile_transform
 
 from iblnm.config import (
@@ -271,21 +270,12 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
     return ax
 
 
-# Presentation config per causal outcome (`config.CAUSAL_OUTCOMES`): the
-# y-axis label for the per-trial behavior, whether it is binary (0/1 outcome
-# fit with a logistic curve) or continuous (fit with a line), and the y-axis
-# label for its per-contrast mean.
-CAUSAL_OUTCOME_DISPLAY = {
-    'log_reaction_time': {'behavior_label': 'log reaction time',
-                          'binary': False,
-                          'curve_label': 'log reaction time'},
-    'log_response_time': {'behavior_label': 'log response time',
-                          'binary': False,
-                          'curve_label': 'log response time'},
-    'accuracy': {'behavior_label': 'correct', 'binary': True,
-                 'curve_label': 'P(correct)'},
-    'choice': {'behavior_label': 'contra choice', 'binary': True,
-               'curve_label': 'P(contra choice)'},
+# Y-axis label of each causal outcome's (`config.CAUSAL_OUTCOMES`) mean.
+CAUSAL_OUTCOME_LABELS = {
+    'log_reaction_time': 'log reaction time',
+    'log_response_time': 'log response time',
+    'accuracy': 'P(correct)',
+    'choice': 'P(contra choice)',
 }
 
 
@@ -345,163 +335,6 @@ def plot_block_switch(traces: dict, target_nm: str) -> plt.Figure:
         ax.legend(fontsize=6, frameon=False)
     fig.suptitle(target_nm)
     return fig
-
-
-def plot_baseline_schematic(baseline: np.ndarray, behavior: np.ndarray,
-                            outcome: str, seed: int = 0) -> plt.Figure:
-    """Method-schematic strip for the baseline-coding analysis.
-
-    Single row of four panels reading left to right as the analysis narrative:
-    (1) the two modelled per-trial variables as traces over trial index,
-    (2) their scatter with a display fit curve, (3) a drawn cartoon of the
-    donor-swap, and (4) a drawn cartoon of the resulting null distribution with
-    the observed statistic marked. Only panels 1-2 use real data; panels 3-4 are
-    synthetic illustrations seeded by ``seed``.
-
-    Parameters
-    ----------
-    baseline : numpy.ndarray
-        Per-trial z-scored pre-stimulus baseline, one value per trial.
-    behavior : numpy.ndarray
-        Per-trial outcome aligned to ``baseline``: 0/1 for a binary outcome,
-        continuous for a timing outcome.
-    outcome : str
-        A ``config.CAUSAL_OUTCOMES`` key; selects the behavior label and
-        whether the scatter fit is logistic (binary) or linear (continuous).
-    seed : int, optional
-        Seed for the synthetic cartoon panels (default 0), so the figure is
-        reproducible.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The four-panel schematic figure.
-    """
-    display = CAUSAL_OUTCOME_DISPLAY[outcome]
-    keep = ~(np.isnan(baseline) | np.isnan(behavior))
-    baseline, behavior = baseline[keep], behavior[keep]
-    color = TARGETNM_COLORS.get('VTA-DA', 'gray')
-    rng = np.random.default_rng(seed)
-
-    fig, axes = plt.subplots(1, 4, figsize=(16, 3.2))
-    _schematic_traces(axes[0], baseline, behavior, display, color)
-    _schematic_scatter(axes[1], baseline, behavior, display, color, rng)
-    _schematic_swap(axes[2], rng, color)
-    _schematic_null(axes[3], color)
-    fig.tight_layout(w_pad=3.0)
-    return fig
-
-
-def _schematic_traces(ax, baseline: np.ndarray, behavior: np.ndarray,
-                      display: dict, color: str) -> None:
-    """Panel 1: baseline (left axis) and behavior (right axis) over trial index."""
-    # Show only the middle 100 trials so individual fluctuations stay legible.
-    mid = len(baseline) // 2
-    window = slice(max(0, mid - 50), mid + 50)
-    trials = np.arange(len(baseline))[window]
-    baseline, behavior = baseline[window], behavior[window]
-    ax.plot(trials, baseline, color=color, lw=0.8)
-    ax.set_xlabel('trial')
-    ax.set_ylabel('pre-trial fluorescence (z)', color=color)
-    behavior_ax = ax.twinx()
-    if display['binary']:
-        behavior_ax.plot(trials, behavior, 'o', color='k', ms=3, alpha=0.5)
-        behavior_ax.set_yticks([0, 1])
-    else:
-        behavior_ax.plot(trials, behavior, color='k', lw=0.8, alpha=0.7)
-    behavior_ax.set_ylabel(display['behavior_label'], color='k')
-
-
-def _schematic_scatter(ax, baseline: np.ndarray, behavior: np.ndarray,
-                       display: dict, color: str, rng: np.random.Generator) -> None:
-    """Panel 2: baseline-vs-behavior points plus a single-predictor display fit.
-
-    The fit ignores the contrast covariate used by the real model; it is a
-    logistic curve for the binary outcome and a regression line otherwise.
-    """
-    y = behavior + rng.uniform(-0.06, 0.06, len(behavior)) if display['binary'] \
-        else behavior
-    ax.scatter(baseline, y, s=12, color=color, alpha=0.4, edgecolors='none')
-    grid = np.linspace(baseline.min(), baseline.max(), 100)
-    if display['binary']:
-        fit = LogisticRegression().fit(baseline[:, None], behavior)
-        curve = fit.predict_proba(grid[:, None])[:, 1]
-        ax.set_yticks([0, 1])
-    else:
-        slope, intercept = np.polyfit(baseline, behavior, 1)
-        curve = slope * grid + intercept
-    ax.plot(grid, curve, color='k', lw=1.5)
-    ax.set_xlabel('pre-trial fluorescence (z)')
-    ax.set_ylabel(display['behavior_label'])
-
-
-def _signal_trace(t: np.ndarray, rate: float, rng: np.random.Generator) -> np.ndarray:
-    """Synthetic photometry-like trace: photobleaching, drift, and calcium transients.
-
-    Overlays a decaying baseline (``exp(-rate * t)``) with a slow random-walk
-    drift and several sharp positive transients so the cartoon reads as signal,
-    not bleaching alone.
-    """
-    bleach = np.exp(-rate * t)
-    drift = 0.12 * rng.standard_normal(t.size).cumsum() / np.sqrt(t.size)
-    transients = sum(
-        rng.uniform(0.06, 0.16) * np.exp(-0.5 * ((t - rng.uniform(0, 1)) / 0.02) ** 2)
-        for _ in range(rng.integers(5, 9)))
-    return bleach + drift + transients + 0.03 * rng.standard_normal(t.size)
-
-
-def _schematic_swap(ax, rng: np.random.Generator, color: str) -> None:
-    """Panel 3: drawn cartoon of the donor-swap keeping behavior fixed.
-
-    The same fake behavior series is drawn above the observed photometry-like
-    trace and again above the permuted pool, since the swap replaces the
-    fluorescence but not the behavior. A small arrow to an R² sits outside the
-    panel beside each photometry trace (observed in the target colour, permuted
-    in grey) for the statistic each swap produces. Cartoon only.
-    """
-    t = np.linspace(0, 1, 200)
-    behavior = 0.35 * (rng.integers(0, 2, t.size) - 0.5)
-    permuted_y = [-i * 1.1 for i in range(4)]
-
-    ax.plot(t, behavior + 4.6, color='k', lw=0.9)
-    ax.annotate('behavior', (0.02, 5.0), color='k', fontsize=TICKFONTSIZE)
-    ax.plot(t, _signal_trace(t, 1.2, rng) + 3.2, color=color, lw=1.0)
-    ax.annotate('observed photometry', (0.02, 3.7), color=color, fontsize=TICKFONTSIZE)
-    ax.plot(t, behavior + 1.4, color='k', lw=0.9)
-    ax.annotate('behavior', (0.02, 1.8), color='k', fontsize=TICKFONTSIZE)
-    for y in permuted_y:
-        ax.plot(t, _signal_trace(t, rng.uniform(0.8, 1.6), rng) + y, color='gray',
-                lw=0.8, alpha=0.6)
-    ax.annotate('permuted photometry', (0.02, -3.6), color='gray', fontsize=TICKFONTSIZE)
-
-    for y, c in [(3.2, color)] + [(py, 'gray') for py in permuted_y]:
-        ax.annotate('', xy=(1.13, y), xytext=(1.02, y), annotation_clip=False,
-                    arrowprops=dict(arrowstyle='->', color=c))
-        ax.text(1.16, y, r'$R^2$', color=c, va='center', fontsize=TICKFONTSIZE,
-                clip_on=False)
-
-    ax.set_xlim(0, 1)
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.set_xlabel('swap photometry across sessions')
-
-
-def _schematic_null(ax, color: str) -> None:
-    """Panel 4: drawn cartoon null distribution with the observed statistic marked.
-
-    A stylized Gaussian null with a vertical line for the observed statistic out
-    in the right tail. Illustration only — no real permutation values.
-    """
-    x = np.linspace(-3.5, 4.5, 200)
-    null = np.exp(-0.5 * x ** 2)
-    ax.fill_between(x, null, color='gray', alpha=0.4)
-    observed = 3.2
-    ax.axvline(observed, color=color, lw=1.5)
-    ax.annotate('observed R²', (observed, 0.9), color=color,
-                fontsize=TICKFONTSIZE, ha='center')
-    ax.set_yticks([])
-    ax.set_xticks([])
-    ax.set_xlabel(r'null $R^2$')
 
 
 def plot_dispersion_scatter(df, events, blocks):
