@@ -309,8 +309,8 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
     """Pool the per-recording fits into one swap test per target cell.
 
     The response models' assembler (:func:`iblnm.data.assemble_pvalue_table`)
-    over ``CAUSAL_CELL_KEYS``, its ``delta_r2`` the deviance explained for the
-    logistic outcomes, then Benjamini-Hochberg q-values within each
+    over ``CAUSAL_CELL_KEYS``, its ``delta_r2_above_null`` measured in
+    deviance explained for the logistic outcomes, then Benjamini-Hochberg q-values within each
     ``CAUSAL_FDR_GROUP_COLS`` family. ``term_class`` is 'interaction' for the
     ``baseline:contrast`` label and 'main' otherwise.
 

@@ -2560,7 +2560,8 @@ def _target_violin(ax, slot, vals, color):
 
 
 def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
-    """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
+    """Draw one cell's mouse means and its pooled ΔR² above null with interval
+    at ``slot``.
 
     The pooled value is a diamond in ``color`` over a vertical line in the
     same color spanning the hierarchical-bootstrap interval, with the cell's
@@ -2575,11 +2576,12 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     slot : float
         The cell's x position.
     mouse_means : np.ndarray
-        One mean ΔR² per mouse, over that mouse's recordings in the cell.
+        One mean ΔR² above null per mouse, over that mouse's recordings in
+        the cell.
     summary : pd.Series
         The cell's per-target table row (``data.RESPONSE_OLS_PVAL_COLUMNS``):
-        ``delta_r2``, ``delta_r2_low``, ``delta_r2_high`` and ``p_value``
-        are read.
+        ``delta_r2_above_null``, its ``_low`` and ``_high`` bounds and
+        ``p_value`` are read.
     color : color
         Diamond and interval color: the target-NM color, or gray where the cell's
         ``q_value`` is not significant (``_qvalue_color``).
@@ -2592,12 +2594,13 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
                facecolors=colors.to_rgba(mouse_color, 0.2),
                edgecolors=mouse_color, s=_SESSION_MARKER_SIZE, zorder=3,
                gid='mice')
-    ax.vlines(slot, summary['delta_r2_low'], summary['delta_r2_high'],
-              color=color, linewidth=_INTERVAL_LINEWIDTH, zorder=4,
-              gid='interval')
-    ax.scatter(slot, summary['delta_r2'], marker='D', color=color,
+    pooled = summary['delta_r2_above_null']
+    ax.vlines(slot, summary['delta_r2_above_null_low'],
+              summary['delta_r2_above_null_high'], color=color,
+              linewidth=_INTERVAL_LINEWIDTH, zorder=4, gid='interval')
+    ax.scatter(slot, pooled, marker='D', color=color,
                edgecolors='k', s=_POOLED_MARKER_SIZE, zorder=5, gid='pooled')
-    ax.text(slot + 0.3, summary['delta_r2'], _format_pvalue(summary['p_value']),
+    ax.text(slot + 0.3, pooled, _format_pvalue(summary['p_value']),
             ha='left', va='center', fontsize=TICKFONTSIZE - 2, gid='pvalue')
 
 
@@ -2749,10 +2752,12 @@ def plot_unique_contribution(df, target_nm, terms, target_pvalues,
                              measure='ΔR²'):
     """Each drop-one label's unique contribution for one target-NM, along x.
 
-    Each label is a violin of the target's per-recording ``delta_r2`` in the
-    target's color, one dot per mouse at that mouse's mean in the same color,
-    and the per-target table's pooled ΔR² as a diamond over its bootstrap
-    interval. The diamond and interval take the target's color where the label's
+    Each label is a violin of the target's per-recording
+    ``delta_r2_above_null`` — ΔR² less the mean of the recording's swapped ΔR²,
+    so zero is what an unrelated task sequence explains — in the target's
+    color, one dot per mouse at that mouse's mean in the same color, and the
+    per-target table's pooled value as a diamond over its bootstrap interval.
+    The diamond and interval take the target's color where the label's
     ``q_value`` is below ``alpha`` and gray otherwise. See
     ``_persession_target_grid``.
 
@@ -2784,11 +2789,13 @@ def plot_unique_contribution(df, target_nm, terms, target_pvalues,
         False-discovery-rate threshold on ``q_value``.
     measure : str
         What ``delta_r2`` holds — deviance explained for a logistic fit —
-        named in the y-label ``Unique contribution ({measure})``.
+        named in the y-label ``Unique contribution ({measure} above swap
+        null)``.
     """
     return _persession_target_grid(
-        df, None, [(target_nm, 'delta_r2', None)],
-        f'Unique contribution ({measure})', ylim=ylim, group_col='predictor',
+        df, None, [(target_nm, 'delta_r2_above_null', None)],
+        f'Unique contribution ({measure} above swap null)', ylim=ylim,
+        group_col='predictor',
         group_order=terms, select=select or {'target_NM': target_nm},
         pvalues=target_pvalues, column_col=column_col,
         column_order=column_order, alpha=alpha)

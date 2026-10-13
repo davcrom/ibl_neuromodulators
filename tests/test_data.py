@@ -8724,11 +8724,13 @@ class TestAssemblePvalueTable:
         """Per-recording fits from (eid, subject, target_NM, predictor,
         likelihood_ratio, null) rows, as ``PhotometrySession.fit_responses``
         writes them. An empty ``null`` is how an unscorable recording reaches
-        the pooling."""
+        the pooling. ``delta_r2`` is a hundredth of the ratio and
+        ``delta_r2_above_null`` that less 0.01."""
         return pd.DataFrame(
             [{'eid': eid, 'subject': subject, 'target_NM': target_NM,
               'brain_region': target_NM.split('-')[0], 'event': 'feedback',
               'predictor': predictor, 'r2': 0.3, 'delta_r2': lr / 100,
+              'delta_r2_above_null': lr / 100 - 0.01,
               'likelihood_ratio': lr, 'n_trials': 100,
               'null': np.asarray(null), 'n_donors': len(null)}
              for eid, subject, target_NM, predictor, lr, null in rows])
@@ -8796,11 +8798,11 @@ class TestAssemblePvalueTable:
         assert list(table['target_NM']) == ['VTA-DA']
         assert table.iloc[0]['n_recordings'] == 1
 
-    def test_pooled_delta_r2_and_its_bootstrap_interval(self):
-        """Three mice with 4, 3 and 2 recordings: ``delta_r2`` is the
-        random-effects pooled value of the recordings' unadjusted ΔR² grouped
-        by subject, unresampled, and the hierarchical-bootstrap bounds bracket
-        it."""
+    def test_pooled_delta_r2_above_null_and_its_bootstrap_interval(self):
+        """Three mice with 4, 3 and 2 recordings: ``delta_r2_above_null`` is
+        the random-effects pooled value of the recordings' ΔR² above their
+        null means grouped by subject, unresampled, and the
+        hierarchical-bootstrap bounds bracket it."""
         from iblnm.analysis import random_effects_pooled_value
         from iblnm.data import assemble_pvalue_table
         lrs = np.array([10., 12., 11., 13., 20., 22., 21., 5., 6.])
@@ -8812,9 +8814,10 @@ class TestAssemblePvalueTable:
         row = assemble_pvalue_table(observed, n_bootstrap=200,
                                     random_state=0).iloc[0]
 
-        assert row['delta_r2'] == pytest.approx(
-            random_effects_pooled_value(lrs / 100, subjects))
-        assert row['delta_r2_low'] < row['delta_r2'] < row['delta_r2_high']
+        assert row['delta_r2_above_null'] == pytest.approx(
+            random_effects_pooled_value(lrs / 100 - 0.01, subjects))
+        assert (row['delta_r2_above_null_low'] < row['delta_r2_above_null']
+                < row['delta_r2_above_null_high'])
 
     def test_single_mouse_interval_resamples_its_recordings(self):
         """One mouse: the interval comes from resampling its recordings alone,
@@ -8827,8 +8830,9 @@ class TestAssemblePvalueTable:
         row = assemble_pvalue_table(observed, n_bootstrap=200,
                                     random_state=0).iloc[0]
 
-        assert np.isfinite([row['delta_r2_low'], row['delta_r2_high']]).all()
-        assert row['delta_r2_low'] < row['delta_r2_high']
+        assert np.isfinite([row['delta_r2_above_null_low'],
+                            row['delta_r2_above_null_high']]).all()
+        assert row['delta_r2_above_null_low'] < row['delta_r2_above_null_high']
 
     def test_caller_named_cell_keys_and_term_class(self):
         """A frame keyed by outcome and model, with no ``event``: one row per

@@ -890,7 +890,8 @@ class TestTargetPvalueTable:
             {'eid': f'{target}{i}', 'subject': f'{target}m{i % 2}',
              'target_NM': target, 'brain_region': target.split('-')[0],
              'event': 'stimOnTrigger_times', 'predictor': predictor,
-             'delta_r2': 0.01, 'likelihood_ratio': rng.chisquare(1),
+             'delta_r2': 0.01, 'delta_r2_above_null': 0.008,
+             'likelihood_ratio': rng.chisquare(1),
              'null': rng.chisquare(1, size=20), 'n_donors': 20}
             for target in ('VTA-DA', 'DR-5HT') for i in range(4)
             for predictor in RESPONSE_DROPPED_TERMS])
@@ -912,8 +913,9 @@ class TestPlotPersessionFigures:
     def _stub_frame(self):
         """Per-recording OLS rows over all twelve drop-one labels.
 
-        Main-effect ΔR² runs 0.10-0.20 and interaction ΔR² 0.001-0.002, the
-        order-of-magnitude gap the two shared y-scales exist for.
+        Main-effect ΔR² above null runs 0.12-0.22 and interaction 0.021-0.022,
+        the order-of-magnitude gap the two shared y-scales exist for. The raw
+        ``delta_r2`` sits 0.5 above, so a range taken from it is out of place.
         """
         rows = []
         for s in range(3):
@@ -923,7 +925,8 @@ class TestPlotPersessionFigures:
                     'eid': f'e{s}', 'subject': f's{s}', 'target_NM': 'VTA-DA',
                     'brain_region': 'VTA', 'event': 'stimOnTrigger_times',
                     'predictor': p, 'n_trials': 100, 'r2_reference': 0.5,
-                    'r2_reference_adj': 0.45, 'delta_r2': delta + 0.02,
+                    'r2_reference_adj': 0.45, 'delta_r2': delta + 0.52,
+                    'delta_r2_above_null': delta + 0.02,
                     'delta_r2_adj': delta,
                     'coef': 0.2, 'coef_se': 0.05, 'p_value': 0.01,
                     'q_value': 0.02, 'n_donors': 700})
@@ -936,26 +939,32 @@ class TestPlotPersessionFigures:
         return pd.concat([frame, frame.assign(
             target_NM='DR-5HT', brain_region='DR',
             subject='d' + frame['subject'], eid='d' + frame['eid'],
-            delta_r2=3 * frame['delta_r2'])], ignore_index=True)
+            delta_r2_above_null=3 * frame['delta_r2_above_null'])],
+            ignore_index=True)
 
     @staticmethod
     def _target_table(results):
         """A per-target table over ``results``: one row per target × event ×
-        label, pooled ΔR² at the cell mean and the interval at its range."""
-        return (results.groupby(['target_NM', 'event', 'predictor'])['delta_r2']
-                .agg(delta_r2='mean', delta_r2_low='min', delta_r2_high='max')
+        label, pooled ΔR² above null at the cell mean and the interval at its
+        range."""
+        return (results.groupby(['target_NM', 'event', 'predictor'])
+                ['delta_r2_above_null']
+                .agg(delta_r2_above_null='mean',
+                     delta_r2_above_null_low='min',
+                     delta_r2_above_null_high='max')
                 .reset_index().assign(p_value=0.005, q_value=0.01))
 
     def test_ylim_padded_around_the_class_values(self):
-        """``dropone_ylim`` spans the class's ``delta_r2`` with a 5% pad, and
-        has no range to give when the values are absent or all equal."""
+        """``dropone_ylim`` spans the class's ``delta_r2_above_null`` with a
+        5% pad, and has no range to give when the values are absent or all
+        equal."""
         from scripts.responses import dropone_ylim
         from iblnm.vis import DROPONE_TERM_CLASSES
         frame = self._stub_frame()
 
         low, high = dropone_ylim(frame, DROPONE_TERM_CLASSES['main'])
         assert (low, high) == pytest.approx((0.12 - 0.005, 0.22 + 0.005))
-        flat = frame.assign(delta_r2=0.03)
+        flat = frame.assign(delta_r2_above_null=0.03)
         assert dropone_ylim(flat, ['contrast']) is None  # one value repeated
         assert dropone_ylim(frame, ['no_such_term']) is None
 

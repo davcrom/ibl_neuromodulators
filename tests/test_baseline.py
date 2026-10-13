@@ -131,6 +131,7 @@ def _causal_fits(seed=0):
          'target_NM': target, 'brain_region': target.split('-')[0],
          'outcome': outcome, 'model': model, 'predictor': predictor,
          'delta_r2': rng.uniform(0, 0.02),
+         'delta_r2_above_null': rng.uniform(-0.005, 0.015),
          'likelihood_ratio': rng.chisquare(1),
          'null': rng.chisquare(1, size=10), 'n_donors': 10}
         for target in ('VTA-DA', 'DR-5HT') for i in range(6)

@@ -73,8 +73,9 @@ from iblnm.validation import (
 # keys, and the statistics follow them.
 _PVALUE_CELL_KEYS = ['target_NM', 'event', 'predictor']
 _PVALUE_STAT_COLUMNS = ['term_class', 'likelihood_ratio', 'p_value',
-                        'q_value', 'delta_r2', 'delta_r2_low',
-                        'delta_r2_high', 'n_mice', 'n_recordings']
+                        'q_value', 'delta_r2_above_null',
+                        'delta_r2_above_null_low', 'delta_r2_above_null_high',
+                        'n_mice', 'n_recordings']
 RESPONSE_OLS_PVAL_COLUMNS = [*_PVALUE_CELL_KEYS, *_PVALUE_STAT_COLUMNS]
 
 # One recording's magnitude rows, before the trial regressors are merged onto
@@ -167,7 +168,9 @@ def assemble_pvalue_table(
     drawn per recording rather than aligned by column.
 
     Beside the test, each cell reports its effect size: the same pooling over
-    the recordings' unadjusted ``delta_r2``, with the middle 95% of its
+    the recordings' ``delta_r2_above_null`` — unadjusted ΔR² less the mean of
+    the recording's swapped ΔR², so the share an unrelated task sequence
+    reaches by chance is not counted as effect — with the middle 95% of its
     hierarchical bootstrap (:func:`iblnm.analysis.hierarchical_bootstrap`:
     mice with replacement, then each drawn mouse's recordings). The interval
     is not a test and holds the real data, effect included. It is drawn from
@@ -205,9 +208,10 @@ def assemble_pvalue_table(
         ``cell_keys`` then the statistics — ``RESPONSE_OLS_PVAL_COLUMNS`` under
         the default keys — one row per scorable cell. ``likelihood_ratio`` is
         the pooled observed likelihood ratio, ``p_value`` its one-sided
-        (greater) swap-test p, ``delta_r2`` the pooled ΔR² unresampled,
-        ``delta_r2_low`` and ``delta_r2_high`` the 2.5th and 97.5th
-        percentiles of its bootstrap. ``q_value`` is present but NaN — the caller fills it with
+        (greater) swap-test p, ``delta_r2_above_null`` the pooled ΔR² above
+        null unresampled, ``delta_r2_above_null_low`` and
+        ``delta_r2_above_null_high`` the 2.5th and 97.5th percentiles of its
+        bootstrap. ``q_value`` is present but NaN — the caller fills it with
         :func:`iblnm.analysis.add_fdr_qvalues`, which chooses the correction
         families.
     """
@@ -223,20 +227,21 @@ def assemble_pvalue_table(
             scorable['subject'].to_numpy(),
             analysis.random_effects_pooled_value, rng=rng,
             n_bootstrap=n_bootstrap, alternative='greater')
-        delta_r2 = scorable['delta_r2'].to_numpy()
+        above_null = scorable['delta_r2_above_null'].to_numpy()
         subjects = scorable['subject'].to_numpy()
         low, high = np.percentile(analysis.hierarchical_bootstrap(
-            delta_r2, subjects, analysis.random_effects_pooled_value, rng=rng,
-            n_bootstrap=n_bootstrap), [2.5, 97.5])
+            above_null, subjects, analysis.random_effects_pooled_value,
+            rng=rng, n_bootstrap=n_bootstrap), [2.5, 97.5])
         keys = dict(zip(cell_keys, cell))
         rows.append({
             **keys,
             'term_class': term_class(keys['predictor']),
             'likelihood_ratio': pooled,
             'p_value': p_value,
-            'delta_r2': analysis.random_effects_pooled_value(delta_r2, subjects),
-            'delta_r2_low': low,
-            'delta_r2_high': high,
+            'delta_r2_above_null': analysis.random_effects_pooled_value(
+                above_null, subjects),
+            'delta_r2_above_null_low': low,
+            'delta_r2_above_null_high': high,
             'n_mice': scorable['subject'].nunique(),
             'n_recordings': len(scorable),
         })

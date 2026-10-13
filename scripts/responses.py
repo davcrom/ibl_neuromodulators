@@ -663,7 +663,8 @@ def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
 
 def dropone_ylim(results: pd.DataFrame, terms: list[str],
                  margin: float = 0.05) -> tuple[float, float] | None:
-    """Y-limits spanning one term class's per-session ΔR², padded by ``margin``.
+    """Y-limits spanning one term class's per-session ΔR² above null, padded
+    by ``margin``.
 
     Every figure of a class carries this range, so a term contributing nothing
     reads as nothing instead of being autoscaled to fill its own panel. The
@@ -674,9 +675,10 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     Parameters
     ----------
     results : pandas.DataFrame
-        The merged per-recording OLS frame; ``predictor`` and ``delta_r2`` are
-        the columns read. The pooled marker and its interval lie within the
-        range of the recordings they pool, so this range covers them too.
+        The merged per-recording OLS frame; ``predictor`` and
+        ``delta_r2_above_null`` are the columns read. The pooled marker and
+        its interval lie within the range of the recordings they pool, so
+        this range covers them too.
     terms : list of str
         The class's drop-one labels — a ``vis.DROPONE_TERM_CLASSES`` entry.
     margin : float
@@ -686,7 +688,8 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     -------
     tuple[float, float] or None
     """
-    values = results.loc[results['predictor'].isin(terms), 'delta_r2']
+    values = results.loc[results['predictor'].isin(terms),
+                         'delta_r2_above_null']
     low, high = (values.min(), values.max()) if len(values) else (0.0, 0.0)
     if low == high:
         return None
@@ -697,7 +700,8 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
 def plot_model_figures(results: pd.DataFrame,
                             target_pvalues: pd.DataFrame,
                             figures_dir) -> None:
-    """Save two drop-one ΔR² figures per target-NM, plus the full-model R².
+    """Save two drop-one ΔR²-above-null figures per target-NM, plus the
+    full-model R².
 
     Each target-NM in ``results`` gets one figure per
     ``vis.DROPONE_TERM_CLASSES`` entry, ``{target_NM}_main.svg`` and

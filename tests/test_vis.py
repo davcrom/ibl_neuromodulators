@@ -1236,13 +1236,14 @@ class TestPlotOlsDroponeTargetViolin:
 
     @classmethod
     def _df(cls, terms):
-        """Two target-NMs × ``terms`` at one event. A label's base ΔR² is
-        0.1 × (its index + 1); ``delta_r2_adj`` is set far below every
-        ``delta_r2``, so a mark drawn from it is out of place."""
+        """Two target-NMs × ``terms`` at one event. A label's base ΔR² above
+        null is 0.1 × (its index + 1); the raw ``delta_r2`` and
+        ``delta_r2_adj`` are set far from every such value, so a mark drawn
+        from either is out of place."""
         return pd.DataFrame([
             {'target_NM': tnm, 'event': cls._EVENT, 'subject': subject,
-             'predictor': term, 'delta_r2': 0.1 * (i + 1) + offset,
-             'delta_r2_adj': -5.0}
+             'predictor': term, 'delta_r2_above_null': 0.1 * (i + 1) + offset,
+             'delta_r2': 5.0, 'delta_r2_adj': -5.0}
             for tnm, subject, offsets in cls._OFFSETS
             for i, term in enumerate(terms)
             for offset in offsets
@@ -1250,14 +1251,14 @@ class TestPlotOlsDroponeTargetViolin:
 
     @classmethod
     def _table(cls, terms, q_value=0.001):
-        """Per-target rows for VTA-DA: pooled ΔR² at base + 0.02, interval
-        base + 0.005 to base + 0.035."""
+        """Per-target rows for VTA-DA: pooled ΔR² above null at base + 0.02,
+        interval base + 0.005 to base + 0.035."""
         return pd.DataFrame([
             {'target_NM': 'VTA-DA', 'event': cls._EVENT, 'predictor': term,
              'p_value': q_value, 'q_value': q_value,
-             'delta_r2': 0.1 * (i + 1) + 0.02,
-             'delta_r2_low': 0.1 * (i + 1) + 0.005,
-             'delta_r2_high': 0.1 * (i + 1) + 0.035}
+             'delta_r2_above_null': 0.1 * (i + 1) + 0.02,
+             'delta_r2_above_null_low': 0.1 * (i + 1) + 0.005,
+             'delta_r2_above_null_high': 0.1 * (i + 1) + 0.035}
             for i, term in enumerate(terms)])
 
     @staticmethod
@@ -1369,8 +1370,8 @@ class TestPlotOlsDroponeTargetViolin:
                                                       n_terms):
         """The main-effect figure lays out five labels in
         ``PERSESSION_REGRESSORS`` order, the interaction figure seven, each
-        violin spanning the target's ``delta_r2`` rather than the adjusted
-        value."""
+        violin spanning the target's ``delta_r2_above_null`` rather than the
+        raw or adjusted value."""
         from matplotlib.collections import PolyCollection
         from iblnm.vis import (DROPONE_TERM_CLASSES,
                                plot_unique_contribution)
@@ -1402,7 +1403,8 @@ class TestPlotOlsDroponeTargetViolin:
             outcome=outcome) for outcome in outcomes])
         table = pd.concat([
             self._table(terms).drop(columns='event').assign(
-                outcome=outcome, delta_r2=lambda t, k=k: t['delta_r2'] + k)
+                outcome=outcome,
+                delta_r2_above_null=lambda t, k=k: t['delta_r2_above_null'] + k)
             for k, outcome in enumerate(outcomes)])
 
         fig = plot_unique_contribution(
@@ -1418,24 +1420,26 @@ class TestPlotOlsDroponeTargetViolin:
         plt.close(fig)
 
     def test_effect_size_named_by_the_caller(self):
-        """A logistic outcome's ``delta_r2`` holds deviance explained, and the
-        y-axis says so when the caller names it."""
+        """A logistic outcome's effect size is deviance explained, and the
+        y-axis says so, above its swap null, when the caller names it."""
         from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms),
             measure='deviance explained')
-        assert fig.get_supylabel() == 'Unique contribution (deviance explained)'
+        assert fig.get_supylabel() == (
+            'Unique contribution (deviance explained above swap null)')
         plt.close(fig)
 
     def test_effect_size_defaults_to_unique_contribution(self):
-        """With no caller label, the y-axis names ΔR² as each label's unique
-        contribution."""
+        """With no caller label, the y-axis names ΔR² above its swap null as
+        each label's unique contribution."""
         from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
-        assert fig.get_supylabel() == 'Unique contribution (ΔR²)'
+        assert fig.get_supylabel() == (
+            'Unique contribution (ΔR² above swap null)')
         plt.close(fig)
 
 

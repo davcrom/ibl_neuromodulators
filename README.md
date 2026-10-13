@@ -869,7 +869,7 @@ Each entry is a settled choice and the source it rests on.
   | | Test | Interval |
   |---|---|---|
   | Says | the mice carry the term beyond chance, whichever of them are drawn | how far the effect size moves under another draw of mice and sessions |
-  | Pooled over | the likelihood ratios | delta-R2, unadjusted, as plotted |
+  | Pooled over | the likelihood ratios | delta-R2 less the mean of the session's swapped delta-R2, as plotted |
   | Resampled | mice with replacement, then each drawn mouse's sessions with replacement; for each drawn session, its observed value and one swapped value | the same draw of mice and sessions, observed values only |
   | Read off | p-value: fraction of resamples in which the pooled swapped value reaches the pooled observed value | the middle 95% of the resampled pooled values |
 
@@ -883,6 +883,14 @@ Each entry is a settled choice and the source it rests on.
   mice in the test makes an effect held by a few mice fail in the resamples
   that leave them out. With five to nine mice the resamples are few in
   kind, so p-values and intervals both run somewhat small.
+
+  The effect size is measured above the swap null rather than above zero.
+  A swapped-in task sequence of the same structure, unrelated to the
+  session's signal, still explains some variance: about 0.002 ΔR² for every
+  response label, and more for the Firth-penalized logistic fits, whose
+  penalty grows with each column added. Raw ΔR² carries that share, so every
+  label sat above zero whether it was encoded or not. Subtracting each
+  session's mean swapped value puts zero where the test's null is.
 
   The figure for one target x event x term is a violin over sessions, one dot
   per mouse, a marker at the pooled value colored by the test, and the
@@ -947,7 +955,8 @@ null drops out of its cell. No refit is needed, so the test runs on every run
 of the script, from either branch.
 
 Beside the test, the cell's effect size is the same pooling over its
-recordings' unadjusted `delta_r2`, unresampled, with an interval from
+recordings' `delta_r2_above_null` (unadjusted `delta_r2` less the mean of
+its `null_delta_r2`), unresampled, with an interval from
 `analysis.hierarchical_bootstrap`: one resample draws mice with replacement,
 then each drawn mouse's recordings with replacement, and pools them, a mouse
 drawn twice counting as two. The bounds are the 2.5th and 97.5th percentiles
@@ -966,8 +975,8 @@ written to `results/responses/{window}/ols_models_target.csv`:
 | `likelihood_ratio` | pooled observed likelihood ratio |
 | `p_value` | swap-test p, floored at 1 / (resamples + 1) |
 | `q_value` | Benjamini-Hochberg q within the family |
-| `delta_r2` | pooled unadjusted ΔR², the effect size |
-| `delta_r2_low`, `delta_r2_high` | 2.5th and 97.5th percentiles of its hierarchical bootstrap; not a test, not corrected |
+| `delta_r2_above_null` | pooled ΔR² above the swap null, the effect size |
+| `delta_r2_above_null_low`, `delta_r2_above_null_high` | 2.5th and 97.5th percentiles of its hierarchical bootstrap; not a test, not corrected |
 | `n_mice`, `n_recordings` | units pooled |
 
 The table feeds the drop-one figures in `figures/responses/{window}/models/`,
@@ -975,9 +984,11 @@ two per target: `{target_NM}_main.svg` with the five main effects along x and
 `{target_NM}_interaction.svg` with the seven interactions, one column per
 event. Each label is a violin over the target's recordings, one dot per mouse
 at that mouse's mean in the violin's color, and a diamond at the table's pooled
-`delta_r2` on a line spanning `delta_r2_low` to `delta_r2_high`. The diamond
-and line take the target's color where `q_value` is below
-`config.PERSESSION_SIGNIFICANCE_ALPHA` and are gray otherwise. Every mark is unadjusted ΔR². The y-range is set per
+`delta_r2_above_null` on a line spanning its `_low` to `_high` bounds. The
+diamond and line take the target's color where `q_value` is below
+`config.PERSESSION_SIGNIFICANCE_ALPHA` and are gray otherwise. Every mark is
+unadjusted ΔR² less the recording's mean swapped ΔR², so zero is what an
+unrelated task sequence explains. The y-range is set per
 figure from that target's recordings of that term class. Beside them,
 `response_ols_models_total_r2.svg` draws the adjusted R² of the full
 `RESPONSE_MODEL_FORMULA` model as one violin per target.
@@ -1070,8 +1081,11 @@ figures in their own folder, as each response window's are:
 | `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_models_target.csv`, keyed by those four columns |
 | `{outcome}/{target_NM}_{model}.svg` | the drop-one figure of one model, its labels along x |
 | `{outcome}/{target_NM}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
-For the logistic outcomes the `delta_r2` column holds deviance explained, so
-the assembler and the figure read it unchanged.
+For the logistic outcomes the `delta_r2`, `null_delta_r2` and
+`delta_r2_above_null` columns hold deviance explained, so the assembler and
+the figure read them unchanged. The swap null matters more here: Firth's
+penalty adds to every larger model's fit, so raw deviance explained sits well
+above zero for an unrelated predictor.
 
 #### Statistical design decisions (causal models)
 
