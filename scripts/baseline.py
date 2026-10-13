@@ -336,6 +336,36 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
         group_cols=CAUSAL_FDR_GROUP_COLS)
 
 
+def tercile_curves(ps, outcome: str) -> list[tuple[str, pd.DataFrame]]:
+    """Every recording's low- vs high-baseline curve of one outcome.
+
+    Per recording, on the baseline model's trials, the outcome's mean per
+    hemisphere-relative contrast in the bottom and top thirds of the
+    recording's ``baseline`` (:func:`iblnm.analysis.tercile_split_curves`).
+    Relative, not signed, contrast: ``choice`` is the contralateral choice,
+    so its curve rises toward contralateral stimuli whichever hemisphere the
+    fiber is in. Every recording contributes, whatever its fit's significance.
+
+    Returns
+    -------
+    list of (str, pandas.DataFrame)
+        ``(target_NM, curve)`` per recording, in ``ps.brain_region`` order.
+    """
+    dependent = CAUSAL_OUTCOMES[outcome][0]
+    activity = measure_activity(ps)
+    targets = dict(zip(ps.brain_region, ps.target_NM))
+    curves = []
+    for region in activity.index.unique('brain_region'):
+        select_recording(ps, activity, region)
+        ps.filter_trials(**CAUSAL_TRIAL_CRITERIA['baseline'])
+        trials = _relative_trials(ps, region)
+        curves.append((targets[region], analysis.tercile_split_curves(
+            trials['baseline'].to_numpy(),
+            trials['relative_contrast'].to_numpy(),
+            OUTCOME_VALUES[dependent](trials).to_numpy())))
+    return curves
+
+
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
 EFFECT_LABELS = {'ols': 'ΔR² (per-session, in-sample)',
                  'logit': 'deviance explained (per-session, in-sample)'}

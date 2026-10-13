@@ -157,6 +157,32 @@ class TestTargetTable:
                 alone['q_value'].to_numpy())
 
 
+class TestTercileCurves:
+
+    def test_one_curve_per_recording_over_relative_contrast(self):
+        """Every recording of the session yields its target's curve, none
+        selected out; each curve's high tercile holds the outcome's mean over
+        the trials whose baseline is in the recording's top third."""
+        from iblnm.analysis import tercile_split_curves
+        from scripts.baseline import measure_activity, tercile_curves
+
+        curves = tercile_curves(_causal_session(), 'log_reaction_time')
+
+        assert [target for target, _ in curves] == ['VTA-DA', 'DR-5HT']
+        reference = _causal_session()
+        activity = measure_activity(reference)
+        trials = reference.trials.set_index('trial')
+        hemispheres = dict(zip(reference.brain_region, reference.hemisphere))
+        for (_, curve), region in zip(curves, ['VTA-r', 'DR-l']):
+            contra_sign = 1 if hemispheres[region] == 'l' else -1
+            expected = tercile_split_curves(
+                activity.loc[region, 'baseline'].reindex(trials.index)
+                .to_numpy(),
+                contra_sign * trials['signed_contrast'].to_numpy(),
+                np.log(trials['reaction_time']).to_numpy())
+            pd.testing.assert_frame_equal(curve, expected)
+
+
 class TestPlotTargetFigures:
 
     def test_each_target_figure_receives_its_four_labels(self, tmp_path):
