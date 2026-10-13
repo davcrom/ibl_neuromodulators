@@ -539,6 +539,21 @@ RESPONSE_WINDOW = (-1, 1)          # the stored peri-event cut
 BASELINE_WINDOW = (-0.1, 0)        # pre-event baseline, subtracted per trial
 RESPONSE_MAGNITUDE_WINDOW = (0.01, 0.35)  # averaged for a scalar magnitude
 
+# Contrast-curve aggregation modes as `analysis.aggregate_conditions`
+# arguments: what each mean is taken over, and whether the between-subject
+# offset is removed first. `pool` weights trials, `subject` weights mice, and
+# `subject_centered` weights recordings with each subject's offset removed.
+# AGGREGATION_UNITS names what each mode's SEM is taken over, for the figure
+# titles.
+AGGREGATION_MODES = {
+    'pool': {'unit_cols': None, 'center_by': None},
+    'subject': {'unit_cols': ['subject'], 'center_by': None},
+    'subject_centered': {'unit_cols': ['eid', 'brain_region'],
+                         'center_by': 'subject'},
+}
+AGGREGATION_UNITS = {'pool': 'trials', 'subject': 'mice',
+                     'subject_centered': 'recordings, mouse-centred'}
+
 # One entry per analysis window, keyed by the analysis unit downstream. `event`
 # is the trials-table column the cut is aligned to, `window` the interval
 # measured off it, `masking_events` the following events past which samples are

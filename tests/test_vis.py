@@ -227,22 +227,24 @@ class TestPlotRelativeContrast:
         np.testing.assert_allclose(ipsi_means, [0.4, np.nan])
         plt.close(fig)
 
-    def test_window_label_in_suptitle(self, df_group):
-        """window_label parameter should appear in the figure suptitle."""
-        fig = plot_relative_contrast(
-            df_group, 'VTA-DA', 'stimOnTrigger_times', window_label='early'
-        )
-        suptitle_text = fig.texts[0].get_text() if fig.texts else ''
-        assert 'early' in suptitle_text, f"'early' not found in suptitle: {suptitle_text!r}"
-        plt.close(fig)
-
-    def test_count_label_in_suptitle(self, df_group):
-        """The caller's count line is drawn into the suptitle."""
-        fig = plot_relative_contrast(
-            df_group, 'VTA-DA', 'stimOnTrigger_times',
-            count_label='42 sessions, 9 subjects',
-        )
-        assert '42 sessions, 9 subjects' in fig.texts[0].get_text()
+    def test_lines_from_the_callers_column_and_styles(self):
+        """Lines split on the caller's column, one per styled value, each
+        keeping its own means and style: baseline terciles in place of
+        feedback."""
+        df = pd.DataFrame([
+            {'side': side, 'contrast': c, 'tercile': tercile,
+             'mean': mean + c / 100, 'sem': 0.01, 'n': 5}
+            for side in ('contra', 'ipsi') for c in (0.0, 100.0)
+            for tercile, mean in (('low', 0.2), ('high', 0.6))])
+        styles = {'high': {'label': 'high'},
+                  'low': {'alpha': 0.4, 'label': 'low'}}
+        fig = plot_relative_contrast(df, 'VTA-DA', 'title',
+                                     line_col='tercile', line_styles=styles)
+        for ax in fig.axes:
+            lines = {c.get_label(): c.lines[0] for c in ax.containers}
+            np.testing.assert_allclose(lines['high'].get_ydata(), [0.6, 1.6])
+            np.testing.assert_allclose(lines['low'].get_ydata(), [0.2, 1.2])
+            assert lines['low'].get_alpha() == 0.4
         plt.close(fig)
 
 

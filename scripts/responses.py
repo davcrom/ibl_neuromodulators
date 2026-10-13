@@ -41,7 +41,7 @@ matplotlib.use('Agg')  # batch figure generation; never open interactive windows
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
-    SESSIONS_FPATH, SESSIONS_H5_DIR,
+    AGGREGATION_MODES, AGGREGATION_UNITS, SESSIONS_FPATH, SESSIONS_H5_DIR,
     RESPONSES_DIR, RESPONSE_FIGURES_DIR, RESPONSE_MAGNITUDE_COLUMNS,
     MASKING_DIAGNOSTIC_GROUP_COLS,
     MASKING_DIAGNOSTIC_STATISTICS,
@@ -68,17 +68,6 @@ from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions,
 # =========================================================================
 # Condition aggregation
 # =========================================================================
-
-# The spec's three aggregation modes as `analysis.aggregate_conditions`
-# arguments: what each mean is taken over, and whether the between-subject
-# offset is removed first. `pool` weights trials, `subject` weights mice, and
-# `subject_centered` weights recordings with each subject's offset removed.
-AGGREGATION_MODES = {
-    'pool': {'unit_cols': None, 'center_by': None},
-    'subject': {'unit_cols': ['subject'], 'center_by': None},
-    'subject_centered': {'unit_cols': ['eid', 'brain_region'],
-                         'center_by': 'subject'},
-}
 
 # Condition keys of the event-triggered averages. No stimulus-side split: the
 # traces are grouped by contrast and outcome alone.
@@ -390,11 +379,13 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
                 continue
             agg_df = cells[(cells['target_NM'] == target_nm)
                            & (cells['event'] == event)]
-            fig = plot_relative_contrast(
-                agg_df, target_nm, event, window_label=response_col,
-                count_label=f"{df_group['eid'].nunique()} sessions, "
-                            f"{df_group['subject'].nunique()} subjects")
             event_label = event.replace('_times', '')
+            fig = plot_relative_contrast(
+                agg_df, target_nm,
+                f'{target_nm} response at {event_label}\n'
+                f"{df_group['eid'].nunique()} sessions, "
+                f"{df_group['subject'].nunique()} mice; "
+                f'mean ± SEM over {AGGREGATION_UNITS[mode]}')
             fname = f'{target_nm}_{event_label}_{response_col}_{mode}.svg'
             fig.savefig(figures_dir / fname, dpi=FIGURE_DPI,
                         bbox_inches='tight')

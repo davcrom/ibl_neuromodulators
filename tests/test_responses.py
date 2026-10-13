@@ -818,15 +818,14 @@ class TestPlotResponseFigures:
         that cohort-event's trials, one row per (side, contrast, outcome)."""
         from scripts import responses
         _, magnitudes = _make_movement_group(n_per_cell=5)
-        trials = magnitudes
+        magnitudes = magnitudes[magnitudes['event'] == 'stimOnTrigger_times']
 
         with patch.object(responses, 'plot_relative_contrast') as drawer:
             responses.plot_response_figures(magnitudes, tmp_path,
                                             modes=('pool',))
 
-        agg_df, target_nm, event = drawer.call_args_list[0].args
-        cell = trials[(trials['target_NM'] == target_nm)
-                      & (trials['event'] == event)]
+        agg_df, target_nm, _ = drawer.call_args_list[0].args
+        cell = magnitudes[magnitudes['target_NM'] == target_nm]
         expected = (cell.groupby(['side', 'contrast', 'feedbackType'])
                     ['response'].mean().sort_index())
         drawn = (agg_df.set_index(['side', 'contrast', 'feedbackType'])

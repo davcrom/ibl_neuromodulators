@@ -1827,9 +1827,16 @@ def plot_masking_diagnostics(diagnostics, target_nm, event, fig=None):
     return fig
 
 
-def plot_relative_contrast(agg_df, target_nm, event, fig=None,
-                           window_label=None, count_label=None):
-    """Plot aggregated response magnitude by contrast, contra and ipsi panels.
+# Lines of the response contrast curves: one per trial outcome.
+FEEDBACK_LINE_STYLES = {1: {'linestyle': '-', 'label': 'correct'},
+                        -1: {'linestyle': '--', 'label': 'incorrect'}}
+
+
+def plot_relative_contrast(agg_df, target_nm, title,
+                           ylabel=r'$\Delta$ activity (z-score)',
+                           line_col='feedbackType',
+                           line_styles=FEEDBACK_LINE_STYLES, fig=None):
+    """Plot aggregated means by contrast, contra and ipsi panels.
 
     A pure drawer: the means and SEMs are drawn exactly as given, with no
     aggregation, correction or trial selection of its own. Produce ``agg_df``
@@ -1842,22 +1849,24 @@ def plot_relative_contrast(agg_df, target_nm, event, fig=None,
     Parameters
     ----------
     agg_df : pd.DataFrame
-        One row per condition of a single (target_NM × event) group, in the
+        One row per condition of a single target-NM, in the
         ``aggregate_conditions`` output shape: group keys ``side``
-        ('contra' / 'ipsi'), ``contrast`` (absolute) and ``feedbackType``,
-        plus ``mean``, ``sem`` and ``n``.
+        ('contra' / 'ipsi'), ``contrast`` (absolute) and ``line_col``, plus
+        ``mean``, ``sem`` and ``n``.
     target_nm : str
-        Target neuromodulator label; used for the title and color lookup.
-    event : str
-        Raw event name (e.g. 'stimOn_times'); used for the title.
+        Target-NM label; picks the line color.
+    title : str
+        Figure suptitle.
+    ylabel : str
+        What ``mean`` holds.
+    line_col : str
+        Column whose values split the lines.
+    line_styles : dict
+        ``line_col`` value -> ``errorbar`` keyword arguments, one line each in
+        dict order; values absent from the frame draw nothing.
     fig : plt.Figure or None
         Figure with two existing axes to draw on. If None, a new figure is
         created with ``plt.subplots(1, 2, sharey=True)``.
-    window_label : str or None
-        Label for the response window (e.g. 'early', 'late').
-    count_label : str or None
-        Second title line describing the data the aggregate was taken over
-        (e.g. '42 sessions, 9 subjects'); the caller holds those counts.
 
     Returns
     -------
@@ -1868,14 +1877,8 @@ def plot_relative_contrast(agg_df, target_nm, event, fig=None,
                               layout='constrained')
 
     ax_c, ax_i = fig.axes[0], fig.axes[1]
-
-    event_label = event.replace('_times', '')
-    _window = window_label or ''
     color = TARGETNM_COLORS.get(target_nm, 'black')
-    fig.suptitle(
-        f'{target_nm} — {event_label} ({_window})\n{count_label or ""}',
-        fontsize=LABELFONTSIZE,
-    )
+    fig.suptitle(title, fontsize=LABELFONTSIZE)
 
     # Contrasts from the whole frame so both panels share the same x-axis
     contrasts = sorted(agg_df['contrast'].unique()) if len(agg_df) > 0 else []
@@ -1884,21 +1887,19 @@ def plot_relative_contrast(agg_df, target_nm, event, fig=None,
     for ax, side in ((ax_c, 'contra'), (ax_i, 'ipsi')):
         df_side = agg_df[agg_df['side'] == side]
 
-        for feedback, ls in ((1, '-'), (-1, '--')):
-            df_fb = df_side[df_side['feedbackType'] == feedback]
-            if len(df_fb) == 0:
+        for value, style in line_styles.items():
+            df_line = df_side[df_side[line_col] == value]
+            if len(df_line) == 0:
                 continue
 
-            by_contrast = df_fb.set_index('contrast').reindex(contrasts)
-            label = 'correct' if feedback == 1 else 'incorrect'
+            by_contrast = df_line.set_index('contrast').reindex(contrasts)
             ax.errorbar(ranks, by_contrast['mean'].values,
                         yerr=by_contrast['sem'].values.astype(float),
-                        marker='o', color=color, linestyle=ls, label=label)
+                        marker='o', color=color, **style)
 
         ax.set_xticks(ranks)
         ax.set_xticklabels([f'{c:g}' for c in contrasts])
         ax.set_xlabel('Contrast level')
-        ax.set_yticks([-1, 0, 1, 2])
         ax.axhline(0, ls='--', color='gray', lw=0.5)
 
     # Invert contra axis so highest contrast is on the far left
@@ -1909,7 +1910,7 @@ def plot_relative_contrast(agg_df, target_nm, event, fig=None,
     ax_i.text(0.95, 0.02, 'Ipsi', ha='right', transform=ax_i.transAxes,
               fontsize=TICKFONTSIZE)
 
-    ax_c.set_ylabel(r'$\Delta$ activity (z-score)')
+    ax_c.set_ylabel(ylabel)
     ax_i.tick_params(left=False)
     ax_i.spines['left'].set_visible(False)
     for ax in (ax_c, ax_i):
