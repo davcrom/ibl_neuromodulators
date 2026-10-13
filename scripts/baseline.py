@@ -40,7 +40,7 @@ from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
 from iblnm.io import _get_default_connection
 from iblnm.vis import (causal_label, plot_baseline_schematic,
                        plot_baseline_tercile_curves,
-                       plot_baseline_tercile_difference,
+                       plot_baseline_tercile_difference, plot_block_switch,
                        plot_ols_dropone_target_violin)
 
 from iblphotometry import processing
@@ -557,6 +557,16 @@ def plot_tercile_figures(group, outcome: str, figures_dir: Path) -> None:
         plt.close(fig)
 
 
+def plot_block_switch_figures(frame: pd.DataFrame, figures_dir: Path) -> None:
+    """Save ``{target_NM}_block_switch.svg`` per target from
+    :func:`block_switch_traces` over ``frame``."""
+    for target_nm, traces in block_switch_traces(frame).items():
+        fig = plot_block_switch(traces, target_nm)
+        fig.savefig(figures_dir / f'{target_nm}_block_switch.svg',
+                    dpi=FIGURE_DPI, bbox_inches='tight')
+        plt.close(fig)
+
+
 if __name__ == '__main__':
     args = parse_args()
 
@@ -606,6 +616,11 @@ if __name__ == '__main__':
     plot_target_figures(fits, table, args.outcome, BASELINE_FIGURES_DIR)
     print("Measuring tercile curves...")
     plot_tercile_figures(group, args.outcome, BASELINE_FIGURES_DIR)
+    print("Tracing block switches...")
+    plot_block_switch_figures(
+        pd.concat([frame for frame in group.process(block_switch_frame)
+                   if frame is not None], ignore_index=True),
+        BASELINE_FIGURES_DIR)
 
     example = group.sessions[group.sessions['eid'] == EXAMPLE_EID]
     if len(example):

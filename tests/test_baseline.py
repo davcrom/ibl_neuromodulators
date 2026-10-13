@@ -269,6 +269,29 @@ class TestBlockSwitchTraces:
         np.testing.assert_allclose(traces['DR-5HT']['contra']['mean'][:, 0], 0)
 
 
+class TestPlotBlockSwitchFigures:
+
+    def test_one_figure_per_target_from_its_own_mice(self, tmp_path):
+        import matplotlib.pyplot as plt
+        from unittest.mock import MagicMock, patch
+        from scripts import baseline
+        frame = pd.concat([_switch_recording('A', 'a0', 1.0),
+                           _switch_recording('B', 'b0', 0.0, 'DR-5HT')],
+                          ignore_index=True)
+        drawer = MagicMock(side_effect=lambda *a, **k: plt.figure())
+
+        with patch.object(baseline, 'plot_block_switch', drawer):
+            baseline.plot_block_switch_figures(frame, tmp_path)
+
+        drawn = {call.args[1]: call.args[0] for call in drawer.call_args_list}
+        assert set(drawn) == {'VTA-DA', 'DR-5HT'}
+        # Twenty trials, so the last lag of the 10-trial window is off the edge.
+        baseline = drawn['DR-5HT']['contra']['mean'][:-1, 0]
+        np.testing.assert_allclose(baseline, 0)
+        assert {p.name for p in tmp_path.glob('*.svg')} == {
+            'VTA-DA_block_switch.svg', 'DR-5HT_block_switch.svg'}
+
+
 class TestPlotTargetFigures:
 
     def test_each_target_figure_receives_its_four_labels(self, tmp_path):
