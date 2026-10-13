@@ -20,7 +20,7 @@ from iblnm.config import (
     TARGETNM_COLORS, TARGETNMS_TO_ANALYZE,
     TICKFONTSIZE, LABELFONTSIZE,
 )
-from iblnm.analysis import grouped_permutation_spearman, raised_cosine_basis
+from iblnm.analysis import raised_cosine_basis
 from iblnm.util import get_contrast_coding
 
 
@@ -4233,26 +4233,30 @@ def plot_state_encoding_population(
     quantity_labels: Mapping[str, str],
     param_labels: Mapping[str, str],
     color: str,
-    n_permutations: int = 1000,
-    seed: int = 0,
+    stats: pd.DataFrame,
+    alpha: float = 0.05,
 ) -> plt.Figure:
     """One cohort's per-state neural values against its DDM parameters.
 
     One block per ``param_labels`` entry, side by side and titled by the
     parameter. Within a block, one row per ``measure_labels`` entry and one
     column per ``quantity_labels`` entry, each plotted against that parameter.
-    Each point is one (mouse, state), in the cohort ``color``, with one marker
-    per mouse. State labels are unaligned across mice, so the parameter on x
-    is what places a state, not its label. Each panel is annotated top-left
-    with Spearman's rho and a p-value from shuffling values within mouse
-    (``analysis.grouped_permutation_spearman``), or ``ρ=n/a (n<3)`` when it
-    holds fewer than 3 finite points; the points are drawn either way.
+    Each recording's states are joined by a line in x order, with one marker
+    per recording, all in the cohort ``color``: the line's slope is the
+    within-recording relationship the panel's statistic summarizes, and its
+    height the recording's offset. State labels are unaligned across
+    recordings, so the parameter on x is what places a state, not its label.
+
+    Each panel is annotated top-left from ``stats`` with ``ρ=… p=… q=…``. A
+    panel with ``q < alpha`` reads bold with a trailing ``*`` and has its frame
+    thickened, so significant panels stand out at figure scale; a panel with
+    no rho reads ``ρ=n/a``.
 
     Parameters
     ----------
     table : pandas.DataFrame
-        One cohort's rows, one per (mouse, state, quantity, measure):
-        ``mouse``, ``quantity``, ``measure``, ``value`` and the
+        One cohort's rows, one per (recording, state, quantity, measure):
+        ``recording``, ``quantity``, ``measure``, ``value`` and the
         ``param_labels`` columns.
     title : str
         Figure title, the cohort.
@@ -4260,18 +4264,20 @@ def plot_state_encoding_population(
         Key -> plain-English name, each in row, column and block order.
     color : str
         The cohort's color.
-    n_permutations : int
-        Within-mouse shuffles in each panel's Spearman null.
-    seed : int
-        Seed of every panel's shuffles, so the p-values are reproducible.
+    stats : pandas.DataFrame
+        One row per panel: ``param``, ``measure``, ``quantity``, ``rho``,
+        ``p_value``, ``q_value``.
+    alpha : float
+        The q-value below which a panel is marked significant.
 
     Returns
     -------
     matplotlib.figure.Figure
-        One subfigure per parameter, then an outside mouse->marker legend.
+        One subfigure per parameter, then an outside recording->marker legend.
     """
-    mice = sorted(table['mouse'].unique())
-    markers = dict(zip(mice, itertools.cycle(MOUSE_MARKERS)))
+    recordings = sorted(table['recording'].unique())
+    markers = dict(zip(recordings, itertools.cycle(MOUSE_MARKERS)))
+    panel_stats = stats.set_index(['param', 'measure', 'quantity'])
     fig = plt.figure(figsize=(3 * len(quantity_labels) * len(param_labels) + 1,
                               len(measure_labels) * ROW_HEIGHT + 0.5),
                      layout='constrained')
@@ -4284,29 +4290,45 @@ def plot_state_encoding_population(
             for (quantity, quantity_label), ax in zip(quantity_labels.items(), row):
                 cell = table[(table['measure'] == measure)
                              & (table['quantity'] == quantity)]
-                for mouse, points in cell.groupby('mouse'):
+                for recording, points in cell.groupby('recording'):
+                    points = points.sort_values(param)
+                    ax.plot(points[param], points['value'], color=color,
+                            alpha=POINT_ALPHA, linewidth=0.8)
                     ax.scatter(points[param], points['value'], s=16,
-                               marker=markers[mouse], color=color,
+                               marker=markers[recording], color=color,
                                alpha=POINT_ALPHA)
-                rho, p = grouped_permutation_spearman(
-                    cell[param], cell['value'], cell['mouse'],
-                    n_permutations, seed)
-                ax.annotate('ρ=n/a (n<3)' if np.isnan(rho)
-                            else f'ρ={rho:.2f} p={p:.3f}',
-                            (0.05, 0.95), xycoords='axes fraction',
-                            ha='left', va='top', fontsize=6)
+                _annotate_panel_stats(ax, panel_stats.loc[(param, measure, quantity)],
+                                      alpha)
                 ax.axhline(0, color='gray', linestyle='--', alpha=0.5)
                 ax.set_title(quantity_label, fontsize=9)
                 ax.set_xlabel(param_label, fontsize=8)
                 ax.set_ylabel(measure_label, fontsize=8)
                 ax.tick_params(labelsize=7)
-    fig.legend(handles=[Line2D([], [], marker=marker, linestyle='none',
-                               color=color, label=mouse)
-                        for mouse, marker in markers.items()],
-               title='mouse', frameon=False, fontsize=TICKFONTSIZE,
+    fig.legend(handles=[Line2D([], [], marker=marker, color=color,
+                               label=recording)
+                        for recording, marker in markers.items()],
+               title='recording', frameon=False, fontsize=TICKFONTSIZE,
                loc='outside right upper')
     fig.suptitle(title)
     return fig
+
+
+def _annotate_panel_stats(ax: plt.Axes, panel: pd.Series, alpha: float) -> None:
+    """Write a panel's ``ρ=… p=… q=…``; bold, starred and framed if q < alpha."""
+    if np.isnan(panel['rho']):
+        ax.annotate('ρ=n/a', (0.05, 0.95), xycoords='axes fraction',
+                    ha='left', va='top', fontsize=6)
+        return
+    significant = panel['q_value'] < alpha
+    text = (f"ρ={panel['rho']:.2f} p={panel['p_value']:.3f} "
+            f"q={panel['q_value']:.3f}" + (' *' if significant else ''))
+    ax.annotate(text, (0.05, 0.95), xycoords='axes fraction', ha='left',
+                va='top', fontsize=6,
+                fontweight='bold' if significant else 'normal')
+    if significant:
+        for spine in ax.spines.values():
+            spine.set_linewidth(2.0)
+            spine.set_color('black')
 
 
 def plot_state_param_scatter(

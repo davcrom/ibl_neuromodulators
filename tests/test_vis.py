@@ -3166,58 +3166,72 @@ class TestStateEncodingPopulation:
                       'stimulus': 'stimulus response'}
     QUANTITY_LABELS = {'magnitude': 'mean response',
                        'side': 'contra − ipsi stimulus (SD)'}
-    PARAM_LABELS = {'k': 'k', 'a0': 'a₀'}
+    PARAM_LABELS = {'k': 'k', 'abs_bias': '|a₀ − 0.5|'}
     COLOR = '#ff0000'
 
     def _table(self):
+        # Two recordings, three states each, listed out of x order.
         rows = []
-        for mouse, k, a0 in [('M1', 1.0, 0.3), ('M2', 2.0, 0.7)]:
-            for measure in self.MEASURE_LABELS:
-                for offset, quantity in enumerate(self.QUANTITY_LABELS):
-                    rows.append({'mouse': mouse, 'target_NM': 'VTA-DA',
-                                 'state': 1, 'measure': measure,
-                                 'quantity': quantity, 'k': k, 'a0': a0,
-                                 'value': 10 * offset + k})
-        return pd.DataFrame(rows)
-
-    def _monotone_table(self):
-        # Three states per mouse, value rising with k in every panel.
-        rows = []
-        for mouse, shift in [('M1', 0.0), ('M2', 10.0)]:
-            for state, k in enumerate([1.0, 2.0, 3.0]):
+        for recording, shift in [('M1 l', 0.0), ('M2 r', 10.0)]:
+            for state, k in zip([1, 2, 3], [3.0, 1.0, 2.0]):
                 for measure in self.MEASURE_LABELS:
-                    for quantity in self.QUANTITY_LABELS:
-                        rows.append({'mouse': mouse, 'target_NM': 'VTA-DA',
-                                     'state': state, 'measure': measure,
-                                     'quantity': quantity, 'k': k + shift,
-                                     'a0': 0.1 * k, 'value': 2 * (k + shift)})
+                    for offset, quantity in enumerate(self.QUANTITY_LABELS):
+                        rows.append({'recording': recording, 'state': state,
+                                     'measure': measure, 'quantity': quantity,
+                                     'k': k + shift, 'abs_bias': 0.1 * k,
+                                     'value': 10 * offset + k + shift})
         return pd.DataFrame(rows)
 
-    def _figure(self, table=None):
+    def _stats(self, q_value=0.5, rho=0.5):
+        return pd.DataFrame([
+            {'param': param, 'measure': measure, 'quantity': quantity,
+             'rho': rho, 'p_value': 0.2, 'q_value': q_value}
+            for param in self.PARAM_LABELS for measure in self.MEASURE_LABELS
+            for quantity in self.QUANTITY_LABELS])
+
+    def _figure(self, stats=None):
         from iblnm.vis import plot_state_encoding_population
         return plot_state_encoding_population(
-            self._table() if table is None else table, 'VTA-DA',
-            self.MEASURE_LABELS, self.QUANTITY_LABELS, self.PARAM_LABELS,
-            self.COLOR, n_permutations=50, seed=0)
+            self._table(), 'VTA-DA', self.MEASURE_LABELS, self.QUANTITY_LABELS,
+            self.PARAM_LABELS, self.COLOR,
+            self._stats() if stats is None else stats)
 
-    @staticmethod
-    def _annotation(ax):
-        return ax.texts[0].get_text()
-
-    def test_panel_annotated_with_spearman_rho_and_p(self):
-        fig = self._figure(self._monotone_table())
-
-        ax = fig.subfigs[0].axes[0]  # k block, baseline, mean response
-        assert self._annotation(ax).startswith('ρ=1.00 p=')
-        plt.close(fig)
-
-    def test_panel_with_fewer_than_three_points_reads_na_and_keeps_points(self):
+    def test_panel_annotated_from_the_stats_table(self):
         fig = self._figure()
 
-        for block in fig.subfigs:
-            for ax in block.axes:
-                assert self._annotation(ax) == 'ρ=n/a (n<3)'
-                assert sum(len(c.get_offsets()) for c in ax.collections) == 2
+        ax = fig.subfigs[0].axes[0]
+        text = ax.texts[0]
+        assert text.get_text() == 'ρ=0.50 p=0.200 q=0.500'
+        assert text.get_fontweight() == 'normal'
+        plt.close(fig)
+
+    def test_significant_panel_is_bold_starred_and_framed(self):
+        fig = self._figure(self._stats(q_value=0.01))
+        plain = self._figure()
+
+        ax = fig.subfigs[0].axes[0]
+        assert ax.texts[0].get_text() == 'ρ=0.50 p=0.200 q=0.010 *'
+        assert ax.texts[0].get_fontweight() == 'bold'
+        assert (ax.spines['left'].get_linewidth()
+                > plain.subfigs[0].axes[0].spines['left'].get_linewidth())
+        plt.close(fig)
+        plt.close(plain)
+
+    def test_untestable_panel_reads_na(self):
+        fig = self._figure(self._stats(q_value=np.nan, rho=np.nan))
+
+        assert fig.subfigs[0].axes[0].texts[0].get_text() == 'ρ=n/a'
+        plt.close(fig)
+
+    def test_each_recording_is_one_line_through_its_states_in_x_order(self):
+        fig = self._figure()
+
+        ax = fig.subfigs[0].axes[0]  # k, baseline, mean response
+        lines = [line for line in ax.lines if len(line.get_xdata()) == 3]
+        assert [line.get_xdata().tolist() for line in lines] == [
+            [1.0, 2.0, 3.0], [11.0, 12.0, 13.0]]
+        assert [line.get_ydata().tolist() for line in lines] == [
+            [1.0, 2.0, 3.0], [11.0, 12.0, 13.0]]
         plt.close(fig)
 
     def test_one_block_per_parameter_each_plotting_every_quantity(self):
@@ -3225,28 +3239,15 @@ class TestStateEncodingPopulation:
 
         # One block per parameter, in order, titled by it.
         blocks = fig.subfigs
-        assert [block._suptitle.get_text() for block in blocks] == ['k', 'a₀']
-        # Within the a₀ block: rows are measures, columns quantities.
+        assert [block._suptitle.get_text() for block in blocks] == [
+            'k', '|a₀ − 0.5|']
+        # Within the second block: rows are measures, columns quantities.
         axes = np.array(blocks[1].axes).reshape(2, 2)
         ax = axes[1, 1]
-        assert ax.get_xlabel() == 'a₀'
+        assert ax.get_xlabel() == '|a₀ − 0.5|'
         assert ax.get_title() == 'contra − ipsi stimulus (SD)'
         assert ax.get_ylabel() == 'stimulus response'
-        points = sorted(c.get_offsets()[0].tolist() for c in ax.collections)
-        assert points == [[0.3, 11.0], [0.7, 12.0]]
         assert fig._suptitle.get_text() == 'VTA-DA'
-        plt.close(fig)
-
-    def test_each_mouse_has_its_own_marker_in_the_cohort_color(self):
-        from matplotlib import colors
-
-        fig = self._figure()
-
-        ax = fig.subfigs[0].axes[0]
-        markers = [c.get_paths()[0].vertices.tobytes() for c in ax.collections]
-        assert len(markers) == 2 and markers[0] != markers[1]
-        assert {colors.to_hex(c.get_facecolor()[0]) for c in ax.collections} \
-            == {self.COLOR}
         plt.close(fig)
 
 

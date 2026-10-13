@@ -911,17 +911,22 @@ def permutation_pvalue(observed: float, null, alternative: str = 'two-sided') ->
 def grouped_permutation_spearman(
     x, y, groups, n_permutations: int = 1000, seed: int = 0,
 ) -> tuple[float, float]:
-    """Spearman correlation with a p-value from shuffling y within groups.
+    """Within-group Spearman correlation, tested by shuffling y within groups.
 
-    Points sharing a group are not independent (e.g. one mouse's DDM states),
-    so the null keeps each group's x values and permutes only which of that
-    group's y values they pair with.
+    Points sharing a group are not independent (e.g. one recording's DDM
+    states), and groups can differ in level. Both x and y are therefore
+    centered on their group's mean before the correlation, so rho measures
+    whether, within a group, larger x goes with larger y, pooled over groups
+    — the rank analogue of a repeated-measures correlation. The null keeps
+    each group's x values and permutes only which of that group's y values
+    they pair with, which asks the same question.
 
     Parameters
     ----------
     x, y : 1-D array-like
         Paired values. Pairs where either is not finite are dropped, together
-        with their group label.
+        with their group label; a group left with one pair carries no
+        within-group information and is dropped too.
     groups : 1-D array-like
         Group label per pair; shuffles never move y across labels.
     n_permutations : int
@@ -933,13 +938,18 @@ def grouped_permutation_spearman(
     -------
     rho, p : float
         Spearman's rho and its two-sided add-one permutation p-value
-        (``permutation_pvalue``). Both NaN when fewer than 3 finite pairs
-        remain.
+        (``permutation_pvalue``). Both NaN when fewer than 3 pairs remain,
+        or when x or y does not vary within any group.
     """
-    x, y, groups = np.asarray(x), np.asarray(y), np.asarray(groups)
-    finite = np.isfinite(x) & np.isfinite(y)
-    x, y, groups = x[finite], y[finite], groups[finite]
-    if len(x) < 3:
+    pairs = pd.DataFrame({'x': x, 'y': y, 'group': groups})
+    pairs = pairs[np.isfinite(pairs['x']) & np.isfinite(pairs['y'])]
+    pairs = pairs[pairs.groupby('group')['x'].transform('size') > 1]
+    if len(pairs) < 3:
+        return np.nan, np.nan
+    centered = pairs[['x', 'y']] - pairs.groupby('group')[['x', 'y']].transform('mean')
+    x, y, groups = (centered['x'].to_numpy(), centered['y'].to_numpy(),
+                    pairs['group'].to_numpy())
+    if np.ptp(x) == 0 or np.ptp(y) == 0:
         return np.nan, np.nan
     rho = spearmanr(x, y).statistic
     rng = np.random.default_rng(seed)

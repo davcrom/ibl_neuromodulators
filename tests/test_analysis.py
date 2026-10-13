@@ -4597,17 +4597,28 @@ class TestGroupedPermutationSpearman:
         assert rho > 0.8
         assert p < 0.05
 
+    def test_rho_measures_the_within_group_relationship(self):
+        # Within each group y rises with x, but the group with larger x sits
+        # lower overall: pooled raw values would correlate negatively.
+        groups = np.repeat([0, 1], 3)
+        x = np.array([1.0, 2.0, 3.0, 11.0, 12.0, 13.0])
+        y = np.array([10.0, 11.0, 12.0, 0.0, 1.0, 2.0])
+
+        rho, _ = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
+
+        assert rho == pytest.approx(1.0)
+
     def test_shuffles_never_cross_groups(self):
-        # x is constant within each group, so a within-group shuffle of y
-        # leaves every pair's x unchanged and every null rho equals rho.
-        rng = np.random.default_rng(2)
-        groups = np.repeat(np.arange(10), 3)
-        x = np.repeat(rng.normal(size=10), 3)
-        y = rng.normal(size=30)
+        # Two groups of two, both concordant. Within-group shuffles reach only
+        # 4 pairings, 1 as concordant as the data: two-sided p near 0.5.
+        # Shuffling across groups would reach 24, putting p near 0.08.
+        groups = np.array([0, 0, 1, 1])
+        x = np.array([1.0, 2.0, 3.0, 4.0])
+        y = np.array([1.0, 2.0, 3.0, 4.0])
 
-        _, p = grouped_permutation_spearman(x, y, groups, n_permutations=200, seed=0)
+        _, p = grouped_permutation_spearman(x, y, groups, n_permutations=2000, seed=0)
 
-        assert p == 1.0
+        assert p > 0.3
 
     def test_same_seed_gives_same_p(self):
         rng = np.random.default_rng(3)
@@ -4620,13 +4631,15 @@ class TestGroupedPermutationSpearman:
         assert first[1] == second[1]
 
     def test_non_finite_pairs_dropped_with_their_group(self):
-        x = np.array([1.0, 2.0, 3.0, 4.0, np.nan])
-        y = np.array([1.0, 3.0, 2.0, np.inf, 5.0])
-        groups = np.array([0, 0, 1, 1, 1])
+        # Groups 0 and 2 concordant, group 1 discordant: centered rho is 1/3.
+        # Group 1's infinite y and group 3's NaN x are dropped before centering.
+        x = np.array([1.0, 2.0, 3.0, 4.0, 10.0, 5.0, 6.0, 7.0, np.nan])
+        y = np.array([1.0, 2.0, 2.0, 1.0, np.inf, 1.0, 2.0, 9.0, 9.0])
+        groups = np.array([0, 0, 1, 1, 1, 2, 2, 3, 3])
 
         rho, _ = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
 
-        assert rho == pytest.approx(0.5)
+        assert rho == pytest.approx(1 / 3)
 
     def test_fewer_than_three_finite_pairs_returns_nan(self):
         x = np.array([1.0, 2.0, np.nan, 4.0])

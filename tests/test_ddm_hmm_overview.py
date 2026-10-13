@@ -852,3 +852,26 @@ def test_contra_bias_codes_bias_toward_the_fiber_s_contralateral_side(
     coded = ddm.contra_bias(params, hemisphere)
 
     assert np.allclose(coded['contra_bias'], expected, equal_nan=True)
+
+
+def test_encoding_stats_tests_every_panel_within_recording_and_corrects_per_figure():
+    """One row per (parameter, measure, quantity); rho is within recording.
+
+    In every panel, each recording's value rises with ``k`` while the
+    recording with larger ``k`` sits lower overall, so only a within-recording
+    rho is +1. The q-values correct the figure's panels as one family.
+    """
+    recordings = pd.DataFrame({'recording': np.repeat(['M1 l', 'M2 l'], 3),
+                               'k': [1.0, 2.0, 3.0, 11.0, 12.0, 13.0],
+                               'value': [10.0, 11.0, 12.0, 0.0, 1.0, 2.0]})
+    table = pd.concat([recordings.assign(measure=measure, quantity=quantity)
+                       for measure in ddm.MEASURE_LABELS
+                       for quantity in ddm.POPULATION_QUANTITIES],
+                      ignore_index=True)
+
+    stats = ddm.encoding_stats(table, {'k': 'k'})
+
+    assert len(stats) == len(ddm.MEASURE_LABELS) * len(ddm.POPULATION_QUANTITIES)
+    assert set(stats['param']) == {'k'}
+    assert np.allclose(stats['rho'], 1.0)
+    assert (stats['q_value'] >= stats['p_value']).all()

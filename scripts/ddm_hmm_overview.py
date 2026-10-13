@@ -28,9 +28,10 @@ hemisphere suffix where the fiber has none),
    contralateral − ipsilateral stimulus, 100 % − 6.25 % contrast), in units of
    the session's own spread over those two levels' trials.
 
-Two across-mouse neural figures per target-NM cohort plot each (mouse, DDM
-state)'s session-averaged mean response, outcome difference, side difference
-and contrast difference, one row per window, one marker per mouse.
+Two across-recording neural figures per target-NM cohort plot each
+(recording, DDM state)'s session-averaged mean response, outcome difference,
+side difference and contrast difference, one row per window, each recording's
+states joined by a line in x order.
 ``figures/ddm-hmm/encoding/raw/{target_NM}.svg`` plots them against the
 state's ``k``, its bias toward the fiber's contralateral side (``a0``,
 flipped for right fibers; none for a fiber without a hemisphere) and bias
@@ -38,8 +39,10 @@ strength ``|a0 − 0.5|``, one block each.
 ``figures/ddm-hmm/encoding/pca/{target_NM}.svg`` plots them against the state's PC1 and
 PC2 of ``B``, ``k`` and ``|a0 − 0.5|``, each centered within mouse, from one
 PCA over every fitted mouse; each block's label lists its loadings. Every
-panel carries Spearman's rho with a p-value from shuffling within mouse, since
-a mouse's states are not independent points.
+panel carries a within-recording Spearman rho (values centered on their
+recording's mean), its p-value from shuffling within recording, and its
+Benjamini–Hochberg q-value over the figure's panels; a panel with q < 0.05 is
+bold, starred and framed.
 
 It also writes one across-mouse figure,
 ``figures/ddm-hmm/ddm_param_scatter.svg``: a 3D scatter of every mouse's
@@ -74,9 +77,9 @@ from iblnm.config import (
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
-    fit_lagged_kernels, normalized_outcome_difference,
-    principal_component_scores, state_dwell_times, switch_indexers,
-    transition_traces,
+    add_fdr_qvalues, fit_lagged_kernels, grouped_permutation_spearman,
+    normalized_outcome_difference, principal_component_scores,
+    state_dwell_times, switch_indexers, transition_traces,
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
@@ -128,9 +131,10 @@ POPULATION_PARAMS = {'k': 'k', 'contra_bias': 'contralateral bias',
 # Bias enters as its strength, |a0 − 0.5|: many mice hold states biased each
 # way, and the components should carry how biased a state is, not to which side.
 PCA_PARAMS = {'B': 'B', 'k': 'k', 'abs_bias': '|a₀ − 0.5|'}
-# Within-mouse shuffles behind each population panel's Spearman p-value, and
-# their seed, so the p-values are the same on every run.
-SPEARMAN_PERMUTATIONS = 1000
+# Within-recording shuffles behind each population panel's Spearman p-value,
+# and their seed, so the p-values are the same on every run. Enough that the
+# smallest reachable p clears a Benjamini–Hochberg cut over a figure's panels.
+SPEARMAN_PERMUTATIONS = 10000
 SPEARMAN_SEED = 0
 # Half-window in trials of the posterior kernels, and their ridge penalty.
 # Narrower than SWITCH_WINDOW: the median state run is ~2 trials, so the
@@ -626,6 +630,42 @@ def param_components(params: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]
     return params.assign(**dict(zip(pcs, scores.T))), pc_labels
 
 
+def encoding_stats(cohort: pd.DataFrame, param_labels: dict) -> pd.DataFrame:
+    """Within-recording Spearman test of every panel of one encoding figure.
+
+    Each panel — one ``param_labels`` parameter against one
+    (measure, quantity) value — is tested with
+    :func:`iblnm.analysis.grouped_permutation_spearman` grouped by
+    ``recording``: rho on values centered within recording, p from
+    :data:`SPEARMAN_PERMUTATIONS` within-recording shuffles. The figure's
+    panels are then corrected together (Benjamini–Hochberg), one family per
+    figure, since each figure is read on its own.
+
+    Parameters
+    ----------
+    cohort : pandas.DataFrame
+        One cohort's population rows: ``recording``, ``measure``,
+        ``quantity``, ``value`` and the ``param_labels`` columns.
+    param_labels : dict
+        The figure's block parameters; only the keys are read.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per panel: ``param``, ``measure``, ``quantity``, ``rho``,
+        ``p_value`` and ``q_value``; NaN where a panel has too few points.
+    """
+    rows = []
+    for (measure, quantity), cell in cohort.groupby(['measure', 'quantity']):
+        for param in param_labels:
+            rho, p = grouped_permutation_spearman(
+                cell[param], cell['value'], cell['recording'],
+                SPEARMAN_PERMUTATIONS, SPEARMAN_SEED)
+            rows.append({'param': param, 'measure': measure,
+                         'quantity': quantity, 'rho': rho, 'p_value': p})
+    return add_fdr_qvalues(pd.DataFrame(rows))
+
+
 def _save(fig: plt.Figure, name: str, keep_open: bool = False) -> None:
     """Save ``fig`` to ``DDM_HMM_FIGURES_DIR/{name}.svg``, then close it.
 
@@ -758,7 +798,7 @@ def main(one=None, show: bool = False) -> None:
             _save(plot_state_encoding_population(
                       cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
                       param_labels, TARGETNM_COLORS[target_nm],
-                      SPEARMAN_PERMUTATIONS, SPEARMAN_SEED),
+                      encoding_stats(cohort, param_labels)),
                   f'encoding/{folder}/{target_nm}')
 
     n_figures = (len(by_subject) + n_recordings
