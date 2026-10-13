@@ -602,12 +602,15 @@ def param_components(params: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]
 def _save(fig: plt.Figure, name: str, keep_open: bool = False) -> None:
     """Save ``fig`` to ``DDM_HMM_FIGURES_DIR/{name}.svg``, then close it.
 
+    ``name`` is a path relative to ``DDM_HMM_FIGURES_DIR`` and may name a
+    sub-folder (``'encoding/raw/VTA-DA'``), which is created if absent.
     ``keep_open`` leaves the figure in matplotlib's registry so a later
     ``plt.show()`` can put it on screen — the parameter scatter is 3D and worth
     rotating by hand, where the flat figures are not.
     """
-    DDM_HMM_FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    fig.savefig(DDM_HMM_FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
+    path = DDM_HMM_FIGURES_DIR / f'{name}.svg'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, bbox_inches='tight')
     if not keep_open:
         plt.close(fig)
 

@@ -809,6 +809,14 @@ def test_param_components_label_each_pc_with_its_signed_loadings():
                    for name in ddm.PCA_PARAMS.values())
 
 
+def test_save_writes_into_the_sub_folder_its_name_names(monkeypatch, tmp_path):
+    monkeypatch.setattr(ddm, 'DDM_HMM_FIGURES_DIR', tmp_path)
+
+    ddm._save(ddm.plt.figure(), 'encoding/raw/VTA-DA')
+
+    assert (tmp_path / 'encoding/raw/VTA-DA.svg').exists()
+
+
 def test_show_keeps_the_parameter_scatter_open(monkeypatch):
     """``--show`` leaves the 3D scatter on screen; every other figure closes."""
     closed = []
