@@ -9042,6 +9042,35 @@ class TestAssemblePvalueTable:
         assert np.isfinite([row['delta_r2_low'], row['delta_r2_high']]).all()
         assert row['delta_r2_low'] < row['delta_r2_high']
 
+    def test_caller_named_cell_keys_and_term_class(self):
+        """A frame keyed by outcome and model, with no ``event``: one row per
+        target × outcome × model × label, columns starting with those keys,
+        ``term_class`` read from the caller's map."""
+        from iblnm.data import assemble_pvalue_table
+        cell_keys = ['target_NM', 'outcome', 'model', 'predictor']
+        cells = [('accuracy', 'baseline', 'baseline'),
+                 ('accuracy', 'baseline', 'baseline:contrast'),
+                 ('accuracy', 'joint', 'baseline'),
+                 ('choice', 'joint', 'stimulus_slope')]
+        observed = self._observed([
+            (eid, subject, 'VTA-DA', predictor, 5.0, [1.0, 2.0])
+            for eid, subject in (('e1', 'm1'), ('e2', 'm2'))
+            for _, _, predictor in cells]).drop(columns='event')
+        observed['outcome'] = [o for _ in range(2) for o, _, _ in cells]
+        observed['model'] = [m for _ in range(2) for _, m, _ in cells]
+        classes = {'baseline': 'activity', 'baseline:contrast': 'interaction',
+                   'stimulus_slope': 'activity'}
+
+        table = assemble_pvalue_table(observed, cell_keys=cell_keys,
+                                      term_class=classes.__getitem__,
+                                      n_bootstrap=20)
+
+        assert list(table.columns[:5]) == [*cell_keys, 'term_class']
+        assert sorted(map(tuple, table[cell_keys[1:]].to_numpy())) == sorted(
+            cells)
+        assert (table['n_recordings'] == 2).all()
+        assert table.set_index('predictor')['term_class'].to_dict() == classes
+
 
 class TestFitResponsesPermutation:
     """The swap null `PhotometrySession.fit_responses` scores its fits against."""

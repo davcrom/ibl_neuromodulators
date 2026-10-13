@@ -67,13 +67,15 @@ from iblnm.validation import (
     VideoLengthError, MetadataMismatch,
 )
 
-# The per-target drop-one table: one row per target × event × label, the only
-# grain at which significance is computed (`assemble_pvalue_table`).
+# The per-target drop-one table: one row per cell, the only grain at which
+# significance is computed (`assemble_pvalue_table`). The response models'
+# cells are target × event × label; a caller pooling other fits names its own
+# keys, and the statistics follow them.
 _PVALUE_CELL_KEYS = ['target_NM', 'event', 'predictor']
-RESPONSE_OLS_PVAL_COLUMNS = [*_PVALUE_CELL_KEYS, 'term_class',
-                             'likelihood_ratio', 'p_value', 'q_value',
-                             'delta_r2', 'delta_r2_low', 'delta_r2_high',
-                             'n_mice', 'n_recordings']
+_PVALUE_STAT_COLUMNS = ['term_class', 'likelihood_ratio', 'p_value',
+                        'q_value', 'delta_r2', 'delta_r2_low',
+                        'delta_r2_high', 'n_mice', 'n_recordings']
+RESPONSE_OLS_PVAL_COLUMNS = [*_PVALUE_CELL_KEYS, *_PVALUE_STAT_COLUMNS]
 
 # One recording's magnitude rows, before the trial regressors are merged onto
 # them: the `config.RESPONSE_MAGNITUDE_COLUMNS` entries that come from the
@@ -136,15 +138,22 @@ _SESSION_DONOR_SCOPES = {
 }
 
 
+def _response_term_class(predictor: str) -> str:
+    """'main' for a `config.PERSESSION_REGRESSORS` label, else 'interaction'."""
+    return 'main' if predictor in PERSESSION_REGRESSORS else 'interaction'
+
+
 def assemble_pvalue_table(
     observed: pd.DataFrame,
+    cell_keys: list[str] = _PVALUE_CELL_KEYS,
+    term_class: Callable[[str], str] = _response_term_class,
     n_bootstrap: int = PERSESSION_N_RESAMPLES,
     random_state: int | None = PERSESSION_PVAL_SEED,
 ) -> pd.DataFrame:
     """Pool per-recording drop-one fits into one swap test per target cell.
 
-    Pure assembler: groups the observed drop-one frame by target × event ×
-    label and tests each cell's pooled likelihood ratio against its
+    Pure assembler: groups the observed drop-one frame by ``cell_keys`` and
+    tests each cell's pooled likelihood ratio against its
     recordings' donor null vectors, which hold swapped likelihood ratios, by
     bootstrap resampling (:func:`iblnm.analysis.bootstrap_pooled_pvalue`).
     Pooling is :func:`iblnm.analysis.random_effects_pooled_value` over the
@@ -175,6 +184,13 @@ def assemble_pvalue_table(
         Each recording's null holds its whole donor pool, unresampled, so a
         pooled draw combines distinct donors across recordings and the cell's
         p-value floor is the pooling bootstrap's own 1 / (``n_bootstrap`` + 1).
+    cell_keys : list of str
+        Columns of ``observed`` naming one cell, ``predictor`` among them. The
+        default is the response models' target × event × label.
+    term_class : callable
+        Maps a cell's ``predictor`` label to its ``term_class`` entry. The
+        default reads 'main' for a `config.PERSESSION_REGRESSORS` label and
+        'interaction' otherwise.
     n_bootstrap : int
         Pooled-null draws per cell, which set the cell's p-value floor.
     random_state : int or None
@@ -183,19 +199,18 @@ def assemble_pvalue_table(
     Returns
     -------
     pd.DataFrame
-        ``RESPONSE_OLS_PVAL_COLUMNS``, one row per scorable cell.
-        ``likelihood_ratio`` is the pooled observed likelihood ratio,
-        ``p_value`` its one-sided (greater) swap-test p, ``delta_r2`` the
-        pooled ΔR² unresampled, ``delta_r2_low`` and ``delta_r2_high`` the
-        2.5th and 97.5th percentiles of its bootstrap, and ``term_class``
-        'main' for a `config.PERSESSION_REGRESSORS` label, 'interaction'
-        otherwise. ``q_value`` is present but NaN — the caller fills it with
+        ``cell_keys`` then the statistics — ``RESPONSE_OLS_PVAL_COLUMNS`` under
+        the default keys — one row per scorable cell. ``likelihood_ratio`` is
+        the pooled observed likelihood ratio, ``p_value`` its one-sided
+        (greater) swap-test p, ``delta_r2`` the pooled ΔR² unresampled,
+        ``delta_r2_low`` and ``delta_r2_high`` the 2.5th and 97.5th
+        percentiles of its bootstrap. ``q_value`` is present but NaN — the caller fills it with
         :func:`iblnm.analysis.add_fdr_qvalues`, which chooses the correction
         families.
     """
     rng = np.random.default_rng(random_state)
     rows = []
-    for cell, group in observed.groupby(_PVALUE_CELL_KEYS, sort=True):
+    for cell, group in observed.groupby(cell_keys, sort=True):
         scorable = group[group['null'].map(np.size) > 0]
         if scorable.empty:
             continue
@@ -210,11 +225,10 @@ def assemble_pvalue_table(
         low, high = np.percentile(analysis.hierarchical_bootstrap(
             delta_r2, subjects, analysis.random_effects_pooled_value, rng=rng,
             n_bootstrap=n_bootstrap), [2.5, 97.5])
-        predictor = cell[_PVALUE_CELL_KEYS.index('predictor')]
+        keys = dict(zip(cell_keys, cell))
         rows.append({
-            **dict(zip(_PVALUE_CELL_KEYS, cell)),
-            'term_class': ('main' if predictor in PERSESSION_REGRESSORS
-                           else 'interaction'),
+            **keys,
+            'term_class': term_class(keys['predictor']),
             'likelihood_ratio': pooled,
             'p_value': p_value,
             'delta_r2': analysis.random_effects_pooled_value(delta_r2, subjects),
@@ -223,7 +237,7 @@ def assemble_pvalue_table(
             'n_mice': scorable['subject'].nunique(),
             'n_recordings': len(scorable),
         })
-    return pd.DataFrame(rows, columns=RESPONSE_OLS_PVAL_COLUMNS)
+    return pd.DataFrame(rows, columns=[*cell_keys, *_PVALUE_STAT_COLUMNS])
 
 
 # =============================================================================
