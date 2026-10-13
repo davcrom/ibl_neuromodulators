@@ -1254,7 +1254,8 @@ class TestPlotOlsDroponeTargetViolin:
         base + 0.005 to base + 0.035."""
         return pd.DataFrame([
             {'target_NM': 'VTA-DA', 'event': cls._EVENT, 'predictor': term,
-             'q_value': q_value, 'delta_r2': 0.1 * (i + 1) + 0.02,
+             'p_value': q_value, 'q_value': q_value,
+             'delta_r2': 0.1 * (i + 1) + 0.02,
              'delta_r2_low': 0.1 * (i + 1) + 0.005,
              'delta_r2_high': 0.1 * (i + 1) + 0.035}
             for i, term in enumerate(terms)])
@@ -1290,6 +1291,26 @@ class TestPlotOlsDroponeTargetViolin:
                 [base + 0.005, base + 0.035])
             assert sorted(np.asarray(dot.get_offsets())[:, 1]) == pytest.approx(
                 [base + 0.005, base + 0.02, base + 0.035])
+        plt.close(fig)
+
+    def test_pvalue_printed_beside_each_diamond(self):
+        """Each label's p-value is printed at its diamond's height, just right
+        of its slot, to two significant figures; a p below 0.001 — the floor
+        of 1000 resamples sits at 1/1001 — prints as a bound."""
+        from iblnm.vis import plot_unique_contribution
+        terms = ['baseline', 'stimulus_slope', 'contrast']
+        table = self._table(terms).assign(p_value=[1 / 1001, 0.01234, 0.5])
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, table)
+        texts = sorted((t for t in fig.axes[0].texts
+                        if t.get_gid() == 'pvalue'),
+                       key=lambda t: t.get_position()[0])
+        assert [t.get_text() for t in texts] == [
+            'p<0.001', 'p=0.012', 'p=0.5']
+        for i, text in enumerate(texts):
+            x, y = text.get_position()
+            assert i < x < i + 0.5
+            assert y == pytest.approx(0.1 * (i + 1) + 0.02)
         plt.close(fig)
 
     def test_mouse_dots_jittered_about_their_slot(self):

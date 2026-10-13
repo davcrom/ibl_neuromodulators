@@ -944,7 +944,7 @@ class TestPlotPersessionFigures:
         label, pooled ΔR² at the cell mean and the interval at its range."""
         return (results.groupby(['target_NM', 'event', 'predictor'])['delta_r2']
                 .agg(delta_r2='mean', delta_r2_low='min', delta_r2_high='max')
-                .reset_index().assign(q_value=0.01))
+                .reset_index().assign(p_value=0.005, q_value=0.01))
 
     def test_ylim_padded_around_the_class_values(self):
         """``dropone_ylim`` spans the class's ``delta_r2`` with a 5% pad, and

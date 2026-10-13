@@ -2621,7 +2621,8 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
 
     The pooled value is a diamond in ``color`` over a vertical line in the
-    same color spanning the hierarchical-bootstrap interval. The mouse
+    same color spanning the hierarchical-bootstrap interval, with the cell's
+    uncorrected swap-test p-value printed to its right. The mouse
     means are dots jittered along x, outlined in ``mouse_color`` and faintly
     filled with it. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
     ``'interval'``), which names it in the written SVG.
@@ -2635,7 +2636,8 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
         One mean ΔR² per mouse, over that mouse's recordings in the cell.
     summary : pd.Series
         The cell's per-target table row (``data.RESPONSE_OLS_PVAL_COLUMNS``):
-        ``delta_r2``, ``delta_r2_low`` and ``delta_r2_high`` are read.
+        ``delta_r2``, ``delta_r2_low``, ``delta_r2_high`` and ``p_value``
+        are read.
     color : color
         Diamond and interval color: the target-NM color, or gray where the cell's
         ``q_value`` is not significant (``_qvalue_color``).
@@ -2653,6 +2655,17 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
               gid='interval')
     ax.scatter(slot, summary['delta_r2'], marker='D', color=color,
                edgecolors='k', s=_POOLED_MARKER_SIZE, zorder=5, gid='pooled')
+    ax.text(slot + 0.3, summary['delta_r2'], _format_pvalue(summary['p_value']),
+            ha='left', va='center', fontsize=TICKFONTSIZE - 2, gid='pvalue')
+
+
+def _format_pvalue(p_value: float) -> str:
+    """``p=`` to two significant figures, or ``p<0.001`` below that.
+
+    The swap test's floor is 1 / (n_resamples + 1), so a p below 0.001 at
+    1000 resamples says only that no null draw reached the observed value.
+    """
+    return 'p<0.001' if p_value < 0.001 else f'p={p_value:.2g}'
 
 
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
@@ -2775,6 +2788,9 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                 ax.set_ylabel(label, fontsize=TICKFONTSIZE)
             if ylim is not None:
                 ax.set_ylim(ylim)
+        # Room right of the last slot for its p-value.
+        axes[-1, c].set_xlim(-0.5, len(group_order) - 0.5 + 0.5 * (
+            pvalues is not None))
         axes[-1, c].set_xticks(range(len(group_order)))
         axes[-1, c].set_xticklabels(group_order, rotation=30, ha='right',
                                     fontsize=TICKFONTSIZE)
