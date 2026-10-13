@@ -1363,6 +1363,17 @@ class TestPlotOlsDroponeTargetViolin:
                 [0.1 * (i + 1) + 0.02 + k for i in range(len(terms))])
         plt.close(fig)
 
+    def test_effect_size_named_by_the_caller(self):
+        """A logistic outcome's ``delta_r2`` holds deviance explained, and the
+        y-axis says so when the caller names it."""
+        from iblnm.vis import plot_ols_dropone_target_violin
+        terms = ['baseline', 'stimulus_slope']
+        fig = plot_ols_dropone_target_violin(
+            self._df(terms), 't', 'VTA-DA', terms, self._table(terms),
+            ylabel='deviance explained')
+        assert fig.get_supylabel() == 'deviance explained'
+        plt.close(fig)
+
 
 # =============================================================================
 # plot_within_target_similarity Tests

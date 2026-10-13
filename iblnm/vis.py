@@ -3226,7 +3226,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
 def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
                                    ylim=None, select=None, column_col='event',
                                    column_order=_sort_events,
-                                   alpha=PERSESSION_SIGNIFICANCE_ALPHA):
+                                   alpha=PERSESSION_SIGNIFICANCE_ALPHA,
+                                   ylabel=None):
     """Per-session drop-one ΔR² for one target-NM — drop-one labels along x.
 
     Each label is a violin of the target's per-recording ``delta_r2`` in the
@@ -3263,10 +3264,13 @@ def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
         order.
     alpha : float
         False-discovery-rate threshold on ``q_value``.
+    ylabel : str or None
+        What ``delta_r2`` holds — deviance explained for a logistic fit.
+        ``None`` names the in-sample ΔR².
     """
     rows, supylabel = _dropone_rows(target_nm)
     return _persession_target_grid(
-        df, title, rows, supylabel, ylim=ylim, group_col='predictor',
+        df, title, rows, ylabel or supylabel, ylim=ylim, group_col='predictor',
         group_order=terms, select=select or {'target_NM': target_nm},
         pvalues=target_pvalues, column_col=column_col,
         column_order=column_order, alpha=alpha)
