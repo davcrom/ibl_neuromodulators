@@ -5031,7 +5031,9 @@ class PhotometrySessionGroup:
                 pool[eid] = frame
         return pool
 
-    def collect_fits(self, fits: list[pd.DataFrame | None]) -> pd.DataFrame:
+    def collect_fits(self, fits: list[pd.DataFrame | None],
+                     columns: list[str] = OLS_PERSESSION_COLUMNS,
+                     ) -> pd.DataFrame:
         """Assemble the fitting pass's returns into the per-recording table.
 
         No significance is computed here: the per-target test runs off this
@@ -5040,19 +5042,20 @@ class PhotometrySessionGroup:
         Parameters
         ----------
         fits : list[pandas.DataFrame or None]
-            Per-session returns of `PhotometrySession.fit_responses`
-            (`config.OLS_PERSESSION_COLUMNS`), in
+            Per-session returns of `PhotometrySession.fit_responses`, in
             `self.sessions` order. `process` returns None for a session whose
             function raised; it contributes no rows.
+        columns : list[str]
+            The columns the fits carry, in order: those
+            `PhotometrySession.fit_region_responses` was given.
 
         Returns
         -------
         pandas.DataFrame
-            `config.OLS_PERSESSION_COLUMNS`, one row per (recording, event,
-            dropped predictor).
+            ``columns``, one row per (recording, cell, dropped predictor).
         """
         return _concat_frames([fit for fit in fits if fit is not None],
-                              OLS_PERSESSION_COLUMNS)
+                              columns)
 
     def filter_to_recordings(self, df: pd.DataFrame) -> pd.DataFrame:
         """Narrow a saved frame to the group's current recordings.

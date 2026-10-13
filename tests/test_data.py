@@ -8031,6 +8031,22 @@ class TestCollectFits:
         assert len(ols) == 6
         assert 'p_value' not in ols.columns
 
+    def test_collect_fits_returns_the_named_columns(self, tmp_path):
+        """A causal pass tags its rows by outcome and model rather than by
+        event, and names that column set."""
+        from iblnm.config import OLS_PERSESSION_COLUMNS
+        group = _bare_group([('e1', 'm1', 'VTA', 'r', 'VTA-DA')], tmp_path)
+        columns = [column for column in OLS_PERSESSION_COLUMNS
+                   if column != 'event'] + ['outcome', 'model']
+        fits = [_session_fit('e1', 'm1', {'baseline': 0.1})
+                .drop(columns='event').assign(outcome='accuracy',
+                                              model='baseline')]
+
+        ols = group.collect_fits(fits, columns=columns)
+
+        assert list(ols.columns) == columns
+        assert ols['outcome'].tolist() == ['accuracy']
+
 
 class TestRecordingFilter:
     """The group's narrowing of a saved frame to its filtered recordings."""
