@@ -34,7 +34,8 @@ side difference and contrast difference, one row per window, each recording's
 states joined by a line in x order.
 ``figures/ddm-hmm/encoding/raw/{target_NM}.svg`` plots them against the
 state's ``k``, its bias toward the fiber's contralateral side (``a0``,
-flipped for right fibers; none for a fiber without a hemisphere) and bias
+flipped for right fibers; a fiber without a hemisphere is coded as left,
+so its bias and contra − ipsi both read rightward) and bias
 strength ``|a0 − 0.5|``, one block each.
 ``figures/ddm-hmm/encoding/pca/{target_NM}.svg`` plots them against the state's PC1 and
 PC2 of ``B``, ``k`` and ``|a0 − 0.5|``, each centered within mouse, from one
@@ -587,9 +588,11 @@ def contra_bias(params: pd.DataFrame, hemisphere: str) -> pd.DataFrame:
     fiber and kept as is, and ipsilateral to a right fiber and flipped to
     ``1 − a0``. This puts bias on the same fiber-relative footing as the
     contra − ipsi differences it is plotted against. A fiber with no
-    hemisphere has no contralateral side and gets NaN.
+    hemisphere (the midline DR-5HT fibers) is coded as left, as
+    :func:`iblnm.task.add_relative_contrast` codes its contra − ipsi, so for
+    those fibers both axes read right versus left.
     """
-    sign = {'l': 1.0, 'r': -1.0}.get(hemisphere, np.nan)
+    sign = -1.0 if hemisphere == 'r' else 1.0
     return params.assign(contra_bias=0.5 + sign * (params['a0'] - 0.5))
 
 

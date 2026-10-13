@@ -843,10 +843,13 @@ def test_show_keeps_the_parameter_scatter_open(monkeypatch):
 
 
 @pytest.mark.parametrize('hemisphere, expected', [
-    ('l', [0.3, 0.8]), ('r', [0.7, 0.2]), ('', [np.nan, np.nan])])
+    ('l', [0.3, 0.8]), ('r', [0.7, 0.2]), ('', [0.3, 0.8])])
 def test_contra_bias_codes_bias_toward_the_fiber_s_contralateral_side(
         hemisphere, expected):
-    """``a0`` above 0.5 is a rightward bias, contralateral to a left fiber."""
+    """``a0`` above 0.5 is a rightward bias, contralateral to a left fiber.
+
+    A fiber with no hemisphere is coded as left, as its contra − ipsi is.
+    """
     params = pd.DataFrame({'mouse': 'M1', 'state': [1, 2], 'a0': [0.3, 0.8]})
 
     coded = ddm.contra_bias(params, hemisphere)
