@@ -909,6 +909,62 @@ def validate_dropped_terms(
 
 validate_dropped_terms(RESPONSE_DROPPED_TERMS)
 
+
+# Causal models (scripts/baseline.py): behavior ~ photometry. Each outcome is
+# fit against the pre-stimulus `baseline` and the early `stimulus_slope` (the
+# signal's slope over CAUSAL_STIMULUS_WINDOW, seconds after stimulus onset).
+# `{response}` is the outcome's dependent column here; the activity terms are
+# the predictors scored and swapped.
+CAUSAL_STIMULUS_WINDOW = (0.01, 0.2)
+
+# Outcome -> (dependent column, engine family, contrast family). The engine is
+# named by string ('ols' or 'logit') and resolved in the script, so config
+# stays free of analysis imports. Choice reads the signed contrast family.
+CAUSAL_OUTCOMES = {
+    'log_reaction_time': ('log_reaction_time', 'ols', 'unsigned'),
+    'log_response_time': ('log_response_time', 'ols', 'unsigned'),
+    'accuracy': ('accuracy', 'logit', 'unsigned'),
+    'choice': ('choice', 'logit', 'signed'),
+}
+
+
+def _causal_dropped_terms(contrast: str) -> dict[str, dict]:
+    """The `baseline` and `joint` drop-one tables over one contrast control.
+
+    Every model carries the controls: `contrast`, categorical, the block side
+    and the z-scored quiescence period. Labels are patsy term names, so the
+    swap finds their design columns by label.
+    """
+    controls = f'{{response}} ~ {contrast} + C(block_side) + quiescence'
+    interaction = f'baseline:{contrast}'
+    joint = f'{controls} + baseline + stimulus_slope'
+    return {
+        'baseline': {
+            'baseline': (f'{controls} + baseline', ['baseline']),
+            interaction: (f'{controls} + baseline + {interaction}',
+                          [interaction]),
+        },
+        'joint': {
+            'baseline': (joint, ['baseline']),
+            'stimulus_slope': (joint, ['stimulus_slope']),
+        },
+    }
+
+
+# Contrast family -> model -> RESPONSE_DROPPED_TERMS-shaped table. Timing and
+# accuracy control for unsigned contrast; choice for the hemisphere-relative
+# signed contrast (task.add_relative_contrast). As a categorical, the signed
+# contrast's -0 and +0 deliberately fall into one zero-contrast level (patsy
+# levels compare by equality), unlike the signed-zero convention elsewhere: the
+# stimulus side of a zero-contrast trial carries no evidence for the choice.
+CAUSAL_DROPPED_TERMS = {
+    'unsigned': _causal_dropped_terms('C(contrast)'),
+    'signed': _causal_dropped_terms('C(relative_contrast)'),
+}
+for _tables in CAUSAL_DROPPED_TERMS.values():
+    for _table in _tables.values():
+        validate_dropped_terms(_table)
+
 # False-start cutoff: a go trial whose response_time is at or below this is a
 # wheel turn already underway at stimulus onset, not a response to the stimulus.
 MIN_RESPONSE_TIME = 0.05  # seconds

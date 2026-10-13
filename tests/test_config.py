@@ -291,5 +291,52 @@ def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
                   ['side', 'contrast:side'])))
 
 
+_CAUSAL_CONTROLS = {'C(block_side)', 'quiescence'}
+
+
+def test_causal_baseline_interaction_label_adds_it_to_the_reference_only():
+    from iblnm.analysis import dropone_formulas
+    reference, reduced = dropone_formulas(
+        config.CAUSAL_DROPPED_TERMS['unsigned']['baseline'])[
+            'baseline:C(contrast)']
+    shared = {'baseline', 'C(contrast)', *_CAUSAL_CONTROLS}
+    assert 'baseline:C(contrast)' in config.formula_terms(reference)
+    assert 'baseline:C(contrast)' not in config.formula_terms(reduced)
+    assert shared <= set(config.formula_terms(reference))
+    assert shared <= set(config.formula_terms(reduced))
+
+
+def test_causal_joint_labels_drop_one_activity_term_each():
+    """Both joint labels share one reference holding both activity terms; each
+    reduced model keeps the other."""
+    from iblnm.analysis import dropone_formulas
+    pairs = dropone_formulas(config.CAUSAL_DROPPED_TERMS['unsigned']['joint'])
+    assert set(pairs) == {'baseline', 'stimulus_slope'}
+    assert pairs['baseline'][0] == pairs['stimulus_slope'][0]
+    assert config.formula_terms(pairs['baseline'][1])[-1] == 'stimulus_slope'
+    assert config.formula_terms(pairs['stimulus_slope'][1])[-1] == 'baseline'
+
+
+def test_causal_signed_family_reads_relative_contrast():
+    """The choice models control for signed contrast in place of unsigned."""
+    for model, table in config.CAUSAL_DROPPED_TERMS['signed'].items():
+        for label, (reference, _) in table.items():
+            terms = config.formula_terms(reference)
+            assert 'C(relative_contrast)' in terms, (model, label)
+            assert 'C(contrast)' not in terms, (model, label)
+    assert 'baseline:C(relative_contrast)' in (
+        config.CAUSAL_DROPPED_TERMS['signed']['baseline'])
+
+
+def test_causal_outcomes():
+    assert config.CAUSAL_OUTCOMES == {
+        'log_reaction_time': ('log_reaction_time', 'ols', 'unsigned'),
+        'log_response_time': ('log_response_time', 'ols', 'unsigned'),
+        'accuracy': ('accuracy', 'logit', 'unsigned'),
+        'choice': ('choice', 'logit', 'signed'),
+    }
+    assert config.CAUSAL_STIMULUS_WINDOW == (0.01, 0.2)
+
+
 def test_persession_thresholds():
     assert config.MIN_TRIALS_PERSESSION == 50
