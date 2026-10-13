@@ -2016,6 +2016,28 @@ def aggregate_conditions(
     )
 
 
+def band_ylim(cells: pd.DataFrame,
+              margin: float = 0.05) -> tuple[float, float]:
+    """Y-limits spanning every cell's mean ± SEM, padded by ``margin``.
+
+    Taken from the error bands rather than the means, so neither bars nor
+    shading are clipped. A cell averaged over a single unit has no SEM and
+    counts as its mean alone.
+
+    Parameters
+    ----------
+    cells : pandas.DataFrame
+        :func:`aggregate_conditions` output with ``mean`` and ``sem``, every
+        figure that is to share the limits stacked together.
+    margin : float
+        Padding at each end, as a fraction of the bands' span.
+    """
+    sem = cells['sem'].fillna(0)
+    low, high = (cells['mean'] - sem).min(), (cells['mean'] + sem).max()
+    pad = margin * (high - low)
+    return low - pad, high + pad
+
+
 def formula_columns(formula: str, columns) -> list:
     """Return the data columns a Wilkinson formula references.
 

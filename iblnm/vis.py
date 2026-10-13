@@ -1695,7 +1695,8 @@ FEEDBACK_LINE_STYLES = {1: {'linestyle': '-', 'label': 'correct'},
 def plot_relative_contrast(agg_df, target_nm, title,
                            ylabel=r'$\Delta$ activity (z-score)',
                            line_col='feedbackType',
-                           line_styles=FEEDBACK_LINE_STYLES, fig=None):
+                           line_styles=FEEDBACK_LINE_STYLES, ylim=None,
+                           fig=None):
     """Plot aggregated means by contrast, contra and ipsi panels.
 
     A pure drawer: the means and SEMs are drawn exactly as given, with no
@@ -1724,6 +1725,9 @@ def plot_relative_contrast(agg_df, target_nm, title,
     line_styles : dict
         ``line_col`` value -> ``errorbar`` keyword arguments, one line each in
         dict order; values absent from the frame draw nothing.
+    ylim : tuple[float, float] or None
+        Shared y-range, so figures of one analysis compare across targets.
+        ``None`` autoscales.
     fig : plt.Figure or None
         Figure with two existing axes to draw on. If None, a new figure is
         created with ``plt.subplots(1, 2, sharey=True)``.
@@ -1771,6 +1775,8 @@ def plot_relative_contrast(agg_df, target_nm, title,
               fontsize=TICKFONTSIZE)
 
     ax_c.set_ylabel(ylabel)
+    if ylim is not None:
+        ax_c.set_ylim(ylim)
     ax_i.tick_params(left=False)
     ax_i.spines['left'].set_visible(False)
     for ax in (ax_c, ax_i):

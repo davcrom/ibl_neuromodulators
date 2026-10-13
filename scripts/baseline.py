@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from iblnm import analysis, task
-from iblnm.analysis import add_fdr_qvalues, aggregate_conditions
+from iblnm.analysis import add_fdr_qvalues, aggregate_conditions, band_ylim
 from iblnm.config import (AGGREGATION_MODES, AGGREGATION_UNITS,
                           CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
                           CAUSAL_STIMULUS_WINDOW, FIGURE_DPI,
@@ -556,6 +556,8 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
     for mode in modes:
         cells = aggregate_conditions(trials, 'outcome', TERCILE_GROUP_COLS,
                                      **AGGREGATION_MODES[mode])
+        # One y-range over the drawn terciles, shared by every target.
+        ylim = band_ylim(cells[cells['tercile'].isin(TERCILE_LINE_STYLES)])
         for target_nm, target_trials in trials.groupby('target_NM'):
             if target_trials['subject'].nunique() < 2:
                 continue
@@ -566,7 +568,8 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
                 f"{target_trials['subject'].nunique()} mice; "
                 f'mean ± SEM over {AGGREGATION_UNITS[mode]}',
                 ylabel=CAUSAL_OUTCOME_DISPLAY[outcome]['curve_label'],
-                line_col='tercile', line_styles=TERCILE_LINE_STYLES)
+                line_col='tercile', line_styles=TERCILE_LINE_STYLES,
+                ylim=ylim)
             fig.savefig(
                 figures_dir / f'{target_nm}_{outcome}_tercile_{mode}.svg',
                 dpi=FIGURE_DPI, bbox_inches='tight')

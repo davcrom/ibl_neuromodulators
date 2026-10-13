@@ -813,6 +813,29 @@ class TestPlotResponseFigures:
             for event in ('stimOnTrigger', 'firstMovement', 'feedback')
             for suffix in ('_pool', '_subject')}
 
+    def test_targets_share_ylim_within_event_and_mode(self, tmp_path):
+        """Every target's figure of one event and mode spans the same y-range,
+        one covering every target's error bars."""
+        from scripts import responses
+        _, magnitudes = _make_movement_group(n_per_cell=5)
+
+        with patch.object(responses, 'plot_relative_contrast') as drawer:
+            responses.plot_response_figures(magnitudes, tmp_path,
+                                            modes=('pool',))
+
+        by_title = {}
+        for call in drawer.call_args_list:
+            agg_df = call.args[0]
+            by_title.setdefault(agg_df['event'].iloc[0], []).append(
+                (call.kwargs['ylim'], agg_df))
+        for event, figures in by_title.items():
+            assert len(figures) == 2
+            assert figures[0][0] == figures[1][0]
+            low, high = figures[0][0]
+            for _, agg_df in figures:
+                assert low <= (agg_df['mean'] - agg_df['sem']).min()
+                assert high >= (agg_df['mean'] + agg_df['sem']).max()
+
     def test_hands_the_drawer_pooled_condition_means(self, tmp_path):
         """The frame ``plot_relative_contrast`` receives is the pooled mean of
         that cohort-event's trials, one row per (side, contrast, outcome)."""

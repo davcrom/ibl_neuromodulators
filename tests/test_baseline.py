@@ -293,7 +293,7 @@ class TestPlotTercileFigures:
             self, tmp_path):
         """One contrast-curve figure per target and aggregation mode, the
         drawer handed the target's mean outcome per side, contrast and
-        baseline tercile."""
+        baseline tercile, every target on one y-range."""
         from unittest.mock import patch
         import matplotlib.pyplot as plt
         from scripts import baseline
@@ -305,16 +305,17 @@ class TestPlotTercileFigures:
         drawn = []
 
         def keep(agg_df, target_nm, *args, **kwargs):
-            drawn.append((target_nm, agg_df))
+            drawn.append((target_nm, agg_df, kwargs['ylim']))
             return plt.figure()
 
         with patch.object(baseline, 'plot_relative_contrast', keep):
             baseline.plot_tercile_figures(trials, 'log_reaction_time',
                                           tmp_path, modes=('pool',))
 
-        assert {t for t, _ in drawn} == {'VTA-DA', 'DR-5HT'}
+        assert {t for t, *_ in drawn} == {'VTA-DA', 'DR-5HT'}
+        assert drawn[0][2] == drawn[1][2]
         keys = ['side', 'contrast', 'tercile']
-        for target_nm, agg_df in drawn:
+        for target_nm, agg_df, _ in drawn:
             cell = trials[trials['target_NM'] == target_nm]
             expected = cell.groupby(keys, observed=True)['outcome'].mean()
             pd.testing.assert_series_equal(

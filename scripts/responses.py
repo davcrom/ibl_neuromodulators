@@ -61,7 +61,7 @@ from iblnm.vis import (
     plot_relative_contrast,
     plot_unique_contribution,
 )
-from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions,
+from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions, band_ylim,
                             compute_response_magnitude)
 
 
@@ -234,28 +234,6 @@ def _cohort_recordings(group, cohort: pd.DataFrame):
         group._sessions.pop(eid, None)
 
 
-def band_ylim(traces: pd.DataFrame,
-              margin: float = 0.05) -> tuple[float, float]:
-    """Y-limits spanning every trace's SEM band, padded by ``margin``.
-
-    Taken from the bands rather than the means, so the shading is not clipped
-    either. A cell averaged over a single unit has no SEM and counts as its
-    mean alone.
-
-    Parameters
-    ----------
-    traces : pandas.DataFrame
-        Aggregated traces with ``mean`` and ``sem``, every cohort that is to
-        share the limits stacked together.
-    margin : float
-        Padding at each end, as a fraction of the bands' span.
-    """
-    sem = traces['sem'].fillna(0)
-    low, high = (traces['mean'] - sem).min(), (traces['mean'] + sem).max()
-    pad = margin * (high - low)
-    return low - pad, high + pad
-
-
 def plot_trace_figures(group, trials, masking_events, figures_dir,
                        mode='subject_centered', correct=True,
                        normalize=False):
@@ -373,6 +351,9 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
         cells = aggregate_conditions(magnitudes, response_col,
                                      CONTRAST_GROUP_COLS,
                                      **AGGREGATION_MODES[mode])
+        # One y-range per event, shared by every target's figure.
+        ylims = {event: band_ylim(event_cells)
+                 for event, event_cells in cells.groupby('event')}
         for (target_nm, event), df_group in magnitudes.groupby(['target_NM',
                                                                 'event']):
             if df_group['subject'].nunique() < 2:
@@ -385,7 +366,8 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
                 f'{target_nm} response at {event_label}\n'
                 f"{df_group['eid'].nunique()} sessions, "
                 f"{df_group['subject'].nunique()} mice; "
-                f'mean ± SEM over {AGGREGATION_UNITS[mode]}')
+                f'mean ± SEM over {AGGREGATION_UNITS[mode]}',
+                ylim=ylims[event])
             fname = f'{target_nm}_{event_label}_{response_col}_{mode}.svg'
             fig.savefig(figures_dir / fname, dpi=FIGURE_DPI,
                         bbox_inches='tight')
