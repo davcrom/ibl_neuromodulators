@@ -2898,7 +2898,7 @@ def _dropone_rows(target_nm):
         slot reads its own label's rows.
     supylabel : str
     """
-    return [(target_nm, 'delta_r2', None)], 'ΔR² (per-session, in-sample)'
+    return [(target_nm, 'delta_r2', None)], 'Unique contribution (ΔR²)'
 
 
 def _total_r2_rows():
@@ -3151,7 +3151,7 @@ def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
         False-discovery-rate threshold on ``q_value``.
     ylabel : str or None
         What ``delta_r2`` holds — deviance explained for a logistic fit.
-        ``None`` names the in-sample ΔR².
+        ``None`` names ΔR² as each label's unique contribution.
     """
     rows, supylabel = _dropone_rows(target_nm)
     return _persession_target_grid(

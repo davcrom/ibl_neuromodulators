@@ -1389,6 +1389,16 @@ class TestPlotOlsDroponeTargetViolin:
         assert fig.get_supylabel() == 'deviance explained'
         plt.close(fig)
 
+    def test_effect_size_defaults_to_unique_contribution(self):
+        """With no caller label, the y-axis names ΔR² as each label's unique
+        contribution."""
+        from iblnm.vis import plot_ols_dropone_target_violin
+        terms = ['baseline', 'stimulus_slope']
+        fig = plot_ols_dropone_target_violin(
+            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        assert fig.get_supylabel() == 'Unique contribution (ΔR²)'
+        plt.close(fig)
+
 
 # =============================================================================
 # plot_within_target_similarity Tests
