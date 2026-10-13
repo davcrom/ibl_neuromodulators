@@ -7920,6 +7920,26 @@ class TestCollectDonorFrames:
         assert list(pool) == ['eid-0', 'eid-2']
         assert pool['eid-2'].frame['eid'].iloc[0] == 'eid-2'
 
+    def test_collect_donor_frames_keys_per_recording_returns_by_recording(
+            self, tmp_path):
+        """A session returning a list contributes one donor per recording,
+        each keyed by its session and region; a lone frame stays eid-keyed."""
+        from iblnm.data import DonorFrame
+        rows = [('eid-a', 'subj-0', 'VTA-r', 'r', 'VTA-DA'),
+                ('eid-b', 'subj-1', 'DR-l', 'l', 'DR-5HT')]
+        group = _bare_group(rows, tmp_path)
+        frame = pd.DataFrame({'baseline': [0.0]})
+        per_recording = [DonorFrame('eid-a', 'subj-0', ('VTA-DA',), frame,
+                                    region='VTA-r'),
+                         DonorFrame('eid-a', 'subj-0', ('DR-5HT',), frame,
+                                    region='DR-l')]
+
+        pool = group.collect_donor_frames(
+            [per_recording, DonorFrame('eid-b', 'subj-1', ('DR-5HT',), frame)])
+
+        assert list(pool) == [('eid-a', 'VTA-r'), ('eid-a', 'DR-l'), 'eid-b']
+        assert pool[('eid-a', 'DR-l')].target_NM == ('DR-5HT',)
+
 
 def _session_fit(eid, subject, deltas, null=None, n_donors=1000,
                  event='feedback_times', target_nm='VTA-DA', region='VTA'):

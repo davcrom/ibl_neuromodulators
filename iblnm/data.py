@@ -87,16 +87,19 @@ _RECORDING_MAGNITUDE_COLUMNS = [
 class DonorFrame(NamedTuple):
     """One session's prepared contribution to the cross-session swap null.
 
-    Built from the trials table alone, so it has no event and no region: one
-    frame serves every focal recording-event the session may donate to.
+    A frame built from the trials table alone has no event and no region: one
+    frame serves every focal recording-event the session may donate to, and
     ``target_NM`` is the whole parallel-list column of the donating session
-    rather than one recording's entry, for the same reason.
+    rather than one recording's entry, for the same reason. A frame carrying
+    columns measured off one fiber names that fiber in ``region`` and its
+    target alone in ``target_NM``.
     """
 
     eid: str
     subject: str
     target_NM: tuple[str, ...]
     frame: pd.DataFrame
+    region: str | None = None
 
 
 def response_column(region: str, event: str) -> str:
@@ -4961,18 +4964,22 @@ class PhotometrySessionGroup:
         self.complete_catalog()
         return self._catalog[['eid', 'logged_errors']].copy()
 
-    def collect_donor_frames(self, frames: list[DonorFrame | None],
-                             ) -> dict[str, DonorFrame]:
+    def collect_donor_frames(
+        self, frames: list[DonorFrame | list[DonorFrame] | None],
+    ) -> dict[str | tuple[str, str], DonorFrame]:
         """Assemble the first pass's returns into the swap null's donor pool.
 
         Takes what `process` returned — one item per filtered session, in
-        `self.sessions` order — and keys it by the session that produced it.
-        The pool is what `PhotometrySession.select_donors` narrows per focal
-        session; it is held in memory for the fitting pass and never written.
+        `self.sessions` order — and keys it by what produced it: a lone
+        `DonorFrame` by its session, a list of them — one per recording, for
+        donors whose columns are measured off a fiber — by session and
+        region. The pool is what `PhotometrySession.select_donors` narrows per
+        focal session; it is held in memory for the fitting pass and never
+        written.
 
         Parameters
         ----------
-        frames : list[DonorFrame or None]
+        frames : list[DonorFrame or list[DonorFrame] or None]
             Per-session returns in `self.sessions` order. `process` logs a
             session whose function raised and returns None for it; such a
             session is omitted rather than stored as a null donor, which would
@@ -4980,12 +4987,17 @@ class PhotometrySessionGroup:
 
         Returns
         -------
-        dict[str, DonorFrame]
-            eid -> that session's prepared donor frame, in session order.
+        dict[str or tuple[str, str], DonorFrame]
+            eid, or (eid, region) for a per-recording donor, -> that prepared
+            donor frame, in session order.
         """
-        return {eid: frame
-                for eid, frame in zip(self.sessions['eid'], frames)
-                if frame is not None}
+        pool = {}
+        for eid, frame in zip(self.sessions['eid'], frames):
+            if isinstance(frame, list):
+                pool.update({(eid, donor.region): donor for donor in frame})
+            elif frame is not None:
+                pool[eid] = frame
+        return pool
 
     def collect_fits(self, fits: list[pd.DataFrame | None]) -> pd.DataFrame:
         """Assemble the fitting pass's returns into the per-recording table.
