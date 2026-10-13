@@ -4394,6 +4394,35 @@ class TestTransitionTraces:
         assert np.isclose(mean[2, 0], 0.5)  # (0.6 + 0.4) / 2
         assert np.isclose(sem[2, 0], 0.1)   # std([0.6, 0.4], ddof=1) / sqrt(2)
 
+    def test_no_baseline_keeps_the_raw_values(self):
+        """``baseline=None`` averages the windows as sliced, unzeroed."""
+        frame = pd.DataFrame({'eid': 'e1', 'value': np.arange(30.0),
+                              'block': [0] * 10 + [1] * 20})
+
+        aligned = transition_traces(frame, ['value'],
+                                    switch_indexers('block', [1]), window=2)
+
+        np.testing.assert_allclose(aligned[1]['mean'][:, 0],
+                                   [8, 9, 10, 11, 12])
+
+    def test_unit_col_names_the_sequences(self):
+        """Detection runs within ``unit_col``: one session holding two
+        recordings, each switching once, pools two windows, and the step
+        between them is no switch."""
+        recording = pd.DataFrame({'eid': 'e1', 'value': np.arange(6.0),
+                                  'block': [0, 0, 0, 1, 1, 1]})
+        frame = pd.concat([recording.assign(recording='a'),
+                           recording.assign(recording='b', value=lambda d:
+                                            d['value'] + 2)],
+                          ignore_index=True)
+
+        aligned = transition_traces(frame, ['value'],
+                                    switch_indexers('block', [0, 1]),
+                                    window=1, unit_col='recording')
+
+        assert set(aligned) == {1}
+        np.testing.assert_allclose(aligned[1]['mean'][:, 0], [3, 4, 5])
+
 
 class TestNormalizedOutcomeDifference:
     @staticmethod

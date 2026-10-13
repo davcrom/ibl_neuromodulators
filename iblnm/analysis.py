@@ -4127,13 +4127,14 @@ def align_traces_at_transitions(
 
 
 def transition_delta_stats(
-    windows: np.ndarray, baseline: int
+    windows: np.ndarray, baseline: int | None
 ) -> dict[str, np.ndarray]:
     """Express each window as a change from its own pre-transition baseline.
 
     Every window is zeroed on the mean of the ``baseline`` positions immediately
     before its centre (``slice(width // 2 - baseline, width // 2)``, i.e. lags
-    ``-baseline … -1``), then the deltas are averaged across windows. All-NaN
+    ``-baseline … -1``), then the deltas are averaged across windows; with
+    ``baseline=None`` the windows are averaged as they are. All-NaN
     baseline slices are expected — a window whose baseline positions are all NaN
     contributes NaN everywhere and drops out of both reductions — so the
     ``RuntimeWarning`` numpy raises for them is suppressed here.
@@ -4146,8 +4147,9 @@ def transition_delta_stats(
     windows : np.ndarray, shape (n_transitions, width, n_cols)
         Transition-centered windows already pooled across sessions by the
         caller, NaN where a position fell off a sequence edge.
-    baseline : int
-        Number of pre-transition positions averaged as each window's own zero.
+    baseline : int or None
+        Number of pre-transition positions averaged as each window's own zero;
+        ``None`` leaves the windows unzeroed.
 
     Returns
     -------
@@ -4157,10 +4159,10 @@ def transition_delta_stats(
         where only one window contributes.
     """
     width = windows.shape[1]
-    base_slice = slice(width // 2 - baseline, width // 2)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', category=RuntimeWarning)
-        delta = windows - np.nanmean(windows[:, base_slice], axis=1, keepdims=True)
+        delta = windows if baseline is None else windows - np.nanmean(
+            windows[:, width // 2 - baseline:width // 2], axis=1, keepdims=True)
         n_valid = np.sum(~np.isnan(delta), axis=0)
         return {'mean': np.nanmean(delta, axis=0),
                 'sem': np.nanstd(delta, axis=0, ddof=1) / np.sqrt(n_valid)}
