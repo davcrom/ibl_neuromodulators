@@ -183,6 +183,48 @@ class TestTercileCurves:
             pd.testing.assert_frame_equal(curve, expected)
 
 
+class TestBlockSwitchFrame:
+
+    def test_block_side_follows_each_fiber_hemisphere(self):
+        """``probabilityLeft`` 0.5 -> 0.2 -> 0.8: the left-hemisphere fiber
+        (DR-l) switches into 'contra' at the 0.2 block and into 'ipsi' at the
+        0.8 block; the right-hemisphere fiber (VTA-r) the other way round. The
+        unbiased first block is never switched into."""
+        from iblnm.analysis import switch_indexers
+        from scripts.baseline import block_switch_frame
+        ps = _causal_session()
+        ps.trials['probabilityLeft'] = [0.5] * 90 + [0.2] * 60 + [0.8] * 50
+
+        frame = block_switch_frame(ps)
+
+        indexers = switch_indexers('block_side', ['contra', 'ipsi'])
+        expected = {'DR-l': {'contra': [90], 'ipsi': [150]},
+                    'VTA-r': {'contra': [150], 'ipsi': [90]}}
+        for region, switches in expected.items():
+            recording = frame[frame['brain_region'] == region]
+            assert len(recording) == 200
+            assert list(recording['trial']) == sorted(recording['trial'])
+            for side, idx in switches.items():
+                assert list(indexers[side](recording)) == idx
+
+    def test_choice_indicators_are_nan_on_no_go_trials(self):
+        """``contra`` and ``ipsi`` sum to one on every go trial and are both
+        NaN where the mouse made no choice."""
+        from scripts.baseline import block_switch_frame
+        ps = _causal_session()
+        ps.trials.loc[:9, 'choice'] = 0
+
+        frame = block_switch_frame(ps)
+
+        no_go = frame['trial'].isin(ps.trials.loc[:9, 'trial'])
+        assert frame.loc[no_go, ['contra', 'ipsi']].isna().all().all()
+        assert (frame.loc[~no_go, 'contra'] + frame.loc[~no_go, 'ipsi']
+                == 1).all()
+        assert set(frame['subject']) == {'mouse1'}
+        assert set(frame['target_NM']) == {'VTA-DA', 'DR-5HT'}
+        assert frame['baseline'].notna().all()
+
+
 class TestPlotTargetFigures:
 
     def test_each_target_figure_receives_its_four_labels(self, tmp_path):

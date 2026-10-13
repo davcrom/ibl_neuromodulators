@@ -385,6 +385,45 @@ def tercile_curves(ps, outcome: str) -> list[tuple[str, pd.DataFrame]]:
             for region, trials in baseline_trials(ps, outcome).items()]
 
 
+# The values traced around a block switch: the recording's baseline and the
+# two choice indicators, whose means are the fractions of contra and ipsi
+# choices.
+BLOCK_SWITCH_COLUMNS = ['baseline', 'contra', 'ipsi']
+BLOCK_SWITCH_WINDOW = 10  # trials either side of a switch
+
+
+def block_switch_frame(ps) -> pd.DataFrame:
+    """Every recording's trials as the block-switch traces read them.
+
+    All trials, unmasked, so the trial sequence the switches are found in has
+    no gaps. ``contra`` and ``ipsi`` indicate the chosen side relative to the
+    fiber's hemisphere, NaN on a trial with no choice; ``block_side`` is the
+    side the block makes likely, relative to the same hemisphere.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per recording x trial, in trial order within each recording:
+        ``subject``, ``target_NM``, ``brain_region``, ``recording`` (unique
+        per session and fiber), ``trial``, ``block_side`` and
+        ``BLOCK_SWITCH_COLUMNS``.
+    """
+    activity = measure_activity(ps)
+    targets = dict(zip(ps.brain_region, ps.target_NM))
+    frames = []
+    for region in activity.index.unique('brain_region'):
+        select_recording(ps, activity, region)
+        trials = _relative_trials(ps, region)
+        chose = trials['choice'].isin([-1, 1])
+        frames.append(trials[['trial', 'block_side', 'baseline']].assign(
+            subject=ps.subject, target_NM=targets[region],
+            brain_region=region, recording=f'{ps.eid}/{region}',
+            contra=(trials['choice_side'] == 'contra').astype(float)
+            .where(chose),
+            ipsi=(trials['choice_side'] == 'ipsi').astype(float).where(chose)))
+    return pd.concat(frames, ignore_index=True)
+
+
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
 EFFECT_LABELS = {'ols': 'ΔR² (per-session, in-sample)',
                  'logit': 'deviance explained (per-session, in-sample)'}
