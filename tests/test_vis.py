@@ -2616,198 +2616,6 @@ class TestMouseOverviewBarplotHorizontal:
         plt.close('all')
 
 
-class TestPlotBaselinePropsig:
-
-    @staticmethod
-    def _results():
-        # DR-5HT (position 2) before VTA-DA (position 0) in input order, so
-        # input/name order differs from TARGETNM2POSITION order.
-        rows = (
-            [('DR-5HT', 0.02), ('DR-5HT', 0.9)]              # sig 0.5, nonsig 0.5
-            + [('VTA-DA', 0.01)] * 3 + [('VTA-DA', 0.5)]     # sig 0.75, nonsig 0.25
-        )
-        return pd.DataFrame(rows, columns=['target_NM', 'p_value'])
-
-    def test_returns_figure(self):
-        from iblnm.vis import plot_baseline_propsig
-        fig = plot_baseline_propsig(self._results())
-        assert isinstance(fig, plt.Figure)
-        plt.close(fig)
-
-    def test_bar_heights_match_fractions(self):
-        from iblnm.vis import plot_baseline_propsig
-        fig = plot_baseline_propsig(self._results())
-        ax = fig.axes[0]
-        heights = [p.get_height() for p in ax.patches]
-        # Position order VTA-DA, DR-5HT; each target: sig then non-sig.
-        assert heights == pytest.approx([0.75, 0.25, 0.5, 0.5])
-        plt.close(fig)
-
-    def test_xticklabels_in_position_order(self):
-        from iblnm.vis import plot_baseline_propsig
-        fig = plot_baseline_propsig(self._results())
-        ax = fig.axes[0]
-        labels = [t.get_text() for t in ax.get_xticklabels()]
-        assert labels == ['VTA-DA', 'DR-5HT']
-        plt.close(fig)
-
-
-class TestPlotBaselineR2:
-
-    @staticmethod
-    def _results():
-        # DR-5HT (position 2) listed before VTA-DA (position 0), so input/name
-        # order differs from TARGETNM2POSITION order. Known sig/non-sig counts:
-        #   DR-5HT  -> 2 significant, 0 non-significant
-        #   VTA-DA  -> 3 significant, 1 non-significant
-        rows = (
-            [('DR-5HT', 0.01, 0.40), ('DR-5HT', 0.02, 0.45)]
-            + [('VTA-DA', 0.01, 0.50), ('VTA-DA', 0.02, 0.60),
-               ('VTA-DA', 0.03, 0.70), ('VTA-DA', 0.50, 0.10)]
-        )
-        return pd.DataFrame(rows, columns=['target_NM', 'p_value', 'observed_r2'])
-
-    def test_returns_figure(self):
-        from iblnm.vis import plot_baseline_r2
-        fig = plot_baseline_r2(self._results())
-        assert isinstance(fig, plt.Figure)
-        plt.close(fig)
-
-    def test_xticklabels_in_position_order(self):
-        from iblnm.vis import plot_baseline_r2
-        fig = plot_baseline_r2(self._results())
-        ax = fig.axes[0]
-        labels = [t.get_text() for t in ax.get_xticklabels()]
-        assert labels == ['VTA-DA', 'DR-5HT']
-        plt.close(fig)
-
-    def test_violin_body_count_matches_nonempty_subsets(self):
-        from matplotlib.collections import PolyCollection
-        from iblnm.vis import plot_baseline_r2
-        fig = plot_baseline_r2(self._results())
-        ax = fig.axes[0]
-        bodies = [c for c in ax.collections if isinstance(c, PolyCollection)]
-        # VTA-DA: sig + non-sig = 2 violins; DR-5HT: sig only = 1 violin.
-        assert len(bodies) == 3
-        plt.close(fig)
-
-    def test_n_annotations_match_counts(self):
-        from iblnm.vis import plot_baseline_r2
-        fig = plot_baseline_r2(self._results())
-        ax = fig.axes[0]
-        labels = [t.get_text() for t in ax.texts if t.get_text().startswith('n=')]
-        # Position order VTA-DA then DR-5HT; each target: sig then non-sig.
-        assert labels == ['n=3', 'n=1', 'n=2', 'n=0']
-        plt.close(fig)
-
-
-class TestPlotBaselineSlope:
-
-    @staticmethod
-    def _results():
-        # DR-5HT (position 2) listed before VTA-DA (position 0), so input/name
-        # order differs from TARGETNM2POSITION order. One errored row (NaN
-        # slope) that must be dropped. Slopes chosen so each target's mouse
-        # median ordering is unambiguous.
-        rows = [
-            # subject, target_NM, p_value, observed_slope
-            ('m1', 'DR-5HT', 0.01, 0.40),   # sig
-            ('m1', 'DR-5HT', 0.50, 0.20),   # non-sig, same mouse
-            ('m2', 'VTA-DA', 0.02, 0.80),   # sig
-            ('m3', 'VTA-DA', 0.90, 0.10),   # non-sig
-            ('m3', 'VTA-DA', np.nan, np.nan),  # errored, dropped
-        ]
-        return pd.DataFrame(
-            rows, columns=['subject', 'target_NM', 'p_value', 'observed_slope'])
-
-    def test_returns_figure(self):
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        assert isinstance(fig, plt.Figure)
-        plt.close(fig)
-
-    def test_xticklabels_in_position_order(self):
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        labels = [t.get_text() for t in ax.get_xticklabels()]
-        assert labels == ['VTA-DA', 'DR-5HT']
-        plt.close(fig)
-
-    def test_significant_dots_use_target_color(self):
-        from matplotlib.colors import to_rgba
-        from iblnm.config import TARGETNM_COLORS
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        # The VTA-DA significant session (slope 0.80) edge color = target color.
-        # Compare RGB only; the dot's alpha (0.5) is set separately.
-        sig_edges = [
-            tuple(np.round(c.get_edgecolors()[0][:3], 5))
-            for c in ax.collections
-            if len(c.get_offsets()) and c.get_offsets()[0][1] == pytest.approx(0.80)
-        ]
-        assert tuple(np.round(to_rgba(TARGETNM_COLORS['VTA-DA'])[:3], 5)) in sig_edges
-        plt.close(fig)
-
-    def test_nonsignificant_dots_open_target_color(self):
-        from matplotlib.colors import to_rgba
-        from iblnm.config import TARGETNM_COLORS
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        # The VTA-DA non-significant session (slope 0.10): edge = target color,
-        # face unfilled (empty facecolor array).
-        nonsig = [
-            c for c in ax.collections
-            if len(c.get_offsets()) and c.get_offsets()[0][1] == pytest.approx(0.10)
-        ]
-        assert nonsig, "non-significant collection not found"
-        edge = tuple(np.round(nonsig[0].get_edgecolors()[0][:3], 5))
-        assert edge == tuple(np.round(to_rgba(TARGETNM_COLORS['VTA-DA'])[:3], 5))
-        assert len(nonsig[0].get_facecolors()) == 0  # unfilled
-        plt.close(fig)
-
-    def test_significant_dots_filled(self):
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        # The VTA-DA significant session (slope 0.80) is filled (non-empty face).
-        sig = [
-            c for c in ax.collections
-            if len(c.get_offsets()) and c.get_offsets()[0][1] == pytest.approx(0.80)
-        ]
-        assert sig and len(sig[0].get_facecolors()) > 0
-        plt.close(fig)
-
-    def test_legend_labels_significance(self):
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        labels = [t.get_text() for t in ax.get_legend().get_texts()]
-        assert labels == ['significant (p ≤ 0.05)', 'non-significant (p > 0.05)']
-        plt.close(fig)
-
-    def test_errored_rows_dropped(self):
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        n_points = sum(len(c.get_offsets()) for c in ax.collections)
-        # 5 input rows, 1 NaN-slope row dropped -> 4 plotted points.
-        assert n_points == 4
-        plt.close(fig)
-
-    def test_y_positions_match_slopes(self):
-        from iblnm.vis import plot_baseline_slope
-        fig = plot_baseline_slope(self._results())
-        ax = fig.axes[0]
-        ys = sorted(
-            float(c.get_offsets()[0][1])
-            for c in ax.collections if len(c.get_offsets()))
-        assert ys == pytest.approx([0.10, 0.20, 0.40, 0.80])
-        plt.close(fig)
-
-
 class TestPlotDispersionScatter:
     def _df(self):
         # One point per panel; only the (task, stimOnTrigger_times) VTA-DA point is
@@ -2909,7 +2717,7 @@ class TestPlotBaselineSchematic:
         rng = np.random.default_rng(1)
         baseline = rng.normal(0, 1, 40)
         behavior = rng.integers(0, 2, 40).astype(float)
-        fig = plot_baseline_schematic(baseline, behavior, 'performance')
+        fig = plot_baseline_schematic(baseline, behavior, 'accuracy')
         offs = self._baseline_scatter(fig, baseline)
         assert offs is not None, "no scatter panel maps baseline to x"
         assert np.all(np.abs(offs[:, 1] - behavior) < 0.3), \
@@ -2922,7 +2730,7 @@ class TestPlotBaselineSchematic:
         rng = np.random.default_rng(2)
         baseline = rng.normal(0, 1, 40)
         behavior = rng.normal(0, 0.3, 40)
-        fig = plot_baseline_schematic(baseline, behavior, 'reaction_time')
+        fig = plot_baseline_schematic(baseline, behavior, 'log_reaction_time')
         offs = self._baseline_scatter(fig, baseline)
         assert offs is not None, "no scatter panel maps baseline to x"
         assert np.allclose(offs[:, 1], behavior)
@@ -2955,7 +2763,7 @@ class TestPlotBaselineTercileCurves:
     def test_mean_line_is_nanmean_across_sessions(self):
         from iblnm.vis import plot_baseline_tercile_curves
         curves, _ = self._curves()
-        fig = plot_baseline_tercile_curves(curves, 'performance')
+        fig = plot_baseline_tercile_curves(curves, 'accuracy')
         lines = {ln.get_label(): ln for ln in fig.axes[0].lines}
         # high at +25 excludes session B's NaN cell -> mean of the single 0.9.
         assert np.allclose(lines['high'].get_ydata(), [0.2, 0.6, 0.9])
@@ -2965,7 +2773,7 @@ class TestPlotBaselineTercileCurves:
     def test_band_halfwidth_is_nanstd(self):
         from iblnm.vis import plot_baseline_tercile_curves
         curves, levels = self._curves()
-        fig = plot_baseline_tercile_curves(curves, 'performance')
+        fig = plot_baseline_tercile_curves(curves, 'accuracy')
         high_band = self._band_halfwidth(fig.axes[0].collections[0], levels)
         assert np.isclose(high_band[-25.0], 0.1)  # nanstd([0.3, 0.1]) = 0.1
         assert np.isclose(high_band[0.0], 0.0)
@@ -2975,17 +2783,23 @@ class TestPlotBaselineTercileCurves:
     def test_terciles_map_to_distinct_curves(self):
         from iblnm.vis import plot_baseline_tercile_curves
         curves, _ = self._curves()
-        fig = plot_baseline_tercile_curves(curves, 'performance')
+        fig = plot_baseline_tercile_curves(curves, 'accuracy')
         lines = {ln.get_label(): ln for ln in fig.axes[0].lines}
         assert not np.allclose(lines['high'].get_ydata(),
                                lines['low'].get_ydata())
         plt.close(fig)
 
-    def test_both_models_have_curve_label(self):
-        """Every baseline model the script plots resolves a curve y-label."""
-        from iblnm.vis import _BASELINE_MODEL_DISPLAY
-        for model in ('performance', 'reaction_time'):
-            assert 'curve_label' in _BASELINE_MODEL_DISPLAY[model]
+    @pytest.mark.parametrize('outcome, ylabel', [
+        ('log_reaction_time', 'log reaction time'),
+        ('log_response_time', 'log response time'),
+        ('accuracy', 'P(correct)'), ('choice', 'P(contra choice)')])
+    def test_yaxis_names_the_outcome(self, outcome, ylabel):
+        """Every causal outcome the script plots names its curve y-axis."""
+        from iblnm.vis import plot_baseline_tercile_curves
+        curves, _ = self._curves()
+        fig = plot_baseline_tercile_curves(curves, outcome)
+        assert fig.axes[0].get_ylabel() == ylabel
+        plt.close(fig)
 
     def test_yaxis_shared_across_targets(self):
         from iblnm.vis import plot_baseline_tercile_curves
@@ -2993,7 +2807,7 @@ class TestPlotBaselineTercileCurves:
         mk = lambda l, h: pd.DataFrame({'low': l, 'high': h}, index=lv)
         curves = {'VTA-DA': [mk([0.2, 0.5, 0.8], [0.3, 0.6, 0.9])],
                   'DR-5HT': [mk([1.5, 2.0, 2.5], [1.6, 2.1, 2.6])]}
-        fig = plot_baseline_tercile_curves(curves, 'reaction_time')
+        fig = plot_baseline_tercile_curves(curves, 'log_reaction_time')
         assert fig.axes[0].get_ylim() == fig.axes[1].get_ylim()
         plt.close(fig)
 
@@ -3014,7 +2828,7 @@ class TestPlotBaselineTercileDifference:
 
     def test_individual_lines_are_high_minus_low(self):
         from iblnm.vis import plot_baseline_tercile_difference
-        fig = plot_baseline_tercile_difference(self._curves(), 'performance')
+        fig = plot_baseline_tercile_difference(self._curves(), 'accuracy')
         sessions = [ln.get_ydata() for ln in fig.axes[0].lines
                     if ln.get_label() == 'session']
         # session A: high-low = [0.1, 0.1, 0.1]; session B: [-0.3, 0.1, nan].
@@ -3029,13 +2843,13 @@ class TestPlotBaselineTercileDifference:
         mk = lambda l, h: pd.DataFrame({'low': l, 'high': h}, index=lv)
         curves = {'VTA-DA': [mk([0.2, 0.5, 0.8], [0.9, 0.6, 0.3])],
                   'DR-5HT': [mk([0.5, 0.5, 0.5], [0.51, 0.5, 0.49])]}
-        fig = plot_baseline_tercile_difference(curves, 'performance')
+        fig = plot_baseline_tercile_difference(curves, 'accuracy')
         assert fig.axes[0].get_ylim() == fig.axes[1].get_ylim()
         plt.close(fig)
 
     def test_mean_line_is_nanmean_of_differences(self):
         from iblnm.vis import plot_baseline_tercile_difference
-        fig = plot_baseline_tercile_difference(self._curves(), 'performance')
+        fig = plot_baseline_tercile_difference(self._curves(), 'accuracy')
         mean = next(ln for ln in fig.axes[0].lines
                     if ln.get_label() == 'mean')
         # nanmean of [0.1,-0.3], [0.1,0.1], [0.1,nan] = [-0.1, 0.1, 0.1].

@@ -271,209 +271,25 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
     return ax
 
 
-def plot_baseline_propsig(results: pd.DataFrame, ax=None) -> plt.Figure:
-    """Paired bars of significant vs non-significant session fractions per target.
-
-    For each ``target_NM`` group, draws two side-by-side bars: the fraction of
-    sessions with ``p_value <= 0.05`` (significant, full opacity) and the
-    fraction with ``p_value > 0.05`` (non-significant, ``alpha=0.4``). Targets
-    are ordered along x by ``TARGETNM2POSITION`` and colored by
-    ``TARGETNM_COLORS``.
-
-    Parameters
-    ----------
-    results : pandas.DataFrame
-        Per-session baseline results with ``target_NM`` and ``p_value`` columns.
-    ax : matplotlib.axes.Axes, optional
-        Axes to draw into; a new figure/axes is created when omitted.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The figure containing the barplot.
-    """
-    prop_sig = results.groupby('target_NM')['p_value'].apply(lambda p: (p <= 0.05).mean())
-    prop_nonsig = results.groupby('target_NM')['p_value'].apply(lambda p: (p > 0.05).mean())
-
-    targets = sorted(
-        prop_sig.index,
-        key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
-    )
-    prop_sig = prop_sig.reindex(targets)
-    prop_nonsig = prop_nonsig.reindex(targets)
-
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(10, 6))
-
-    width = 0.25
-    positions = range(len(targets))
-    for i, nm in enumerate(targets):
-        color = TARGETNM_COLORS.get(nm, 'gray')
-        ax.bar(i - width / 2, prop_sig[nm], width=width, color=color, label=nm)
-        ax.bar(i + width / 2, prop_nonsig[nm], width=width, color=color, alpha=0.4)
-
-    ax.set_xticks(positions)
-    ax.set_xticklabels(targets, ha='right')
-    ax.set_ylabel('Fraction of sessions')
-
-    return ax.figure
-
-
-def plot_baseline_slope(results: pd.DataFrame, ax=None) -> plt.Figure:
-    """Per-session baseline regression slope, one x-slot per mouse.
-
-    Each session is a translucent open dot at its ``observed_slope``. Mice are
-    laid out one x-slot apart within their ``target_NM`` group, group width
-    scaling with mouse count (via :func:`_group_xslots`); within a group mice
-    are ordered left to right by ascending median slope. A session is
-    edge-colored by its ``target_NM`` (``TARGETNM_COLORS``) when significant
-    (``p_value <= 0.05``) and gray otherwise. A dashed line marks ``slope = 0``.
-    Errored sessions (NaN ``observed_slope`` or ``p_value``) are dropped.
-
-    Parameters
-    ----------
-    results : pandas.DataFrame
-        Per-session baseline results with ``subject``, ``target_NM``,
-        ``p_value``, and ``observed_slope`` columns.
-    ax : matplotlib.axes.Axes, optional
-        Axes to draw into; a new figure/axes is created when omitted.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The figure containing the slope scatter.
-    """
-    df = results.dropna(subset=['observed_slope', 'p_value'])
-    targets = sorted(
-        df['target_NM'].unique(),
-        key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
-    )
-
-    subjects_by_target, slots_by_target, ticks = _group_xslots(df, targets)
-
-    if ax is None:
-        # Width tracks the mouse count so dots are not squeezed into a fixed
-        # canvas (the source of the wasted margins); height stays compact.
-        extent = max((slots.max() for slots in slots_by_target.values()),
-                     default=1.0)
-        fig, ax = plt.subplots(figsize=(0.45 * extent + 1.5, 5))
-
-    for tnm, subjects in subjects_by_target.items():
-        color = TARGETNM_COLORS.get(tnm, 'gray')
-        slopes_by_subject = {
-            s: df.loc[df['subject'] == s, ['p_value', 'observed_slope']]
-            for s in subjects}
-        ordered = sorted(
-            subjects, key=lambda s: np.median(slopes_by_subject[s]['observed_slope']))
-        for subject, x in zip(ordered, slots_by_target[tnm]):
-            sub = slopes_by_subject[subject]
-            sig = sub['p_value'] <= 0.05
-            # Fill encodes significance, hue encodes target-NM: significant
-            # sessions are filled in the target colour so they read against the
-            # majority; non-significant ones are open in the same colour.
-            sig_slopes = sub.loc[sig, 'observed_slope'].to_numpy()
-            nonsig_slopes = sub.loc[~sig, 'observed_slope'].to_numpy()
-            ax.scatter(np.full(len(nonsig_slopes), x), nonsig_slopes, marker='o',
-                       facecolors='none', edgecolors=color, linewidths=0.8,
-                       s=_SESSION_MARKER_SIZE, alpha=0.5, zorder=3)
-            ax.scatter(np.full(len(sig_slopes), x), sig_slopes, marker='o',
-                       facecolors=color, edgecolors=color, linewidths=0.8,
-                       s=_SESSION_MARKER_SIZE, alpha=0.85, zorder=4)
-
-    ax.axhline(0, ls='--', color='gray', lw=0.5)
-    ax.margins(x=0.01)
-    ax.set_xticks([centre for _, centre in ticks])
-    ax.set_xticklabels([tnm for tnm, _ in ticks], rotation=30, ha='right',
-                       fontsize=TICKFONTSIZE)
-    ax.set_ylabel('Slope')
-    # Fill legend, drawn in neutral grey since hue carries target-NM, not
-    # significance.
-    legend_handles = [
-        Line2D([], [], marker='o', linestyle='none', markerfacecolor='gray',
-               markeredgecolor='gray', label='significant (p ≤ 0.05)'),
-        Line2D([], [], marker='o', linestyle='none', markerfacecolor='none',
-               markeredgecolor='gray', label='non-significant (p > 0.05)'),
-    ]
-    ax.legend(handles=legend_handles, frameon=False, loc='upper right',
-              fontsize=TICKFONTSIZE)
-
-    return ax.figure
-
-
-def _color_violin(parts, color, sig: bool) -> None:
-    """Style violin bodies: significant filled, non-significant unfilled outline."""
-    for body in parts['bodies']:
-        body.set_facecolor(color if sig else 'none')
-        body.set_edgecolor(color)
-        body.set_alpha(0.7 if sig else 1.0)
-    for key in ('cbars', 'cmins', 'cmaxes'):
-        if key in parts:
-            parts[key].set_edgecolor(color)
-
-
-def plot_baseline_r2(results: pd.DataFrame, ax=None) -> plt.Figure:
-    """Violins of observed R² per target, split by significance.
-
-    For each ``target_NM`` group, draws a violin of ``observed_r2`` for the
-    significant sessions (``p_value <= 0.05``, filled, ``alpha=0.7``) offset left
-    of the target position and one for the non-significant sessions
-    (``p_value > 0.05``, unfilled outline) offset right. Empty subsets are
-    skipped. Each violin is annotated with its ``n`` above the axis. Targets are
-    ordered along x by ``TARGETNM2POSITION`` and colored by ``TARGETNM_COLORS``.
-
-    Parameters
-    ----------
-    results : pandas.DataFrame
-        Per-session baseline results with ``target_NM``, ``p_value``, and
-        ``observed_r2`` columns.
-    ax : matplotlib.axes.Axes, optional
-        Axes to draw into; a new figure/axes is created when omitted.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The figure containing the violin plot.
-    """
-    targets = sorted(
-        results['target_NM'].dropna().unique(),
-        key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
-    )
-
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(12, 6))
-
-    for i, target in enumerate(targets):
-        group = results[results['target_NM'] == target]
-        color = TARGETNM_COLORS.get(target, 'gray')
-        sig = group[group['p_value'] <= 0.05]['observed_r2'].dropna().values
-        non_sig = group[group['p_value'] > 0.05]['observed_r2'].dropna().values
-
-        if len(sig) > 0:
-            parts = ax.violinplot(sig, positions=[i - 0.2], widths=0.35, bw_method=0.2)
-            _color_violin(parts, color, sig=True)
-        if len(non_sig) > 0:
-            parts = ax.violinplot(non_sig, positions=[i + 0.2], widths=0.35, bw_method=0.2)
-            _color_violin(parts, color, sig=False)
-
-        ax.text(i - 0.2, ax.get_ylim()[1], f'n={len(sig)}', ha='center', va='bottom', fontsize=10)
-        ax.text(i + 0.2, ax.get_ylim()[1], f'n={len(non_sig)}', ha='center', va='bottom', fontsize=10)
-
-    ax.set_xticks(range(len(targets)))
-    ax.set_xticklabels(targets)
-    ax.set_ylabel('Observed R²')
-
-    return ax.figure
-
-
-# Presentation config per baseline model: the y-axis label for the behavior
-# variable and whether it is binary (0/1 outcome fit with a logistic curve) or
-# continuous (fit with a line).
-_BASELINE_MODEL_DISPLAY = {
-    'performance': {'behavior_label': 'correct', 'binary': True,
-                    'curve_label': 'P(right)'},
-    'reaction_time': {'behavior_label': 'log RT', 'binary': False,
-                      'curve_label': 'log RT'},
+# Presentation config per causal outcome (`config.CAUSAL_OUTCOMES`): the
+# y-axis label for the per-trial behavior, whether it is binary (0/1 outcome
+# fit with a logistic curve) or continuous (fit with a line), and the y-axis
+# label for its per-contrast mean.
+_CAUSAL_OUTCOME_DISPLAY = {
+    'log_reaction_time': {'behavior_label': 'log reaction time',
+                          'binary': False,
+                          'curve_label': 'log reaction time'},
+    'log_response_time': {'behavior_label': 'log response time',
+                          'binary': False,
+                          'curve_label': 'log response time'},
+    'accuracy': {'behavior_label': 'correct', 'binary': True,
+                 'curve_label': 'P(correct)'},
+    'choice': {'behavior_label': 'contra choice', 'binary': True,
+               'curve_label': 'P(contra choice)'},
 }
+# The x-axis of the tercile curves: the hemisphere-relative signed contrast
+# (`task.add_relative_contrast`), contralateral positive.
+_RELATIVE_CONTRAST_LABEL = 'contrast (%, contra +)'
 
 
 def _lighten(color, amount: float = 0.55) -> tuple:
@@ -519,11 +335,11 @@ def _aggregate_tercile_curves(session_curves: list[pd.DataFrame], tercile: str):
 
 
 def plot_baseline_tercile_curves(curves_by_target: dict[str, list[pd.DataFrame]],
-                                 model: str) -> plt.Figure:
+                                 outcome: str) -> plt.Figure:
     """Low- vs high-baseline behavioral curves, one axes per target-NM.
 
-    For each ``target_NM`` group, aggregates its significant sessions'
-    tercile-split curves into a mean line with a shaded ±SD band per tercile
+    For each ``target_NM`` group, aggregates its recordings' tercile-split
+    curves into a mean line with a shaded ±SD band per tercile
     (:func:`_aggregate_tercile_curves`). The high tercile is a solid line in the
     target-NM color (``TARGETNM_COLORS``); the low tercile is the same hue
     lightened. Axes are ordered by ``TARGETNM2POSITION`` in a single row.
@@ -531,19 +347,18 @@ def plot_baseline_tercile_curves(curves_by_target: dict[str, list[pd.DataFrame]]
     Parameters
     ----------
     curves_by_target : dict of str to list of pandas.DataFrame
-        Maps each ``target_NM`` to its sessions' curves, each DataFrame indexed
-        by signed contrast with ``low`` and ``high`` mean-outcome columns (the
-        ticket-01 interchange format).
-    model : str
-        Baseline model name; selects the y-axis label from
-        ``_BASELINE_MODEL_DISPLAY`` (``'P(right)'`` / ``'log RT'``).
+        Maps each ``target_NM`` to its recordings' curves, each DataFrame
+        indexed by relative contrast with ``low`` and ``high`` mean-outcome
+        columns (:func:`iblnm.analysis.tercile_split_curves`).
+    outcome : str
+        A ``config.CAUSAL_OUTCOMES`` key; names the y-axis.
 
     Returns
     -------
     matplotlib.figure.Figure
         The row of tercile-curve axes.
     """
-    ylabel = _BASELINE_MODEL_DISPLAY[model]['curve_label']
+    ylabel = _CAUSAL_OUTCOME_DISPLAY[outcome]['curve_label']
     targets = sorted(
         curves_by_target,
         key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
@@ -558,7 +373,7 @@ def plot_baseline_tercile_curves(curves_by_target: dict[str, list[pd.DataFrame]]
                 curves_by_target[target], tercile)
             ax.plot(levels, mean, color=hue, label=tercile, zorder=3)
             ax.fill_between(levels, mean - sd, mean + sd, color=hue, alpha=0.25)
-        ax.set_xlabel('signed contrast (%)')
+        ax.set_xlabel(_RELATIVE_CONTRAST_LABEL)
         ax.set_title(target)
 
     axes[0][0].set_ylabel(ylabel)
@@ -572,31 +387,30 @@ def plot_baseline_tercile_curves(curves_by_target: dict[str, list[pd.DataFrame]]
 
 
 def plot_baseline_tercile_difference(
-        curves_by_target: dict[str, list[pd.DataFrame]], model: str) -> plt.Figure:
-    """Per-session high-minus-low tercile difference, one axes per target-NM.
+        curves_by_target: dict[str, list[pd.DataFrame]],
+        outcome: str) -> plt.Figure:
+    """Per-recording high-minus-low tercile difference, one axes per target-NM.
 
-    Makes each session its own control: for every significant session it plots
-    the per-contrast ``high - low`` tercile difference as a thin translucent line
-    in the target-NM color, overlaid with a bold cross-session mean line
+    Makes each recording its own control: for every recording it plots the
+    per-contrast ``high - low`` tercile difference as a thin translucent line
+    in the target-NM color, overlaid with a bold cross-recording mean line
     (:func:`_aggregate_tercile_curves` on the difference) and a dashed zero
     reference. Axes are ordered by ``TARGETNM2POSITION`` in a single row.
 
     Parameters
     ----------
     curves_by_target : dict of str to list of pandas.DataFrame
-        Maps each ``target_NM`` to its sessions' curves, each DataFrame indexed
-        by signed contrast with ``low`` and ``high`` mean-outcome columns (the
-        ticket-01 interchange format).
-    model : str
-        Baseline model name; selects the y-axis label from
-        ``_BASELINE_MODEL_DISPLAY`` (``'P(right)'`` / ``'log RT'``).
+        As :func:`plot_baseline_tercile_curves`.
+    outcome : str
+        A ``config.CAUSAL_OUTCOMES`` key; names the y-axis.
 
     Returns
     -------
     matplotlib.figure.Figure
         The row of difference axes.
     """
-    ylabel = f"Δ {_BASELINE_MODEL_DISPLAY[model]['curve_label']} (high − low)"
+    ylabel = (f"Δ {_CAUSAL_OUTCOME_DISPLAY[outcome]['curve_label']} "
+              '(high − low)')
     targets = sorted(
         curves_by_target,
         key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
@@ -613,7 +427,7 @@ def plot_baseline_tercile_difference(
         levels, mean, _ = _aggregate_tercile_curves(diffs, 'diff')
         ax.plot(levels, mean, color=color, lw=2, label='mean', zorder=3)
         ax.axhline(0, ls='--', color='gray', lw=0.5, zorder=1)
-        ax.set_xlabel('signed contrast (%)')
+        ax.set_xlabel(_RELATIVE_CONTRAST_LABEL)
         ax.set_title(target)
 
     axes[0][0].set_ylabel(ylabel)
@@ -621,7 +435,7 @@ def plot_baseline_tercile_difference(
 
 
 def plot_baseline_schematic(baseline: np.ndarray, behavior: np.ndarray,
-                            model: str, seed: int = 0) -> plt.Figure:
+                            outcome: str, seed: int = 0) -> plt.Figure:
     """Method-schematic strip for the baseline-coding analysis.
 
     Single row of four panels reading left to right as the analysis narrative:
@@ -636,10 +450,10 @@ def plot_baseline_schematic(baseline: np.ndarray, behavior: np.ndarray,
     baseline : numpy.ndarray
         Per-trial z-scored pre-stimulus baseline, one value per trial.
     behavior : numpy.ndarray
-        Per-trial behavior aligned to ``baseline``: 0/1 correctness for the
-        ``performance`` model, log reaction time for ``reaction_time``.
-    model : str
-        ``'performance'`` or ``'reaction_time'``; selects the behavior label and
+        Per-trial outcome aligned to ``baseline``: 0/1 for a binary outcome,
+        continuous for a timing outcome.
+    outcome : str
+        A ``config.CAUSAL_OUTCOMES`` key; selects the behavior label and
         whether the scatter fit is logistic (binary) or linear (continuous).
     seed : int, optional
         Seed for the synthetic cartoon panels (default 0), so the figure is
@@ -650,7 +464,7 @@ def plot_baseline_schematic(baseline: np.ndarray, behavior: np.ndarray,
     matplotlib.figure.Figure
         The four-panel schematic figure.
     """
-    display = _BASELINE_MODEL_DISPLAY[model]
+    display = _CAUSAL_OUTCOME_DISPLAY[outcome]
     keep = ~(np.isnan(baseline) | np.isnan(behavior))
     baseline, behavior = baseline[keep], behavior[keep]
     color = TARGETNM_COLORS.get('VTA-DA', 'gray')
