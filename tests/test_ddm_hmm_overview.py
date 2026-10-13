@@ -494,31 +494,52 @@ def test_load_session_measures_raises_when_nothing_was_measured():
 # neural_panels
 # =========================================================================
 
-def test_neural_panels_difference_is_per_session_and_state():
-    """Violin values come out one row per (eid, state), traces per measure.
+def _contrast_frame():
+    """Two sessions of one state each; every contrast's two levels differ by 2.
 
-    Each of the two sessions holds ten trials of one state, correct trials at
-    2.0 and incorrect at 0.0 in every measure, so each cell's normalized
-    difference is 2 / std([2]*5 + [0]*5, ddof=1) = 1.897.
+    Each session holds ten trials: five correct, contralateral, 100 % trials
+    at 2.0 and five incorrect, ipsilateral, 6.25 % trials at 0.0 in every
+    measure, so each contrast's normalized difference in every cell is
+    2 / std([2]*5 + [0]*5, ddof=1) = 1.897.
     """
     rows = []
     for eid, state in [('e1', 1), ('e2', 2)]:
-        for feedback, value in [(1, 2.0), (-1, 0.0)]:
-            rows += [{'eid': eid, 'state': state, 'feedbackType': feedback,
+        for feedback, side, contrast, value in [(1, 'contra', 100.0, 2.0),
+                                                (-1, 'ipsi', 6.25, 0.0)]:
+            rows += [{'eid': eid, 'target_NM': 'VTA-DA', 'state': state,
+                      'feedbackType': feedback, 'side': side,
+                      'contrast': contrast,
                       'p_state_1': 0.9, 'p_state_2': 0.1,
                       **{measure: value for measure in ddm.MEASURE_LABELS}}
                      for _ in range(5)]
-    frame = pd.DataFrame(rows)
+    return pd.DataFrame(rows)
 
-    panels = ddm.neural_panels(frame)
 
-    assert set(panels['differences']) == set(ddm.MEASURE_LABELS)
-    differences = panels['differences']['stimulus']
-    assert list(differences['eid']) == ['e1', 'e2']
-    assert list(differences['state']) == [1, 2]
-    assert np.allclose(differences['stimulus'], 1.8974, atol=1e-4)
+def test_neural_panels_differences_are_per_contrast_session_and_state():
+    """One frame per contrast and measure, one row per (eid, target-NM, state)."""
+    panels = ddm.neural_panels(_contrast_frame())
+
+    assert list(panels['differences']) == list(ddm.STATE_CONTRASTS)
+    for contrast in ddm.STATE_CONTRASTS:
+        assert set(panels['differences'][contrast]) == set(ddm.MEASURE_LABELS)
+        differences = panels['differences'][contrast]['stimulus']
+        assert list(differences['eid']) == ['e1', 'e2']
+        assert list(differences['target_NM']) == ['VTA-DA', 'VTA-DA']
+        assert list(differences['state']) == [1, 2]
+        assert np.allclose(differences['stimulus'], 1.8974, atol=1e-4)
     # No state is ever entered within a session, so no mouse trace exists.
     assert panels['traces'] == {}
+
+
+def test_neural_panels_contrast_ignores_intermediate_contrasts():
+    """Only 100 % and 6.25 % trials enter the contrast difference."""
+    frame = _contrast_frame()
+    extra = frame[frame['contrast'] == 100.0].assign(contrast=25.0, stimulus=50.0)
+    frame = pd.concat([frame, extra], ignore_index=True)
+
+    differences = ddm.neural_panels(frame)['differences']['contrast']['stimulus']
+
+    assert np.allclose(differences['stimulus'], 1.8974, atol=1e-4)
 
 
 def test_neural_panels_kernels_span_the_states_and_kernel_lags():
@@ -531,8 +552,9 @@ def test_neural_panels_kernels_span_the_states_and_kernel_lags():
     rng = np.random.default_rng(0)
     p1 = rng.random(400)
     frame = pd.DataFrame({
-        'eid': 'e1', 'state': 1,
+        'eid': 'e1', 'target_NM': 'VTA-DA', 'state': 1,
         'feedbackType': np.tile([1, -1], len(p1) // 2),
+        'side': 'contra', 'contrast': 100.0,
         'p_state_1': p1, 'p_state_2': 1.0 - p1,
         **{measure: np.r_[np.nan, 2.0 * p1[:-1]]
            for measure in ddm.MEASURE_LABELS},
@@ -580,6 +602,8 @@ def _measured_session(eid, subject, target_nm='SNc-DA', repeats=4):
     trials = trials.assign(
         target_NM=target_nm, brain_region='SNc',
         feedbackType=np.tile([1, -1, 1], repeats),
+        side=np.tile(['contra', 'ipsi', 'contra'], repeats),
+        contrast=np.tile([100.0, 6.25, 25.0], repeats),
         **{measure: np.tile([0.1, 0.2, 0.3], repeats)
            for measure in ddm.MEASURE_LABELS})
     return {'trials': trials, 'attrs': fit['attrs']}

@@ -12,17 +12,19 @@ behavioral figure per mouse to ``figures/ddm-hmm/{subject}_behavior.svg``, 3x2:
 6. The same around R->L block switches.
 
 It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
-3x4, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
+3x6, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
 
 1. The measure's change around entry into each state, one line per state.
-2. Per-state violins of each session's correct-minus-incorrect difference in
-   that measure, in units of the session's own spread.
-3. The measure's ridge kernel on the state posteriors at lags
+2-4. Per-state violins of each session's difference in that measure between
+   two levels of a trial variable (``STATE_CONTRASTS``: correct − incorrect,
+   contralateral − ipsilateral stimulus, 100 % − 6.25 % contrast), in units of
+   the session's own spread over those two levels' trials.
+5. The measure's ridge kernel on the state posteriors at lags
    ``-KERNEL_WINDOW … +KERNEL_WINDOW``, one line per state, shaded with the
-   weight's standard error. The first two panels read against an assigned
+   weight's standard error. The panels before it read against an assigned
    state; this one regresses on the posteriors themselves, so it stands
    whether or not a trial's state is crisp.
-4. Panel 1 again, its states colored by where they sit on the first principal
+6. Panel 1 again, its states colored by where they sit on the first principal
    component of the pooled DDM parameters rather than by their within-mouse
    order, so one mouse's panel can be read against another's.
 
@@ -82,7 +84,18 @@ PARAM_LABELS = {'B': 'B (bound)', 'k': 'k (drift-rate gain)', 'a0': 'a₀ (bias)
 MEASURE_LABELS = {'baseline': 'pre-stimulus baseline',
                   'stimulus': 'stimulus response',
                   'feedback': 'feedback response'}
-# Trials of each outcome a session x state cell needs to yield a violin point.
+# The two-level trial contrasts drawn as per-state violins: column, the level
+# subtracted from, the level subtracted, and the panel title. Only the two
+# levels' trials enter a cell, so its SD is theirs alone.
+STATE_CONTRASTS = {
+    'outcome': ('feedbackType', 1, -1, 'correct − incorrect (SD)'),
+    'side': ('side', 'contra', 'ipsi', 'contra − ipsi stimulus (SD)'),
+    'contrast': ('contrast', 100.0, 6.25, '100 % − 6.25 % contrast (SD)'),
+}
+# What one violin point is: one session's recording of one target-NM in one
+# state, so a mouse recorded from two target-NMs keeps them apart.
+CONTRAST_CELL = ['eid', 'target_NM', 'state']
+# Trials of each level a cell needs to yield a violin point.
 MIN_OUTCOME_TRIALS = 5
 # Half-window in trials of the posterior kernels, and their ridge penalty.
 # Narrower than SWITCH_WINDOW: the median state run is ~2 trials, so the
@@ -457,9 +470,10 @@ def neural_panels(frame: pd.DataFrame) -> dict:
     -------
     dict
         ``traces`` (each measure's Δ around entry into a state, one line per
-        entered state), ``differences`` (each measure's per-session
-        correct-minus-incorrect difference, in units of the session x state
-        cell's own SD) and ``kernels`` (each measure's ridge weights and their
+        entered state), ``differences`` (per :data:`STATE_CONTRASTS` entry,
+        each measure's difference between the entry's two levels per
+        :data:`CONTRAST_CELL`, in units of the cell's own SD over those two
+        levels' trials) and ``kernels`` (each measure's ridge weights and their
         standard errors on the state posteriors at lags ``-KERNEL_WINDOW …
         +KERNEL_WINDOW``, one column per posterior in ascending state order).
     """
@@ -470,10 +484,14 @@ def neural_panels(frame: pd.DataFrame) -> dict:
         'traces': _state_switch_traces(frame, measures, SWITCH_WINDOW,
                                        SWITCH_BASELINE),
         'differences': {
-            measure: normalized_outcome_difference(
-                frame, measure, ['eid', 'state'], 'feedbackType', 1, -1,
-                MIN_OUTCOME_TRIALS)
-            for measure in measures},
+            contrast: {
+                measure: normalized_outcome_difference(
+                    frame[frame[column].isin([positive, negative])], measure,
+                    CONTRAST_CELL, column, positive, negative,
+                    MIN_OUTCOME_TRIALS)
+                for measure in measures}
+            for contrast, (column, positive, negative, _)
+            in STATE_CONTRASTS.items()},
         'kernels': {
             measure: fit_lagged_kernels(frame, measure, posteriors, 'eid',
                                         KERNEL_WINDOW, KERNEL_ALPHA)
@@ -616,7 +634,10 @@ def main(one=None, show: bool = False) -> None:
         # are read in.
         states = sorted(frame['state'].unique().astype(int))
         _save(plot_state_neural(f'{subject} {targets}', panels,
-                                MEASURE_LABELS, SWITCH_WINDOW, KERNEL_WINDOW,
+                                MEASURE_LABELS,
+                                {contrast: entry[-1] for contrast, entry
+                                 in STATE_CONTRASTS.items()},
+                                SWITCH_WINDOW, KERNEL_WINDOW,
                                 [colors[(subject, state)] for state in states]),
               f'{subject}_neural')
         print(f"  {subject}: {len(sessions)} measured sessions")

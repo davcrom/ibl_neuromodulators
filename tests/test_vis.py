@@ -3092,11 +3092,14 @@ class TestStateViolins:
 
 
 class TestStateNeural:
-    """The per-mouse 3x4 neural figure."""
+    """The per-mouse 3x6 neural figure."""
 
     MEASURE_LABELS = {'baseline': 'pre-stimulus baseline',
                       'stimulus': 'stimulus response',
                       'feedback': 'feedback response'}
+    CONTRAST_LABELS = {'outcome': 'correct − incorrect (SD)',
+                       'side': 'contra − ipsi stimulus (SD)',
+                       'contrast': '100 % − 6.25 % contrast (SD)'}
     KERNEL_WINDOW = 3
     STATE_COLORS = [(1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 1.0, 1.0)]
 
@@ -3107,8 +3110,13 @@ class TestStateNeural:
         return {
             'traces': {measure: stats for measure in cls.MEASURE_LABELS}
                       if traces else {},
-            'differences': {measure: values.rename(columns={'stimulus': measure})
-                            for measure in cls.MEASURE_LABELS},
+            # Each contrast scales the values differently, so a column drawing
+            # another contrast's frame would show.
+            'differences': {
+                contrast: {measure: values.assign(stimulus=values['stimulus'] * scale)
+                                          .rename(columns={'stimulus': measure})
+                           for measure in cls.MEASURE_LABELS}
+                for scale, contrast in enumerate(cls.CONTRAST_LABELS, start=1)},
             'kernels': {measure: {
                             'mean': np.full((2 * cls.KERNEL_WINDOW + 1, 2), 0.3),
                             'sem': np.full((2 * cls.KERNEL_WINDOW + 1, 2), 0.05)}
@@ -3120,23 +3128,28 @@ class TestStateNeural:
         from iblnm.vis import plot_state_neural
 
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(),
-                                self.MEASURE_LABELS, window=5,
+                                self.MEASURE_LABELS, self.CONTRAST_LABELS,
+                                window=5,
                                 kernel_window=self.KERNEL_WINDOW,
                                 state_colors=self.STATE_COLORS)
 
-        axes = fig.axes
-        assert len(axes) == 12
-        # Rows are the measures; columns are trace, violins, kernel, recolored.
-        assert [ax.get_ylabel() for ax in axes] == [
-            'Δ pre-stimulus baseline', 'pre-stimulus baseline',
-            'pre-stimulus baseline weight', 'Δ pre-stimulus baseline',
-            'Δ stimulus response', 'stimulus response',
-            'stimulus response weight', 'Δ stimulus response',
-            'Δ feedback response', 'feedback response',
-            'feedback response weight', 'Δ feedback response']
-        for ax in axes[1::4]:
+        axes = np.array(fig.axes).reshape(3, 6)
+        # Rows are the measures; columns are trace, one violin panel per
+        # contrast, kernel, recolored.
+        for row, label in zip(axes, self.MEASURE_LABELS.values()):
+            assert [ax.get_ylabel() for ax in row] == [
+                f'Δ {label}', label, label, label, f'{label} weight',
+                f'Δ {label}']
+        assert [ax.get_title() for ax in axes[0, 1:4]] == list(
+            self.CONTRAST_LABELS.values())
+        # Each violin column draws its own contrast: the medians scale 1, 2, 3.
+        for ax, scale in zip(axes[1, 1:4], (1, 2, 3)):
             bodies = [c for c in ax.collections if isinstance(c, PolyCollection)]
             assert len(bodies) == 2  # one per state present
+            dots = np.concatenate([c.get_offsets()[:, 1] for c in ax.collections
+                                   if len(c.get_offsets()) in (2, 3)])
+            expected = TestStateViolins._values()['stimulus'] * scale
+            assert np.allclose(np.sort(dots), np.sort(expected))
         assert fig.get_suptitle() == 'ZFM-A SNc-DA'
         plt.close(fig)
 
@@ -3145,11 +3158,12 @@ class TestStateNeural:
         from iblnm.vis import plot_state_neural
 
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(),
-                                self.MEASURE_LABELS, window=5,
+                                self.MEASURE_LABELS, self.CONTRAST_LABELS,
+                                window=5,
                                 kernel_window=self.KERNEL_WINDOW,
                                 state_colors=self.STATE_COLORS)
 
-        ax = fig.axes[2]
+        ax = fig.axes[4]
         kernels = [ln for ln in ax.lines if len(ln.get_ydata()) > 2]
         assert len(kernels) == 2  # K states
         # The kernel column spans its own window, not the lag traces'.
@@ -3167,12 +3181,13 @@ class TestStateNeural:
         from iblnm.vis import plot_state_neural
 
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(),
-                                self.MEASURE_LABELS, window=5,
+                                self.MEASURE_LABELS, self.CONTRAST_LABELS,
+                                window=5,
                                 kernel_window=self.KERNEL_WINDOW,
                                 state_colors=self.STATE_COLORS)
 
         onset = [ln for ln in fig.axes[0].lines if len(ln.get_ydata()) > 2]
-        recolored = [ln for ln in fig.axes[3].lines if len(ln.get_ydata()) > 2]
+        recolored = [ln for ln in fig.axes[5].lines if len(ln.get_ydata()) > 2]
         assert len(recolored) == len(onset) == 2
         for drawn, same in zip(recolored, onset):
             assert np.allclose(drawn.get_ydata(), same.get_ydata())
@@ -3188,11 +3203,13 @@ class TestStateNeural:
         # violins and kernels are still drawn.
 
         fig = plot_state_neural('ZFM-A SNc-DA', self._panels(traces=False),
-                                self.MEASURE_LABELS, window=5,
+                                self.MEASURE_LABELS, self.CONTRAST_LABELS,
+                                window=5,
                                 kernel_window=self.KERNEL_WINDOW,
                                 state_colors=self.STATE_COLORS)
 
-        assert [ax.axison for ax in fig.axes] == [False, True, True, False] * 3
+        assert [ax.axison for ax in fig.axes] == [False, True, True, True, True,
+                                                  False] * 3
         plt.close(fig)
 
 
