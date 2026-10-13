@@ -11,7 +11,10 @@ behavioral figure per mouse to ``figures/ddm-hmm/behavior/{subject}.svg``, 3x2:
 5. Per-state posterior traces around L->R block switches.
 6. The same around R->L block switches.
 
-It writes a second figure per mouse, ``figures/ddm-hmm/neural/{subject}.svg``,
+It writes one neural figure per recording — a mouse's fiber in one target-NM
+and hemisphere, pooled over sessions —
+``figures/ddm-hmm/neural/{subject}_{target_NM}_{hemisphere}.svg`` (no
+hemisphere suffix where the fiber has none),
 3x5, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
 
 1. The measure's change around entry into each state, one line per state.
@@ -134,6 +137,10 @@ KERNEL_ALPHA = 1.0
 # What one measured row is, before the three measures are pivoted apart: one
 # fiber's response on one trial.
 MEASURE_KEYS = ['trial', 'target_NM', 'brain_region', 'hemisphere']
+# What one recording is within a mouse: its fiber, named by target-NM and
+# hemisphere and pooled over sessions. The neural figures, the population
+# lines and the within-recording statistics all take this unit.
+RECORDING_KEYS = ['target_NM', 'hemisphere']
 
 
 def load_session_states(ps: PhotometrySession, k: int) -> dict:
@@ -527,7 +534,7 @@ def neural_panels(frame: pd.DataFrame) -> dict:
 
 def state_encoding(frame: pd.DataFrame, differences: dict,
                    params: pd.DataFrame) -> pd.DataFrame:
-    """One mouse's per-state population values, each the mean over sessions.
+    """One recording's per-state population values, each the session mean.
 
     Each :data:`POPULATION_QUANTITIES` entry is first taken per
     :data:`CONTRAST_CELL` (a session's recording of one target-NM in one
@@ -538,7 +545,7 @@ def state_encoding(frame: pd.DataFrame, differences: dict,
     Parameters
     ----------
     frame : pandas.DataFrame
-        The mouse's :func:`neural_panels` input: one row per fiber x trial,
+        The recording's :func:`neural_panels` input: one row per trial,
         carrying :data:`CONTRAST_CELL` and one column per measure.
     differences : dict
         ``neural_panels(frame)['differences']``.
@@ -701,20 +708,29 @@ def main(one=None, show: bool = False) -> None:
 
     measured_by_subject = _by_subject(measured)
     encoding = []
+    n_recordings = 0
     for subject, sessions in measured_by_subject.items():
         frame = pd.concat([behavioral_frame(session['trials'],
                                             session['attrs'])[0]
                            for session in sessions], ignore_index=True)
-        panels = neural_panels(frame)
-        targets = ', '.join(dict.fromkeys(frame['target_NM']))
-        _save(plot_state_neural(f'{subject} {targets}', panels,
-                                MEASURE_LABELS,
-                                {contrast: entry[-1] for contrast, entry
-                                 in STATE_CONTRASTS.items()},
-                                SWITCH_WINDOW, KERNEL_WINDOW),
-              f'neural/{subject}')
-        encoding.append(state_encoding(frame, panels['differences'],
-                                       params[params['mouse'] == subject]))
+        # One recording per fiber, pooled over sessions: its hemisphere fixes
+        # which side is contralateral, so a bilateral mouse's fibers are
+        # analysed apart. A fiber without a hemisphere carries a blank one.
+        for (target_nm, hemisphere), recording in frame.groupby(
+                RECORDING_KEYS, sort=False):
+            panels = neural_panels(recording)
+            names = [name for name in (subject, target_nm, hemisphere) if name]
+            _save(plot_state_neural(' '.join(names), panels, MEASURE_LABELS,
+                                    {contrast: entry[-1] for contrast, entry
+                                     in STATE_CONTRASTS.items()},
+                                    SWITCH_WINDOW, KERNEL_WINDOW),
+                  f"neural/{'_'.join(names)}")
+            label = f'{subject} {hemisphere}'.strip()
+            encoding.append(
+                state_encoding(recording, panels['differences'],
+                               params[params['mouse'] == subject])
+                .assign(recording=label, hemisphere=hemisphere))
+            n_recordings += 1
         print(f"  {subject}: {len(sessions)} measured sessions")
 
     cohorts = (pd.concat(encoding, ignore_index=True).groupby('target_NM')
@@ -728,7 +744,7 @@ def main(one=None, show: bool = False) -> None:
                       SPEARMAN_PERMUTATIONS, SPEARMAN_SEED),
                   f'encoding/{folder}/{target_nm}')
 
-    n_figures = (len(by_subject) + len(measured_by_subject)
+    n_figures = (len(by_subject) + n_recordings
                  + len(blocks) * len(cohorts) + 1)
     print(f"Wrote {n_figures} figures to {DDM_HMM_FIGURES_DIR}")
     if show:

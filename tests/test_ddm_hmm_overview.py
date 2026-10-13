@@ -628,11 +628,13 @@ def _session_fit(eid, subject, converged):
                       'a0': np.array([5.0, 6.0])}}
 
 
-def _measured_session(eid, subject, target_nm='SNc-DA', repeats=4):
+def _measured_session(eid, subject, target_nm='SNc-DA', repeats=4,
+                      hemispheres=('l',)):
     """One session as `load_session_measures` returns it: a fit plus measures.
 
     The fit's three trials are repeated so the session outlives the kernel
     window, which drops ``KERNEL_WINDOW`` trials at each end of every session.
+    One fiber per ``hemispheres`` entry, each contributing every trial.
     """
     fit = _session_fit(eid, subject, True)
     trials = pd.concat([fit['trials']] * repeats, ignore_index=True)
@@ -644,6 +646,8 @@ def _measured_session(eid, subject, target_nm='SNc-DA', repeats=4):
         contrast=np.tile([100.0, 6.25, 25.0], repeats),
         **{measure: np.tile([0.1, 0.2, 0.3], repeats)
            for measure in ddm.MEASURE_LABELS})
+    trials = pd.concat([trials.assign(hemisphere=hemisphere)
+                        for hemisphere in hemispheres], ignore_index=True)
     return {'trials': trials, 'attrs': fit['attrs']}
 
 
@@ -724,15 +728,17 @@ def test_main_scatters_one_row_per_mouse_and_state(monkeypatch):
     assert np.allclose(params['abs_bias'], (params['a0'] - 0.5).abs())
 
 
-def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatch):
-    """``M1`` is measured and gets a neural figure; ``M2`` is behavior-only.
+def test_main_saves_one_neural_figure_per_recording_in_the_neural_scope(
+        monkeypatch):
+    """``M1`` is measured from two fibers; ``M2`` is behavior-only.
 
     The neural scope applies the photometry filters the behavioral one skips,
-    so a mouse with a fit need not have a measured session. The title names the
-    mouse and the target-NM its recordings carry.
+    so a mouse with a fit need not have a measured session. Each of ``M1``'s
+    fibers is its own recording: its own neural figure, titled by mouse,
+    target-NM and hemisphere, and its own unit in the population table.
     """
     behavior = [_session_fit('e1', 'M1', True), _session_fit('e3', 'M2', True)]
-    measured = [_measured_session('e1', 'M1'), None]
+    measured = [_measured_session('e1', 'M1', hemispheres=('l', 'r')), None]
     group = _group({ddm.load_session_states: behavior,
                     ddm.load_session_measures: measured})
     monkeypatch.setattr(ddm.pd, 'read_parquet', lambda *a, **k: pd.DataFrame())
@@ -755,8 +761,9 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
 
     ddm.main(one=object())
 
-    assert [name for name in saved if name.startswith('neural/')] == ['neural/M1']
-    assert titles == ['M1 SNc-DA']
+    assert [name for name in saved if name.startswith('neural/')] == [
+        'neural/M1_SNc-DA_l', 'neural/M1_SNc-DA_r']
+    assert titles == ['M1 SNc-DA l', 'M1 SNc-DA r']
     # Two population figures per cohort, raw parameters then PCs; only the
     # measured mouse enters them, with its states' parameters attached.
     assert saved[-2:] == ['encoding/raw/SNc-DA', 'encoding/pca/SNc-DA']
@@ -766,6 +773,7 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
     assert raw_params is ddm.POPULATION_PARAMS
     assert list(pca_params) == ['PC1', 'PC2']
     assert set(raw['mouse']) == {'M1'}
+    assert set(raw['recording']) == {'M1 l', 'M1 r'}
     assert set(raw['k']) == {3.0, 4.0}
     assert {'PC1', 'PC2'} <= set(pca.columns)
 
