@@ -337,11 +337,15 @@ def _attach_null(rows: pd.DataFrame,
     Returns
     -------
     pandas.DataFrame
-        ``rows`` with ``null``, ``null_delta_r2`` and ``n_donors`` added.
-        ``null`` and ``null_delta_r2`` are object columns of float32 arrays —
-        parquet stores them as list columns and the pooled tests and figures
-        read them back rather than refitting. They are empty where no donor
-        was scorable: such a cell keeps its fit rather than dropping out.
+        ``rows`` with ``null``, ``null_delta_r2``, ``delta_r2_above_null``
+        and ``n_donors`` added. ``null`` and ``null_delta_r2`` are object
+        columns of float32 arrays — parquet stores them as list columns and
+        the pooled tests read them back rather than refitting. They are empty
+        where no donor was scorable: such a cell keeps its fit rather than
+        dropping out. ``delta_r2_above_null`` is ``delta_r2`` less the mean of
+        ``null_delta_r2`` — what the label explains beyond an unrelated task
+        sequence of the same structure, the effect size the figures plot —
+        and NaN where the null is empty.
     """
     def column(by_predictor: dict[str, np.ndarray]) -> pd.Series:
         return pd.Series([np.asarray(by_predictor[predictor], dtype=np.float32)
@@ -349,8 +353,12 @@ def _attach_null(rows: pd.DataFrame,
                          index=rows.index, dtype=object)
 
     ratios, delta_r2 = nulls
+    null_delta_r2 = column(delta_r2)
+    null_mean = null_delta_r2.map(
+        lambda values: values.mean() if values.size else np.nan)
     return rows.assign(null=column(ratios),
-                       null_delta_r2=column(delta_r2),
+                       null_delta_r2=null_delta_r2,
+                       delta_r2_above_null=rows['delta_r2'] - null_mean,
                        n_donors=n_donors)
 
 

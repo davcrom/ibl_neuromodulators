@@ -72,15 +72,17 @@ RESPONSE_SIMILARITY_FPATH = RESPONSES_DIR / 'response_similarity_matrix.pqt'
 # null of it: the likelihood ratio with each scorable donor's column swapped
 # in, one float32 entry per donor in an object-dtype column. `null_delta_r2`
 # is parallel to it: the same swapped fits' ΔR², the effect size an unrelated
-# task sequence reaches, against which `delta_r2` is read. Parquet stores both
-# as list columns, a reader naming other columns pays nothing for them, and
-# holding them makes the pooled tests recomputable without refitting. No
-# significance is stored at this grain.
+# task sequence reaches, and `delta_r2_above_null` is `delta_r2` less its
+# mean, the effect size the figures plot. Parquet stores the two nulls as list
+# columns, a reader naming other columns pays nothing for them, and holding
+# them makes the pooled tests recomputable without refitting. No significance
+# is stored at this grain.
 OLS_PERSESSION_COLUMNS = ['eid', 'subject', 'target_NM', 'brain_region',
                           'event', 'predictor', 'n_trials', 'r2_reference',
                           'r2_reference_adj', 'delta_r2', 'delta_r2_adj',
                           'likelihood_ratio', 'null', 'null_delta_r2',
-                          'coef', 'coef_se', 'n_donors']
+                          'delta_r2_above_null', 'coef', 'coef_se',
+                          'n_donors']
 # Per-mouse permutation significance — a coarser grain, so its own frame.
 TASK_ENCODING_DIR = RESULTS_DIR / 'task_encoding'
 DISPERSION_FIGURES_DIR = PROJECT_ROOT / 'figures/task_encoding/dispersion'

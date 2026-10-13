@@ -7674,6 +7674,25 @@ class TestFitRegionResponses:
 
         assert row['null_delta_r2'] == pytest.approx(expected, rel=1e-4)
 
+    def test_fit_region_responses_stores_delta_r2_above_its_null_mean(self):
+        """`delta_r2_above_null` is the observed ΔR² less the mean of the
+        recording's swapped ΔR²; with no donor long enough it is NaN, since
+        there is no null to subtract."""
+        ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
+        donors = _donor_pool_for(*[
+            _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
+                               seed=i + 1) for i in range(3)])
+        short = _donor_pool_for(_donorless_session(
+            eid='short-eid', subject='mouse2', seed=1, n_trials=80))
+
+        rows = ps.fit_region_responses(*_cell(), _dropped_terms(), donors)
+        donorless = ps.fit_region_responses(*_cell(), _dropped_terms(), short)
+
+        expected = rows['delta_r2'] - rows['null_delta_r2'].map(np.mean)
+        assert rows['delta_r2_above_null'].to_numpy() == pytest.approx(
+            expected.to_numpy(), rel=1e-5)
+        assert donorless['delta_r2_above_null'].isna().all()
+
     def test_fit_region_responses_drops_a_cell_with_a_degenerate_model(self):
         """A rank-deficient main-effects design leaves no rows at all, the
         interaction label's included, though its own two models are fittable.
@@ -8044,6 +8063,7 @@ def _session_fit(eid, subject, deltas, null=None, n_donors=1000,
          'delta_r2': delta_r2, 'delta_r2_adj': delta_r2 - 0.001,
          'likelihood_ratio': 100 * delta_r2,
          'null': null, 'null_delta_r2': np.asarray(null) / 100,
+         'delta_r2_above_null': delta_r2 - np.mean(null) / 100,
          'coef': 0.5, 'coef_se': 0.1, 'n_donors': n_donors}
         for predictor, delta_r2 in deltas.items()
     ])
