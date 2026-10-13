@@ -602,6 +602,8 @@ def test_state_encoding_averages_sessions_per_target_and_state():
     assert stimulus.loc['magnitude', 'value'] == pytest.approx(2.0)
     side_scale = list(ddm.STATE_CONTRASTS).index('side') + 1
     assert stimulus.loc['side', 'value'] == pytest.approx(1.0 * side_scale)
+    outcome_scale = list(ddm.STATE_CONTRASTS).index('outcome') + 1
+    assert stimulus.loc['outcome', 'value'] == pytest.approx(1.0 * outcome_scale)
     assert set(table['mouse']) == {'M1'} and set(table['target_NM']) == {'VTA-DA'}
     assert set(table['k']) == {3.0} and set(table['a0']) == {0.4}
 

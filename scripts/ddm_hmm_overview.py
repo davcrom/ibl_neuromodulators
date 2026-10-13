@@ -26,8 +26,8 @@ It writes a second figure per mouse, ``figures/ddm-hmm/neural/{subject}.svg``,
    whether or not a trial's state is crisp.
 
 Two across-mouse neural figures per target-NM cohort plot each (mouse, DDM
-state)'s session-averaged mean response, side difference and contrast
-difference, one row per window, one marker per mouse.
+state)'s session-averaged mean response, outcome difference, side difference
+and contrast difference, one row per window, one marker per mouse.
 ``figures/ddm-hmm/encoding/raw/{target_NM}.svg`` plots them against the
 state's ``k``, ``a0`` and bias strength ``|a0 − 0.5|``, one block each.
 ``figures/ddm-hmm/encoding/pca/{target_NM}.svg`` plots them against the state's PC1 and
@@ -112,6 +112,7 @@ MIN_OUTCOME_TRIALS = 5
 # What the population figure plots per (mouse, target-NM, state), in column
 # order: the mean response, then the STATE_CONTRASTS differences named here.
 POPULATION_QUANTITIES = {'magnitude': 'mean response',
+                         'outcome': 'correct − incorrect (SD)',
                          'side': 'contra − ipsi stimulus (SD)',
                          'contrast': '100 % − 6.25 % contrast (SD)'}
 # The DDM parameters the population figure plots against, one block each.
