@@ -717,7 +717,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_vis.py` | Plotting functions |
 | `test_dataset_overview.py` | Dataset flag construction |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
-| `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, tercile curves, block-switch frame and traces, figure loops, CLI |
+| `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, baseline-tercile trials, block-switch frame and traces, figure loops, CLI |
 | `test_download.py` | Catalog fixups, the per-modality build pass, the download CLI |
 | `test_import_ddm_hmm.py` | DDM-HMM fit reading, trial alignment, the per-session `hmm` write |
 | `test_ddm_hmm_overview.py` | Stored-fit join, no-response-state stripping, state curves and transition traces, per-state parameter table, response-measure join, per-mouse behavioral and neural figure loops |

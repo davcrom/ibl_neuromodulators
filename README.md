@@ -1058,7 +1058,7 @@ Outputs go to `results/baseline/` and `figures/baseline/`:
 | `causal_persession_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
 | `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_persession_target.csv`, keyed by those four columns |
 | `{target_NM}_{outcome}_{model}.svg` | the drop-one figure of one model, its labels along x |
-| `{outcome}_tercile.svg`, `{outcome}_tercile_diff.svg` | the outcome per relative contrast in the bottom and top baseline thirds, and their difference, over every recording of each target |
+| `{target_NM}_{outcome}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
 | `{target_NM}_block_switch.svg` | baseline and the fractions of contra and ipsi choices from 10 trials before to 10 after a switch into a contra-likely or ipsi-likely block, averaged within mouse, then across mice |
 | `{outcome}_schematic.svg` | the example session's baseline and outcome per trial |
 

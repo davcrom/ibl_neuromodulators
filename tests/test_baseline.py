@@ -157,30 +157,25 @@ class TestTargetTable:
                 alone['q_value'].to_numpy())
 
 
-class TestTercileCurves:
+class TestBaselineTrials:
 
-    def test_one_curve_per_recording_over_relative_contrast(self):
-        """Every recording of the session yields its target's curve, none
-        selected out; each curve's high tercile holds the outcome's mean over
-        the trials whose baseline is in the recording's top third."""
-        from iblnm.analysis import tercile_split_curves
-        from scripts.baseline import measure_activity, tercile_curves
+    def test_one_table_with_each_recordings_baseline_thirds(self):
+        """Every recording's trials in one table, keyed by target and mouse,
+        each trial's tercile the third of its own recording's baseline it
+        falls in."""
+        from scripts.baseline import baseline_trials
 
-        curves = tercile_curves(_causal_session(), 'log_reaction_time')
+        ps = _causal_session()
+        trials = baseline_trials(ps, 'log_reaction_time')
 
-        assert [target for target, _ in curves] == ['VTA-DA', 'DR-5HT']
-        reference = _causal_session()
-        activity = measure_activity(reference)
-        trials = reference.trials.set_index('trial')
-        hemispheres = dict(zip(reference.brain_region, reference.hemisphere))
-        for (_, curve), region in zip(curves, ['VTA-r', 'DR-l']):
-            contra_sign = 1 if hemispheres[region] == 'l' else -1
-            expected = tercile_split_curves(
-                activity.loc[region, 'baseline'].reindex(trials.index)
-                .to_numpy(),
-                contra_sign * trials['signed_contrast'].to_numpy(),
-                np.log(trials['reaction_time']).to_numpy())
-            pd.testing.assert_frame_equal(curve, expected)
+        assert list(trials['target_NM'].unique()) == ['VTA-DA', 'DR-5HT']
+        assert set(trials['subject']) == {ps.subject}
+        for _, recording in trials.groupby('brain_region'):
+            low, high = recording['baseline'].quantile([1 / 3, 2 / 3])
+            by_tercile = recording.groupby('tercile', observed=True)['baseline']
+            assert by_tercile.max()['low'] <= low
+            assert by_tercile.min()['high'] >= high
+            assert set(recording['side']) == {'contra', 'ipsi'}
 
 
 class TestBlockSwitchFrame:
@@ -290,6 +285,44 @@ class TestPlotBlockSwitchFigures:
         np.testing.assert_allclose(baseline, 0)
         assert {p.name for p in tmp_path.glob('*.svg')} == {
             'VTA-DA_block_switch.svg', 'DR-5HT_block_switch.svg'}
+
+
+class TestPlotTercileFigures:
+
+    def test_one_figure_per_target_and_mode_of_pooled_tercile_means(
+            self, tmp_path):
+        """One contrast-curve figure per target and aggregation mode, the
+        drawer handed the target's mean outcome per side, contrast and
+        baseline tercile."""
+        from unittest.mock import patch
+        import matplotlib.pyplot as plt
+        from scripts import baseline
+        trials = pd.concat([
+            baseline.baseline_trials(
+                _causal_session(eid=f'e{i}', subject=f'm{i}', seed=i),
+                'log_reaction_time')
+            for i in range(2)], ignore_index=True)
+        drawn = []
+
+        def keep(agg_df, target_nm, *args, **kwargs):
+            drawn.append((target_nm, agg_df))
+            return plt.figure()
+
+        with patch.object(baseline, 'plot_relative_contrast', keep):
+            baseline.plot_tercile_figures(trials, 'log_reaction_time',
+                                          tmp_path, modes=('pool',))
+
+        assert {t for t, _ in drawn} == {'VTA-DA', 'DR-5HT'}
+        keys = ['side', 'contrast', 'tercile']
+        for target_nm, agg_df in drawn:
+            cell = trials[trials['target_NM'] == target_nm]
+            expected = cell.groupby(keys, observed=True)['outcome'].mean()
+            pd.testing.assert_series_equal(
+                agg_df.set_index(keys)['mean'].sort_index(),
+                expected.sort_index(), check_names=False)
+        assert {p.name for p in tmp_path.glob('*.svg')} == {
+            'VTA-DA_log_reaction_time_tercile_pool.svg',
+            'DR-5HT_log_reaction_time_tercile_pool.svg'}
 
 
 class TestPlotTargetFigures:

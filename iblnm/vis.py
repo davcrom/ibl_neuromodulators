@@ -1,5 +1,4 @@
 import re
-import warnings
 from collections.abc import Iterable, Mapping, Sequence
 
 import numpy as np
@@ -275,7 +274,7 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
 # y-axis label for the per-trial behavior, whether it is binary (0/1 outcome
 # fit with a logistic curve) or continuous (fit with a line), and the y-axis
 # label for its per-contrast mean.
-_CAUSAL_OUTCOME_DISPLAY = {
+CAUSAL_OUTCOME_DISPLAY = {
     'log_reaction_time': {'behavior_label': 'log reaction time',
                           'binary': False,
                           'curve_label': 'log reaction time'},
@@ -287,151 +286,12 @@ _CAUSAL_OUTCOME_DISPLAY = {
     'choice': {'behavior_label': 'contra choice', 'binary': True,
                'curve_label': 'P(contra choice)'},
 }
-# The x-axis of the tercile curves: the hemisphere-relative signed contrast
-# (`task.add_relative_contrast`), contralateral positive.
-_RELATIVE_CONTRAST_LABEL = 'contrast (%, contra +)'
 
 
 def _lighten(color, amount: float = 0.55) -> tuple:
     """Blend ``color`` toward white by ``amount`` (0 = unchanged, 1 = white)."""
     rgb = np.array(colors.to_rgb(color))
     return tuple(rgb + (1.0 - rgb) * amount)
-
-
-def _aggregate_tercile_curves(session_curves: list[pd.DataFrame], tercile: str):
-    """Cross-session mean±SD of one tercile's per-contrast curve.
-
-    Reindexes each session's ``tercile`` column onto the union of signed-contrast
-    levels, then reduces across sessions with ``nanmean``/``nanstd``. Levels that
-    are all-NaN (no session contributed a cell) are dropped.
-
-    Parameters
-    ----------
-    session_curves : list of pandas.DataFrame
-        One DataFrame per session, indexed by signed contrast with ``low`` and
-        ``high`` columns of mean outcome (NaN where guarded/absent).
-    tercile : str
-        Column to aggregate, ``'low'`` or ``'high'``.
-
-    Returns
-    -------
-    levels : numpy.ndarray
-        Signed-contrast levels retained (those with a finite mean).
-    mean : numpy.ndarray
-        Per-level ``nanmean`` of the tercile across sessions.
-    sd : numpy.ndarray
-        Per-level ``nanstd`` (population, ``ddof=0``) across sessions.
-    """
-    levels = np.array(sorted(set().union(*(df.index for df in session_curves))))
-    stacked = np.vstack([df[tercile].reindex(levels).to_numpy()
-                         for df in session_curves])
-    with warnings.catch_warnings():
-        # All-NaN levels yield NaN here; we drop them below rather than warn.
-        warnings.simplefilter('ignore', RuntimeWarning)
-        mean = np.nanmean(stacked, axis=0)
-        sd = np.nanstd(stacked, axis=0)
-    keep = ~np.isnan(mean)
-    return levels[keep], mean[keep], sd[keep]
-
-
-def plot_baseline_tercile_curves(curves_by_target: dict[str, list[pd.DataFrame]],
-                                 outcome: str) -> plt.Figure:
-    """Low- vs high-baseline behavioral curves, one axes per target-NM.
-
-    For each ``target_NM`` group, aggregates its recordings' tercile-split
-    curves into a mean line with a shaded ±SD band per tercile
-    (:func:`_aggregate_tercile_curves`). The high tercile is a solid line in the
-    target-NM color (``TARGETNM_COLORS``); the low tercile is the same hue
-    lightened. Axes are ordered by ``TARGETNM2POSITION`` in a single row.
-
-    Parameters
-    ----------
-    curves_by_target : dict of str to list of pandas.DataFrame
-        Maps each ``target_NM`` to its recordings' curves, each DataFrame
-        indexed by relative contrast with ``low`` and ``high`` mean-outcome
-        columns (:func:`iblnm.analysis.tercile_split_curves`).
-    outcome : str
-        A ``config.CAUSAL_OUTCOMES`` key; names the y-axis.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The row of tercile-curve axes.
-    """
-    ylabel = _CAUSAL_OUTCOME_DISPLAY[outcome]['curve_label']
-    targets = sorted(
-        curves_by_target,
-        key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
-    )
-
-    fig, axes = plt.subplots(1, len(targets), figsize=(4 * len(targets), 4),
-                             squeeze=False, sharey=True)
-    for ax, target in zip(axes[0], targets):
-        color = TARGETNM_COLORS.get(target, 'gray')
-        for tercile, hue in (('high', color), ('low', _lighten(color))):
-            levels, mean, sd = _aggregate_tercile_curves(
-                curves_by_target[target], tercile)
-            ax.plot(levels, mean, color=hue, label=tercile, zorder=3)
-            ax.fill_between(levels, mean - sd, mean + sd, color=hue, alpha=0.25)
-        ax.set_xlabel(_RELATIVE_CONTRAST_LABEL)
-        ax.set_title(target)
-
-    axes[0][0].set_ylabel(ylabel)
-    legend_handles = [
-        Line2D([], [], color='gray', label='high'),
-        Line2D([], [], color=_lighten('gray'), label='low'),
-    ]
-    fig.legend(handles=legend_handles, frameon=False, loc='upper right',
-               fontsize=TICKFONTSIZE)
-    return fig
-
-
-def plot_baseline_tercile_difference(
-        curves_by_target: dict[str, list[pd.DataFrame]],
-        outcome: str) -> plt.Figure:
-    """Per-recording high-minus-low tercile difference, one axes per target-NM.
-
-    Makes each recording its own control: for every recording it plots the
-    per-contrast ``high - low`` tercile difference as a thin translucent line
-    in the target-NM color, overlaid with a bold cross-recording mean line
-    (:func:`_aggregate_tercile_curves` on the difference) and a dashed zero
-    reference. Axes are ordered by ``TARGETNM2POSITION`` in a single row.
-
-    Parameters
-    ----------
-    curves_by_target : dict of str to list of pandas.DataFrame
-        As :func:`plot_baseline_tercile_curves`.
-    outcome : str
-        A ``config.CAUSAL_OUTCOMES`` key; names the y-axis.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
-        The row of difference axes.
-    """
-    ylabel = (f"Δ {_CAUSAL_OUTCOME_DISPLAY[outcome]['curve_label']} "
-              '(high − low)')
-    targets = sorted(
-        curves_by_target,
-        key=lambda t: TARGETNM2POSITION.get(t, len(TARGETNM2POSITION))
-    )
-    fig, axes = plt.subplots(1, len(targets), figsize=(4 * len(targets), 4),
-                             squeeze=False, sharey=True)
-    for ax, target in zip(axes[0], targets):
-        color = TARGETNM_COLORS.get(target, 'gray')
-        diffs = [(df['high'] - df['low']).to_frame('diff')
-                 for df in curves_by_target[target]]
-        for diff in diffs:
-            ax.plot(diff.index, diff['diff'], color=color, lw=0.5, alpha=0.3,
-                    label='session', zorder=2)
-        levels, mean, _ = _aggregate_tercile_curves(diffs, 'diff')
-        ax.plot(levels, mean, color=color, lw=2, label='mean', zorder=3)
-        ax.axhline(0, ls='--', color='gray', lw=0.5, zorder=1)
-        ax.set_xlabel(_RELATIVE_CONTRAST_LABEL)
-        ax.set_title(target)
-
-    axes[0][0].set_ylabel(ylabel)
-    return fig
 
 
 def plot_block_switch(traces: dict, target_nm: str) -> plt.Figure:
@@ -516,7 +376,7 @@ def plot_baseline_schematic(baseline: np.ndarray, behavior: np.ndarray,
     matplotlib.figure.Figure
         The four-panel schematic figure.
     """
-    display = _CAUSAL_OUTCOME_DISPLAY[outcome]
+    display = CAUSAL_OUTCOME_DISPLAY[outcome]
     keep = ~(np.isnan(baseline) | np.isnan(behavior))
     baseline, behavior = baseline[keep], behavior[keep]
     color = TARGETNM_COLORS.get('VTA-DA', 'gray')
