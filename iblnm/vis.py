@@ -1,3 +1,4 @@
+import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
@@ -2667,7 +2668,7 @@ def plot_lmm_reliability(reliability_df, full_r2, title):
 _SUBJECT_SPACING = 0.7       # x between consecutive subjects within a target-NM
 _TARGETNM_GAP = 1.0          # blank x between consecutive target-NM groups
 _SESSION_MARKER_SIZE = 27    # dot area for a single session or mouse
-_POOLED_MARKER_SIZE = 60     # diamond area for a pooled ΔR²
+_POOLED_MARKER_SIZE = 45     # diamond area for a pooled ΔR²
 _INTERVAL_LINEWIDTH = 3.0    # thickness of a pooled ΔR²'s interval bar
 
 
@@ -4026,6 +4027,8 @@ def _summarize_state_posteriors(
 # Shared layout for the per-mouse state figures.
 ROW_HEIGHT = 2.4   # inches per panel row, so axis heights match across figures
 POINT_ALPHA = 0.5  # alpha for empirical data-point markers
+# One marker per mouse within a cohort figure, cycled past the twelfth.
+MOUSE_MARKERS = ['o', 's', '^', 'D', 'v', 'P', 'X', '*', '<', '>', 'h', 'p']
 
 
 def draw_state_posteriors(ax, states: pd.DataFrame, bins: np.ndarray) -> None:
@@ -4428,59 +4431,68 @@ def plot_state_neural(
 
 def plot_state_encoding_population(
     table: pd.DataFrame,
+    title: str,
     measure_labels: Mapping[str, str],
     quantity_labels: Mapping[str, str],
     param_labels: Mapping[str, str],
-    colors: Mapping[str, str],
+    color: str,
 ) -> plt.Figure:
-    """Per-state neural values against DDM parameters, every mouse pooled.
+    """One cohort's per-state neural values against its DDM parameters.
 
-    One row per ``measure_labels`` entry; one column per (quantity, parameter)
-    pair, quantity-major. Each point is one (mouse, target-NM, state), colored
-    by target-NM. State labels are unaligned across mice, so the parameter on
-    x is what places a state, not its label.
+    One block per ``param_labels`` entry, side by side and titled by the
+    parameter. Within a block, one row per ``measure_labels`` entry and one
+    column per ``quantity_labels`` entry, each plotted against that parameter.
+    Each point is one (mouse, state), in the cohort ``color``, with one marker
+    per mouse. State labels are unaligned across mice, so the parameter on x
+    is what places a state, not its label.
 
     Parameters
     ----------
     table : pandas.DataFrame
-        One row per (mouse, target-NM, state, quantity, measure): ``value``,
-        ``target_NM``, ``quantity``, ``measure`` and the ``param_labels``
-        columns.
+        One cohort's rows, one per (mouse, state, quantity, measure):
+        ``mouse``, ``quantity``, ``measure``, ``value`` and the
+        ``param_labels`` columns.
+    title : str
+        Figure title, the cohort.
     measure_labels, quantity_labels, param_labels : mapping of str to str
-        Key -> plain-English name, each in row, column and column order.
-    colors : mapping of str to str
-        Target-NM -> color.
+        Key -> plain-English name, each in row, column and block order.
+    color : str
+        The cohort's color.
 
     Returns
     -------
     matplotlib.figure.Figure
-        Axes row-major, then an outside target-NM legend.
+        One subfigure per parameter, then an outside mouse->marker legend.
     """
-    columns = [(quantity, param) for quantity in quantity_labels
-               for param in param_labels]
-    fig, axes = plt.subplots(len(measure_labels), len(columns),
-                             figsize=(3 * len(columns),
-                                      len(measure_labels) * ROW_HEIGHT),
-                             layout='constrained', squeeze=False)
-    targets = sorted(table['target_NM'].unique())
-    for (measure, measure_label), row in zip(measure_labels.items(), axes):
-        for (quantity, param), ax in zip(columns, row):
-            cell = table[(table['measure'] == measure)
-                         & (table['quantity'] == quantity)]
-            for target in targets:
-                points = cell[cell['target_NM'] == target]
-                ax.scatter(points[param], points['value'], s=12,
-                           color=colors[target], alpha=POINT_ALPHA)
-            ax.axhline(0, color='gray', linestyle='--', alpha=0.5)
-            ax.set_title(quantity_labels[quantity], fontsize=9)
-            ax.set_xlabel(param_labels[param], fontsize=8)
-            ax.set_ylabel(measure_label, fontsize=8)
-            ax.tick_params(labelsize=7)
-    fig.legend(handles=[Line2D([], [], marker='o', linestyle='none',
-                               color=colors[target], label=target)
-                        for target in targets],
-               title='target-NM', frameon=False, fontsize=TICKFONTSIZE,
+    mice = sorted(table['mouse'].unique())
+    markers = dict(zip(mice, itertools.cycle(MOUSE_MARKERS)))
+    fig = plt.figure(figsize=(3 * len(quantity_labels) * len(param_labels) + 1,
+                              len(measure_labels) * ROW_HEIGHT + 0.5),
+                     layout='constrained')
+    for block, (param, param_label) in zip(
+            fig.subfigures(1, len(param_labels)), param_labels.items()):
+        block.suptitle(param_label)
+        axes = block.subplots(len(measure_labels), len(quantity_labels),
+                              squeeze=False)
+        for (measure, measure_label), row in zip(measure_labels.items(), axes):
+            for (quantity, quantity_label), ax in zip(quantity_labels.items(), row):
+                cell = table[(table['measure'] == measure)
+                             & (table['quantity'] == quantity)]
+                for mouse, points in cell.groupby('mouse'):
+                    ax.scatter(points[param], points['value'], s=16,
+                               marker=markers[mouse], color=color,
+                               alpha=POINT_ALPHA)
+                ax.axhline(0, color='gray', linestyle='--', alpha=0.5)
+                ax.set_title(quantity_label, fontsize=9)
+                ax.set_xlabel(param_label, fontsize=8)
+                ax.set_ylabel(measure_label, fontsize=8)
+                ax.tick_params(labelsize=7)
+    fig.legend(handles=[Line2D([], [], marker=marker, linestyle='none',
+                               color=color, label=mouse)
+                        for mouse, marker in markers.items()],
+               title='mouse', frameon=False, fontsize=TICKFONTSIZE,
                loc='outside right upper')
+    fig.suptitle(title)
     return fig
 
 
