@@ -3213,6 +3213,48 @@ class TestStateNeural:
         plt.close(fig)
 
 
+class TestStateEncodingPopulation:
+    """Across-mouse figure: per-state values against each DDM parameter."""
+
+    MEASURE_LABELS = {'baseline': 'pre-stimulus baseline',
+                      'stimulus': 'stimulus response'}
+    QUANTITY_LABELS = {'magnitude': 'mean response',
+                       'side': 'contra − ipsi stimulus (SD)'}
+    PARAM_LABELS = {'k': 'k (drift rate)', 'a0': 'a₀ (bias)'}
+    COLORS = {'VTA-DA': '#ff0000', 'DR-5HT': '#0000ff'}
+
+    def _table(self):
+        rows = []
+        for target, mouse, k, a0 in [('VTA-DA', 'M1', 1.0, 0.3),
+                                     ('DR-5HT', 'M2', 2.0, 0.7)]:
+            for measure in self.MEASURE_LABELS:
+                for offset, quantity in enumerate(self.QUANTITY_LABELS):
+                    rows.append({'mouse': mouse, 'target_NM': target,
+                                 'state': 1, 'measure': measure,
+                                 'quantity': quantity, 'k': k, 'a0': a0,
+                                 'value': 10 * offset + k})
+        return pd.DataFrame(rows)
+
+    def test_each_panel_plots_its_quantity_against_its_parameter(self):
+        from matplotlib import colors
+        from iblnm.vis import plot_state_encoding_population
+
+        fig = plot_state_encoding_population(
+            self._table(), self.MEASURE_LABELS, self.QUANTITY_LABELS,
+            self.PARAM_LABELS, self.COLORS)
+
+        axes = np.array(fig.axes[:8]).reshape(2, 4)
+        # Columns: (magnitude vs k, magnitude vs a0, side vs k, side vs a0).
+        ax = axes[1, 3]
+        assert ax.get_xlabel() == 'a₀ (bias)'
+        assert ax.get_title() == 'contra − ipsi stimulus (SD)'
+        assert ax.get_ylabel() == 'stimulus response'
+        points = {colors.to_hex(c.get_facecolor()[0]): c.get_offsets()[0].tolist()
+                  for c in ax.collections}
+        assert points == {'#ff0000': [0.3, 11.0], '#0000ff': [0.7, 12.0]}
+        plt.close(fig)
+
+
 class TestStateParamScatter:
     """Across-mouse figure: one categorical color per mouse, one point per state."""
 

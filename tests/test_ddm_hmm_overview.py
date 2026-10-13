@@ -571,6 +571,42 @@ def test_neural_panels_kernels_span_the_states_and_kernel_lags():
 
 
 # =========================================================================
+# state_encoding
+# =========================================================================
+
+def test_state_encoding_averages_sessions_per_target_and_state():
+    """One value per (target-NM, state, quantity, measure), the session mean.
+
+    State 1 is measured in two sessions whose mean stimulus responses are 1.0
+    and 3.0, so its magnitude is 2.0; its side differences 0.5 and 1.5 average
+    to 1.0. Each row carries its state's parameters.
+    """
+    frame = pd.DataFrame({
+        'eid': ['e1', 'e1', 'e2', 'e2'], 'target_NM': 'VTA-DA',
+        'state': [1, 1, 1, 1],
+        **{measure: [0.0, 2.0, 2.0, 4.0] for measure in ddm.MEASURE_LABELS},
+    })
+    cells = pd.DataFrame({'eid': ['e1', 'e2'], 'target_NM': 'VTA-DA',
+                          'state': [1, 1]})
+    differences = {
+        contrast: {measure: cells.assign(**{measure: [0.5 * scale, 1.5 * scale]})
+                   for measure in ddm.MEASURE_LABELS}
+        for scale, contrast in enumerate(ddm.STATE_CONTRASTS, start=1)}
+    params = pd.DataFrame({'mouse': 'M1', 'state': [1, 2], 'B': [1.0, 2.0],
+                           'k': [3.0, 4.0], 'a0': [0.4, 0.6]})
+
+    table = ddm.state_encoding(frame, differences, params)
+
+    stimulus = table[table['measure'] == 'stimulus'].set_index('quantity')
+    assert set(stimulus.index) == set(ddm.POPULATION_QUANTITIES)
+    assert stimulus.loc['magnitude', 'value'] == pytest.approx(2.0)
+    side_scale = list(ddm.STATE_CONTRASTS).index('side') + 1
+    assert stimulus.loc['side', 'value'] == pytest.approx(1.0 * side_scale)
+    assert set(table['mouse']) == {'M1'} and set(table['target_NM']) == {'VTA-DA'}
+    assert set(table['k']) == {3.0} and set(table['a0']) == {0.4}
+
+
+# =========================================================================
 # main
 # =========================================================================
 
@@ -705,6 +741,9 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
     titles = []
     monkeypatch.setattr(ddm, 'plot_state_neural',
                         lambda title, *args: titles.append(title))
+    population = []
+    monkeypatch.setattr(ddm, 'plot_state_encoding_population',
+                        lambda table, *args: population.append(table))
     saved = []
     monkeypatch.setattr(ddm, '_save', lambda fig, name, **kwargs: saved.append(name))
 
@@ -712,6 +751,11 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
 
     assert [name for name in saved if name.endswith('_neural')] == ['M1_neural']
     assert titles == ['M1 SNc-DA']
+    # Only the measured mouse enters the population figure, with its states'
+    # parameters attached.
+    assert saved[-1] == 'state_encoding_population'
+    assert set(population[0]['mouse']) == {'M1'}
+    assert set(population[0]['k']) == {3.0, 4.0}
 
 
 def test_state_colors_place_every_mouse_on_one_shared_scale():

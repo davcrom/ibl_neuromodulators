@@ -4428,6 +4428,64 @@ def plot_state_neural(
     return fig
 
 
+def plot_state_encoding_population(
+    table: pd.DataFrame,
+    measure_labels: Mapping[str, str],
+    quantity_labels: Mapping[str, str],
+    param_labels: Mapping[str, str],
+    colors: Mapping[str, str],
+) -> plt.Figure:
+    """Per-state neural values against DDM parameters, every mouse pooled.
+
+    One row per ``measure_labels`` entry; one column per (quantity, parameter)
+    pair, quantity-major. Each point is one (mouse, target-NM, state), colored
+    by target-NM. State labels are unaligned across mice, so the parameter on
+    x is what places a state, not its label.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        One row per (mouse, target-NM, state, quantity, measure): ``value``,
+        ``target_NM``, ``quantity``, ``measure`` and the ``param_labels``
+        columns.
+    measure_labels, quantity_labels, param_labels : mapping of str to str
+        Key -> plain-English name, each in row, column and column order.
+    colors : mapping of str to str
+        Target-NM -> color.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Axes row-major, then an outside target-NM legend.
+    """
+    columns = [(quantity, param) for quantity in quantity_labels
+               for param in param_labels]
+    fig, axes = plt.subplots(len(measure_labels), len(columns),
+                             figsize=(3 * len(columns),
+                                      len(measure_labels) * ROW_HEIGHT),
+                             layout='constrained', squeeze=False)
+    targets = sorted(table['target_NM'].unique())
+    for (measure, measure_label), row in zip(measure_labels.items(), axes):
+        for (quantity, param), ax in zip(columns, row):
+            cell = table[(table['measure'] == measure)
+                         & (table['quantity'] == quantity)]
+            for target in targets:
+                points = cell[cell['target_NM'] == target]
+                ax.scatter(points[param], points['value'], s=12,
+                           color=colors[target], alpha=POINT_ALPHA)
+            ax.axhline(0, color='gray', linestyle='--', alpha=0.5)
+            ax.set_title(quantity_labels[quantity], fontsize=9)
+            ax.set_xlabel(param_labels[param], fontsize=8)
+            ax.set_ylabel(measure_label, fontsize=8)
+            ax.tick_params(labelsize=7)
+    fig.legend(handles=[Line2D([], [], marker='o', linestyle='none',
+                               color=colors[target], label=target)
+                        for target in targets],
+               title='target-NM', frameon=False, fontsize=TICKFONTSIZE,
+               loc='outside right upper')
+    return fig
+
+
 def plot_state_param_scatter(
     params_df: pd.DataFrame, labels: dict[str, str]
 ) -> plt.Figure:

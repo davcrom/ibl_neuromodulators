@@ -28,6 +28,11 @@ It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
    component of the pooled DDM parameters rather than by their within-mouse
    order, so one mouse's panel can be read against another's.
 
+An across-mouse neural figure, ``state_encoding_population.svg``, plots each
+(mouse, target-NM, DDM state)'s session-averaged mean response, side
+difference and contrast difference against the state's ``k`` (drift rate at
+100 % contrast) and ``a0`` (bias), one row per window, colored by target-NM.
+
 It also writes one across-mouse figure, ``ddm_param_scatter.svg``: a 3D scatter
 of every mouse's per-state ``B``, ``k`` and ``a0``, one point per (mouse, DDM
 state) and one color per mouse.
@@ -56,7 +61,7 @@ from matplotlib import pyplot as plt
 
 from iblnm.config import (
     BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, RESPONSES,
-    SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT,
+    SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
     first_component_scores, fit_lagged_kernels, normalized_outcome_difference,
@@ -66,7 +71,8 @@ from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.task import add_relative_contrast, fit_psychometric
 from iblnm.vis import (
-    plot_state_behavior, plot_state_neural, plot_state_param_scatter,
+    plot_state_behavior, plot_state_encoding_population, plot_state_neural,
+    plot_state_param_scatter,
 )
 
 # probabilityLeft (prev, cur) pairs defining each block-transition type.
@@ -97,6 +103,15 @@ STATE_CONTRASTS = {
 CONTRAST_CELL = ['eid', 'target_NM', 'state']
 # Trials of each level a cell needs to yield a violin point.
 MIN_OUTCOME_TRIALS = 5
+# What the population figure plots per (mouse, target-NM, state), in column
+# order: the mean response, then the STATE_CONTRASTS differences named here.
+POPULATION_QUANTITIES = {'magnitude': 'mean response',
+                         'side': 'contra − ipsi stimulus (SD)',
+                         'contrast': '100 % − 6.25 % contrast (SD)'}
+# The DDM parameters the population figure plots against. At full contrast
+# the drift rate k·c^α is k itself.
+POPULATION_PARAMS = {'k': 'k (drift rate at 100 % contrast)',
+                     'a0': 'a₀ (bias)'}
 # Half-window in trials of the posterior kernels, and their ridge penalty.
 # Narrower than SWITCH_WINDOW: the median state run is ~2 trials, so the
 # outer lags of a wider kernel sit in neighbouring states.
@@ -499,6 +514,47 @@ def neural_panels(frame: pd.DataFrame) -> dict:
     }
 
 
+def state_encoding(frame: pd.DataFrame, differences: dict,
+                   params: pd.DataFrame) -> pd.DataFrame:
+    """One mouse's per-state population values, each the mean over sessions.
+
+    Each :data:`POPULATION_QUANTITIES` entry is first taken per
+    :data:`CONTRAST_CELL` (a session's recording of one target-NM in one
+    state): the mean response for ``magnitude``, the :func:`neural_panels`
+    difference for a contrast. The sessions are then averaged with equal
+    weight, so a long session counts no more than a short one.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        The mouse's :func:`neural_panels` input: one row per fiber x trial,
+        carrying :data:`CONTRAST_CELL` and one column per measure.
+    differences : dict
+        ``neural_panels(frame)['differences']``.
+    params : pandas.DataFrame
+        The mouse's :func:`state_params`: ``mouse``, ``state`` and the DDM
+        parameters.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per (target-NM, state, quantity, measure): ``value`` plus every
+        ``params`` column of the state.
+    """
+    measures = list(MEASURE_LABELS)
+    magnitudes = (frame.groupby(CONTRAST_CELL)[measures].mean().reset_index()
+                  .melt(CONTRAST_CELL, var_name='measure')
+                  .assign(quantity='magnitude'))
+    contrasts = [cells.rename(columns={measure: 'value'})
+                 .assign(measure=measure, quantity=quantity)
+                 for quantity in POPULATION_QUANTITIES if quantity in differences
+                 for measure, cells in differences[quantity].items()]
+    per_session = pd.concat([magnitudes, *contrasts], ignore_index=True)
+    table = (per_session.groupby(['target_NM', 'state', 'quantity', 'measure'])
+             ['value'].mean().reset_index())
+    return table.merge(params, on='state')
+
+
 def state_colors(params: pd.DataFrame) -> dict[tuple[str, int], tuple]:
     """Color every mouse's states by where they sit on the parameters' PC1.
 
@@ -624,6 +680,7 @@ def main(one=None, show: bool = False) -> None:
                 if result is not None]
 
     measured_by_subject = _by_subject(measured)
+    encoding = []
     for subject, sessions in measured_by_subject.items():
         frame = pd.concat([behavioral_frame(session['trials'],
                                             session['attrs'])[0]
@@ -640,9 +697,17 @@ def main(one=None, show: bool = False) -> None:
                                 SWITCH_WINDOW, KERNEL_WINDOW,
                                 [colors[(subject, state)] for state in states]),
               f'{subject}_neural')
+        encoding.append(state_encoding(frame, panels['differences'],
+                                       params[params['mouse'] == subject]))
         print(f"  {subject}: {len(sessions)} measured sessions")
 
-    print(f"Wrote {len(by_subject) + len(measured_by_subject) + 1} figures "
+    if encoding:
+        _save(plot_state_encoding_population(
+                  pd.concat(encoding, ignore_index=True), MEASURE_LABELS,
+                  POPULATION_QUANTITIES, POPULATION_PARAMS, TARGETNM_COLORS),
+              'state_encoding_population')
+
+    print(f"Wrote {len(by_subject) + len(measured_by_subject) + 2} figures "
           f"to {DDM_HMM_FIGURES_DIR}")
     if show:
         print("Close the parameter-scatter window to finish.")
