@@ -867,16 +867,21 @@ Each entry is a settled choice and the source it rests on.
 
   | | Test | Interval |
   |---|---|---|
-  | Says | these sessions carry the term beyond chance | how far the effect size moves under another draw of mice and sessions |
+  | Says | the mice carry the term beyond chance, whichever of them are drawn | how far the effect size moves under another draw of mice and sessions |
   | Pooled over | the likelihood ratios | delta-R2, unadjusted, as plotted |
-  | Resampled | one swapped value per session | the real data: mice with replacement, then each drawn mouse's sessions with replacement |
-  | Read off | p-value: fraction of resamples at or above the observed pooled value | the middle 95% of the resampled pooled values |
+  | Resampled | mice with replacement, then each drawn mouse's sessions with replacement; for each drawn session, its observed value and one swapped value | the same draw of mice and sessions, observed values only |
+  | Read off | p-value: fraction of resamples in which the pooled swapped value reaches the pooled observed value | the middle 95% of the resampled pooled values |
 
   The pooling, weights included, is recomputed in every resample of either
-  kind. The swap resampling is a null distribution. The hierarchical bootstrap
-  is not: it holds the real data, effect included. Consistency across mice is
-  therefore shown and not tested, by the interval and by one dot per mouse.
-  The interval is somewhat narrow with few animals.
+  kind. Both resample mice, because the random-effects weights already treat
+  the mice as a sample from a population: tau2 is the variance between them.
+  A test that held the mice fixed and drew only the swapped values would ask
+  whether these sessions, taken together, beat their swaps. One mouse with a
+  large effect, or a small effect over a hundred sessions, passes that, so
+  terms with an interval spanning zero came out significant. Resampling the
+  mice in the test makes an effect held by a few mice fail in the resamples
+  that leave them out. With five to nine mice the resamples are few in
+  kind, so p-values and intervals both run somewhat small.
 
   The figure for one target x event x term is a violin over sessions, one dot
   per mouse, a marker at the pooled value colored by the test, and the
@@ -929,10 +934,14 @@ grain, the target: one row per `(target_NM, event, predictor)`
 (`data.assemble_pvalue_table`, through `scripts/responses.py →
 target_pvalue_table`). The cell's observed value is
 `analysis.random_effects_pooled_value` over its recordings' likelihood ratios,
-grouped by mouse. One resample draws one swapped likelihood ratio per
-recording from that recording's stored null and pools the draws the same way,
-weights recomputed; `config.PERSESSION_N_RESAMPLES` resamples, seeded by
-`config.PERSESSION_PVAL_SEED`, give the p-value. A recording with an empty
+grouped by mouse. One resample (`analysis.bootstrap_pooled_pvalue`) draws
+mice with replacement, then each drawn mouse's recordings with replacement,
+and pools two things over that draw the same way, weights recomputed: the
+drawn recordings' observed likelihood ratios, and one swapped likelihood
+ratio per drawn recording from its stored null. The p-value is the share of
+resamples in which the swapped pool reaches the observed pool, over
+`config.PERSESSION_N_RESAMPLES` resamples seeded by
+`config.PERSESSION_PVAL_SEED`. A recording with an empty
 null drops out of its cell. No refit is needed, so the test runs on every run
 of the script, from either branch.
 

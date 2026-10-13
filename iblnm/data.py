@@ -155,13 +155,16 @@ def assemble_pvalue_table(
     Pure assembler: groups the observed drop-one frame by ``cell_keys`` and
     tests each cell's pooled likelihood ratio against its
     recordings' donor null vectors, which hold swapped likelihood ratios, by
-    bootstrap resampling (:func:`iblnm.analysis.bootstrap_pooled_pvalue`).
-    Pooling is :func:`iblnm.analysis.random_effects_pooled_value` over the
-    recordings grouped by mouse, applied to the observed values and,
-    reweighted, to every null draw: a mouse contributing many recordings does
-    not carry the cell alone. A cell's recordings can carry different-length
-    null vectors — each is an arbitrarily ordered donor set — so the pooling
-    resamples one draw per recording rather than aligning columns.
+    hierarchical bootstrap resampling
+    (:func:`iblnm.analysis.bootstrap_pooled_pvalue`): mice with replacement,
+    then each drawn mouse's recordings, with the observed values and one null
+    draw per recording pooled over the same resample. Pooling is
+    :func:`iblnm.analysis.random_effects_pooled_value` over the recordings
+    grouped by mouse: a mouse contributing many recordings does not carry the
+    cell alone, and an effect held by few mice fails in the resamples that
+    leave them out. A cell's recordings can carry different-length null
+    vectors — each is an arbitrarily ordered donor set — so each null value is
+    drawn per recording rather than aligned by column.
 
     Beside the test, each cell reports its effect size: the same pooling over
     the recordings' unadjusted ``delta_r2``, with the middle 95% of its

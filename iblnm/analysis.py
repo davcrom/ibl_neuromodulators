@@ -916,21 +916,26 @@ def bootstrap_pooled_pvalue(
     n_bootstrap: int = 1000,
     alternative: str = 'greater',
 ) -> tuple[float, float]:
-    """Pool per-stratum nulls into a p-value by resampling one draw per stratum.
+    """Test pooled observed values against pooled nulls across resampled groups.
 
-    The pooled observed statistic is ``reduce(observed_by_stratum, groups)``.
-    The pooled null is built by, for each of ``n_bootstrap`` iterations,
-    drawing one value with replacement from every stratum's null vector and
-    passing those draws, with the same ``groups``, through ``reduce``. A
-    reduction that weighs groups, such as
-    :func:`random_effects_pooled_value`, recomputes its weights in every
-    draw, which keeps the test valid. Because each
-    iteration samples independently within a stratum, the stratum null vectors
-    need not share a
-    length — unlike a synchronized column-wise pooling, which assumes column k
-    is the same draw across strata. That assumption does not hold here (each
-    stratum's null is an arbitrarily ordered donor set), so resampling is both
-    the honest pooling and what lets ragged donor sets pool at all.
+    Each of ``n_bootstrap`` iterations draws a hierarchical resample — groups
+    with replacement, then strata with replacement within each drawn group, as
+    :func:`hierarchical_bootstrap` does — and pools two things over it with
+    ``reduce``: the drawn strata's observed values, and one value drawn from
+    each drawn stratum's null vector. The p-value is the share of iterations
+    in which the pooled null reaches the pooled observed value.
+
+    Resampling the groups puts the variability between them into the test,
+    as the random-effects weights of :func:`random_effects_pooled_value`
+    already assume: an effect carried by a few groups fails in the resamples
+    that leave them out. Holding the groups fixed and drawing only the nulls
+    would instead test whether any stratum beats its null, which a small
+    effect over many strata, or a large one in a single group, passes.
+
+    A reduction that weighs groups recomputes its weights in every resample.
+    Each null value is drawn independently within its stratum, so the null
+    vectors need not share a length; each is an arbitrarily ordered donor
+    set, with no column shared across strata.
 
     Parameters
     ----------
@@ -943,29 +948,32 @@ def bootstrap_pooled_pvalue(
         ``reduce`` beside the values.
     reduce : callable
         ``reduce(values, groups) -> float``, applied to the observed values and
-        to every pooled null draw.
+        the null draws of every resample, and to the full observed values.
     rng : np.random.Generator
         Source of the bootstrap draws; the caller owns the seed.
     n_bootstrap : int
-        Number of pooled null draws. Sets the p-value floor 1 / (n_bootstrap+1).
+        Number of resamples. Sets the p-value floor 1 / (n_bootstrap+1).
     alternative : {'greater', 'less', 'two-sided'}
-        Tail passed through to :func:`permutation_pvalue`.
+        Tail passed through to :func:`permutation_pvalue`, applied to the
+        pooled observed value minus the pooled null.
 
     Returns
     -------
     observed_stat : float
-        ``reduce(observed_by_stratum, groups)``.
+        ``reduce(observed_by_stratum, groups)``, over the data as recorded.
     p_value : float
-        Bootstrap p-value of ``observed_stat`` against the length-``n_bootstrap``
-        pooled null.
+        Share of resamples, with the +1 correction, in which the pooled null
+        reaches the pooled observed value.
     """
-    observed_stat = float(reduce(np.asarray(observed_by_stratum), groups))
-    draws = np.column_stack([
-        rng.choice(null, size=n_bootstrap, replace=True)
-        for null in null_by_stratum
-    ])
-    pooled_null = [reduce(draw, groups) for draw in draws]
-    return observed_stat, permutation_pvalue(observed_stat, pooled_null, alternative)
+    observed = np.asarray(observed_by_stratum, dtype=float)
+    members = _group_members(groups)
+    margins = []
+    for _ in range(n_bootstrap):
+        picks, labels = _hierarchical_draw(members, rng)
+        null_draw = np.array([rng.choice(null_by_stratum[i]) for i in picks])
+        margins.append(reduce(null_draw, labels) - reduce(observed[picks], labels))
+    return (float(reduce(observed, groups)),
+            permutation_pvalue(0.0, margins, alternative))
 
 
 def hierarchical_bootstrap(
@@ -982,8 +990,9 @@ def hierarchical_bootstrap(
     passes them through ``reduce``. Drawn groups are relabelled 0..N-1, so a
     group drawn twice enters the reduction as two groups. A reduction that
     weighs groups, such as :func:`random_effects_pooled_value`, recomputes its
-    weights in every resample. Unlike :func:`bootstrap_pooled_pvalue` this
-    resamples the real data, effect included: it is an interval, not a null.
+    weights in every resample. :func:`bootstrap_pooled_pvalue` draws the same
+    resamples to test against a null; this returns the resampled values
+    themselves, effect included, for an interval.
 
     Parameters
     ----------
@@ -1004,16 +1013,30 @@ def hierarchical_bootstrap(
         The reduced value of every resample.
     """
     values = np.asarray(values, dtype=float)
+    members = _group_members(groups)
+    return np.array([reduce(values[picks], labels)
+                     for picks, labels in (_hierarchical_draw(members, rng)
+                                           for _ in range(n_bootstrap))])
+
+
+def _group_members(groups) -> list[np.ndarray]:
+    """Positions of each group's values, one array per group in sorted order."""
     _, codes = np.unique(groups, return_inverse=True)
-    members = [np.flatnonzero(codes == g) for g in range(codes.max() + 1)]
+    return [np.flatnonzero(codes == g) for g in range(codes.max() + 1)]
 
-    def resample() -> float:
-        drawn = [members[g] for g in rng.integers(len(members), size=len(members))]
-        picks = np.concatenate([rng.choice(idx, size=len(idx)) for idx in drawn])
-        labels = np.repeat(np.arange(len(drawn)), [len(idx) for idx in drawn])
-        return reduce(values[picks], labels)
 
-    return np.array([resample() for _ in range(n_bootstrap)])
+def _hierarchical_draw(
+    members: list[np.ndarray], rng: np.random.Generator,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One two-level resample: groups with replacement, then values within each.
+
+    Returns the drawn value positions and their group labels, relabelled
+    0..N-1 so a group drawn twice enters a reduction as two groups.
+    """
+    drawn = [members[g] for g in rng.integers(len(members), size=len(members))]
+    picks = np.concatenate([rng.choice(idx, size=len(idx)) for idx in drawn])
+    labels = np.repeat(np.arange(len(drawn)), [len(idx) for idx in drawn])
+    return picks, labels
 
 
 def _weighted_squared_deviations(

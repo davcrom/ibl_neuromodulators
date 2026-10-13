@@ -2687,24 +2687,6 @@ class TestBootstrapPooledPvalue:
         assert observed_stat == pytest.approx(
             random_effects_pooled_value(observed, groups))
 
-    def test_reduction_applies_to_each_null_draw_with_the_groups(self):
-        """Each pooled null draw goes through the same callable with the same
-        group labels: a reduction that reads the groups (mean of the group
-        means) gives a different p than the plain mean would. Constant nulls
-        make every draw equal, so p is deterministic. Group means of the nulls:
-        a → 0, b → 1, mean 0.5; plain mean 0.75. Observed 0.6 sits between."""
-        from iblnm.analysis import bootstrap_pooled_pvalue
-
-        def mean_of_group_means(values, groups):
-            return pd.Series(values).groupby(list(groups)).mean().mean()
-
-        _, p_value = bootstrap_pooled_pvalue(
-            [0.6, 0.6, 0.6, 0.6],
-            [np.zeros(3), np.ones(2), np.ones(4), np.ones(5)],
-            ['a', 'b', 'b', 'b'], mean_of_group_means,
-            rng=np.random.default_rng(0), n_bootstrap=99)
-        assert p_value == pytest.approx(1 / 100)
-
     def test_p_floor_set_by_n_bootstrap(self):
         """Every observed value above its whole null: p hits its floor
         1 / (n_bootstrap + 1)."""
@@ -2717,6 +2699,24 @@ class TestBootstrapPooledPvalue:
             ['a', 'a', 'b', 'b', 'c', 'c'], random_effects_pooled_value,
             rng=rng, n_bootstrap=999)
         assert p_value == pytest.approx(1 / 1000)
+
+    def test_effect_carried_by_one_mouse_is_not_significant(self):
+        """Five mice of ten recordings; only mouse 0 beats its nulls, by far.
+        Pooled over all five mice the observed value clears every null draw,
+        but about a third of mouse resamples leave mouse 0 out, and there the
+        observed value is no larger than the null, so p stays well above
+        0.05."""
+        from iblnm.analysis import (bootstrap_pooled_pvalue,
+                                    random_effects_pooled_value)
+        rng = np.random.default_rng(0)
+        groups = np.repeat(np.arange(5), 10)
+        nulls = [rng.chisquare(1, size=30) for _ in groups]
+        observed = np.array([rng.choice(null) for null in nulls])
+        observed[groups == 0] += 10
+        _, p_value = bootstrap_pooled_pvalue(
+            observed, nulls, groups, random_effects_pooled_value,
+            rng=rng, n_bootstrap=500)
+        assert p_value > 0.05
 
     def test_p_roughly_uniform_when_observed_drawn_from_own_null(self):
         """Observed values drawn from their own nulls: p falls below 0.05 in
