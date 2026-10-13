@@ -57,9 +57,9 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Download CLI (`--workers`, `--session-type`, `--target-NM`) | `scripts/download.py → parse_args, main` |
 | Session catalog (`sessions.pqt`) | `scripts/download.py → fetch_catalog` |
 | DDM-HMM fit import into `hmm/ddm-k{K}` | `scripts/import_ddm_hmm.py → read_fits, check_alignment, import_session, main` |
-| DDM-HMM per-mouse behavioral figure (`{subject}_behavior.svg`) | `scripts/ddm_hmm_overview.py → load_session_states, behavioral_frame, behavior_panels, main`; drawers `vis.py → plot_state_behavior, draw_state_*, draw_lag_lines` |
-| DDM-HMM per-mouse neural figure (`{subject}_neural.svg`) | `scripts/ddm_hmm_overview.py → load_session_measures, neural_panels, MEASURE_LABELS, main`; drawers `vis.py → plot_state_neural, draw_state_violins, draw_lag_lines`; measures `analysis.py → normalized_outcome_difference, fit_lagged_kernels` (`KERNEL_WINDOW`, `KERNEL_ALPHA`) |
-| DDM-HMM across-mouse parameter figure (`ddm_param_scatter.svg`) | `scripts/ddm_hmm_overview.py → state_params, PARAM_LABELS, main`; drawer `vis.py → plot_state_param_scatter` |
+| DDM-HMM per-mouse behavioral figure (`figures/ddm-hmm/behavior/{subject}.svg`) | `scripts/ddm_hmm_overview.py → load_session_states, behavioral_frame, behavior_panels, main`; drawers `vis.py → plot_state_behavior, draw_state_*, draw_lag_lines` |
+| DDM-HMM per-mouse neural figure (`figures/ddm-hmm/neural/{subject}.svg`) and per-cohort population figures (`figures/ddm-hmm/encoding/{raw,pca}/{target_NM}.svg`) | `scripts/ddm_hmm_overview.py → load_session_measures, neural_panels, MEASURE_LABELS, state_encoding, param_components, main`; drawers `vis.py → plot_state_neural, plot_state_encoding_population, draw_state_violins, draw_lag_lines`; measures `analysis.py → normalized_outcome_difference, fit_lagged_kernels` (`KERNEL_WINDOW`, `KERNEL_ALPHA`) |
+| DDM-HMM across-mouse parameter figure (`figures/ddm-hmm/ddm_param_scatter.svg`) | `scripts/ddm_hmm_overview.py → state_params, PARAM_LABELS, main`; drawer `vis.py → plot_state_param_scatter` |
 | Standalone H5 reader, no `iblnm`/IBL dependency | `iblnm/h5_loaders.py → load_trials, load_responses, load_photometry, ...`; reimplements the read side of `data.py`'s H5 handlers, so keep it in step with any layout change |
 | Export of a filtered store subset (`exports/{stem}.zip`) | `scripts/export_archive.py → read_config, copy_h5_paths, drop_incomplete_sessions, build_archive, write_template, main` |
 | PhotometrySession class | `data.py` |

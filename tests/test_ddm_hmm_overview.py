@@ -658,7 +658,7 @@ def _group(results_by_fn, process_calls=None):
 
 def test_main_saves_one_behavior_figure_per_mouse_and_warns_unconverged(
         monkeypatch, capsys):
-    """One ``{subject}_behavior`` save per mouse with a fit; one warning.
+    """One ``behavior/{subject}`` save per mouse with a fit; one warning.
 
     ``M1``'s fit did not converge and spans two sessions, so it must still be
     warned about once. ``M2``'s ``converged`` is blank (an old-format fit) and
@@ -685,7 +685,7 @@ def test_main_saves_one_behavior_figure_per_mouse_and_warns_unconverged(
     assert process_calls == [(ddm.load_session_states, {'k': ddm.DDM_HMM_K}),
                              (ddm.load_session_measures, {'k': ddm.DDM_HMM_K})]
     # No session survives the neural scope here, so no mouse gets a neural figure.
-    assert saved == ['M1_behavior', 'M2_behavior', 'ddm_param_scatter']
+    assert saved == ['behavior/M1', 'behavior/M2', 'ddm_param_scatter']
     warnings = [line for line in capsys.readouterr().out.splitlines()
                 if 'converge' in line]
     assert len(warnings) == 1 and 'M1' in warnings[0]
@@ -751,11 +751,11 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
 
     ddm.main(one=object())
 
-    assert [name for name in saved if name.endswith('_neural')] == ['M1_neural']
+    assert [name for name in saved if name.startswith('neural/')] == ['neural/M1']
     assert titles == ['M1 SNc-DA']
     # Two population figures per cohort, raw parameters then PCs; only the
     # measured mouse enters them, with its states' parameters attached.
-    assert saved[-2:] == ['state_encoding_SNc-DA', 'state_encoding_pca_SNc-DA']
+    assert saved[-2:] == ['encoding/raw/SNc-DA', 'encoding/pca/SNc-DA']
     assert len(population) == 2
     (raw, raw_title, raw_params), (pca, pca_title, pca_params) = population
     assert raw_title == pca_title == 'SNc-DA'

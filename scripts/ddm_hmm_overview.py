@@ -2,7 +2,7 @@
 
 Reads each mouse's collaborator-fitted drift-diffusion + hidden-Markov model
 (DDM-HMM) states from the session store (`hmm/ddm-k{DDM_HMM_K}`) and writes one
-behavioral figure per mouse to ``figures/ddm-hmm/{subject}_behavior.svg``, 3x2:
+behavioral figure per mouse to ``figures/ddm-hmm/behavior/{subject}.svg``, 3x2:
 
 1. Per-state posterior histograms + assigned-state occupancy.
 2. Per-state dwell-time distributions.
@@ -11,7 +11,7 @@ behavioral figure per mouse to ``figures/ddm-hmm/{subject}_behavior.svg``, 3x2:
 5. Per-state posterior traces around L->R block switches.
 6. The same around R->L block switches.
 
-It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
+It writes a second figure per mouse, ``figures/ddm-hmm/neural/{subject}.svg``,
 3x5, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
 
 1. The measure's change around entry into each state, one line per state.
@@ -28,17 +28,18 @@ It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
 Two across-mouse neural figures per target-NM cohort plot each (mouse, DDM
 state)'s session-averaged mean response, side difference and contrast
 difference, one row per window, one marker per mouse.
-``state_encoding_{target_NM}.svg`` plots them against the state's ``k``,
-``a0`` and bias strength ``|a0 − 0.5|``, one block each.
-``state_encoding_pca_{target_NM}.svg`` plots them against the state's PC1 and
+``figures/ddm-hmm/encoding/raw/{target_NM}.svg`` plots them against the
+state's ``k``, ``a0`` and bias strength ``|a0 − 0.5|``, one block each.
+``figures/ddm-hmm/encoding/pca/{target_NM}.svg`` plots them against the state's PC1 and
 PC2 of ``B``, ``k`` and ``|a0 − 0.5|``, each centered within mouse, from one
 PCA over every fitted mouse; each block's label lists its loadings. Every
 panel carries Spearman's rho with a p-value from shuffling within mouse, since
 a mouse's states are not independent points.
 
-It also writes one across-mouse figure, ``ddm_param_scatter.svg``: a 3D scatter
-of every mouse's per-state ``B``, ``k`` and ``a0``, one point per (mouse, DDM
-state) and one color per mouse.
+It also writes one across-mouse figure,
+``figures/ddm-hmm/ddm_param_scatter.svg``: a 3D scatter of every mouse's
+per-state ``B``, ``k`` and ``a0``, one point per (mouse, DDM state) and one
+color per mouse.
 
 The ``PhotometrySessionGroup`` is the source of truth for which sessions are in
 scope, and the two per-mouse figures do not share one: the behavioral figures
@@ -675,7 +676,7 @@ def main(one=None, show: bool = False) -> None:
         panels = behavior_panels(frame)
         _save(plot_state_behavior(subject, panels['states'], panels['dwell'],
                                   panels['curves'], panels['block_traces']),
-              f'{subject}_behavior')
+              f'behavior/{subject}')
         # Every session of a mouse carries the same fit's attrs.
         params.append(state_params(subject, mouse_fits[0]['attrs']))
         print(f"  {subject}: {len(mouse_fits)} sessions, {len(frame)} trials")
@@ -709,21 +710,21 @@ def main(one=None, show: bool = False) -> None:
                                 {contrast: entry[-1] for contrast, entry
                                  in STATE_CONTRASTS.items()},
                                 SWITCH_WINDOW, KERNEL_WINDOW),
-              f'{subject}_neural')
+              f'neural/{subject}')
         encoding.append(state_encoding(frame, panels['differences'],
                                        params[params['mouse'] == subject]))
         print(f"  {subject}: {len(sessions)} measured sessions")
 
     cohorts = (pd.concat(encoding, ignore_index=True).groupby('target_NM')
                if encoding else [])
-    blocks = {'state_encoding': POPULATION_PARAMS, 'state_encoding_pca': pc_labels}
+    blocks = {'raw': POPULATION_PARAMS, 'pca': pc_labels}
     for target_nm, cohort in cohorts:
-        for name, param_labels in blocks.items():
+        for folder, param_labels in blocks.items():
             _save(plot_state_encoding_population(
                       cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
                       param_labels, TARGETNM_COLORS[target_nm],
                       SPEARMAN_PERMUTATIONS, SPEARMAN_SEED),
-                  f'{name}_{target_nm}')
+                  f'encoding/{folder}/{target_nm}')
 
     n_figures = (len(by_subject) + len(measured_by_subject)
                  + len(blocks) * len(cohorts) + 1)
