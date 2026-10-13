@@ -38,10 +38,9 @@ from iblnm.config import (CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
                         assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
-from iblnm.vis import (causal_label, plot_baseline_schematic,
-                       plot_baseline_tercile_curves,
+from iblnm.vis import (plot_baseline_schematic, plot_baseline_tercile_curves,
                        plot_baseline_tercile_difference, plot_block_switch,
-                       plot_ols_dropone_target_violin)
+                       plot_unique_contribution)
 
 from iblphotometry import processing
 
@@ -466,27 +465,18 @@ def block_switch_traces(frame: pd.DataFrame,
 
 
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
-EFFECT_LABELS = {'ols': 'ΔR² (per-session, in-sample)',
-                 'logit': 'deviance explained (per-session, in-sample)'}
-
-
-def _model_labelled(frame: pd.DataFrame) -> pd.DataFrame:
-    """``frame`` with each ``predictor`` replaced by its model-qualified
-    display label (:func:`iblnm.vis.causal_label`): the two models share the
-    ``baseline`` label, and one figure shows both."""
-    return frame.assign(predictor=[
-        causal_label(model, predictor)
-        for model, predictor in zip(frame['model'], frame['predictor'])])
+EFFECT_MEASURES = {'ols': 'ΔR²', 'logit': 'deviance explained'}
 
 
 def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
                         outcome: str, figures_dir: Path) -> None:
-    """Save one drop-one figure per target of ``outcome``.
+    """Save one drop-one figure per target and model of ``outcome``.
 
-    ``{target_NM}_{outcome}.svg``: the outcome's four labels along x, both
-    models' in ``config.CAUSAL_DROPPED_TERMS`` order, each a violin of the
-    target's per-recording effect size with its pooled value and interval from
-    ``table``, colored where its ``q_value`` is significant.
+    ``{target_NM}_{outcome}_{model}.svg``: the model's labels along x in
+    ``config.CAUSAL_DROPPED_TERMS`` order, each a violin of the target's
+    per-recording effect size with its pooled value and interval from
+    ``table``, colored where its ``q_value`` is significant. One figure per
+    model, because the two models share the ``baseline`` label.
 
     Parameters
     ----------
@@ -500,20 +490,20 @@ def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
         Output directory for the SVG figures.
     """
     _, engine, family = CAUSAL_OUTCOMES[outcome]
-    terms = [causal_label(model, label)
-             for model, labels in CAUSAL_DROPPED_TERMS[family].items()
-             for label in labels]
-    fits, table = _model_labelled(fits), _model_labelled(table)
-    for target_nm in fits.loc[fits['outcome'] == outcome, 'target_NM'].unique():
-        fig = plot_ols_dropone_target_violin(
-            fits, title=f'{target_nm}: {outcome}', target_nm=target_nm,
-            terms=terms, target_pvalues=table,
-            select={'target_NM': target_nm, 'outcome': outcome},
-            column_col='outcome', column_order=list,
-            ylabel=EFFECT_LABELS[engine])
-        fig.savefig(figures_dir / f'{target_nm}_{outcome}.svg',
-                    dpi=FIGURE_DPI, bbox_inches='tight')
-        plt.close(fig)
+    targets = fits.loc[fits['outcome'] == outcome, 'target_NM'].unique()
+    for model, labels in CAUSAL_DROPPED_TERMS[family].items():
+        model_fits = fits[fits['model'] == model]
+        model_table = table[table['model'] == model]
+        for target_nm in targets:
+            fig = plot_unique_contribution(
+                model_fits, target_nm=target_nm, terms=list(labels),
+                target_pvalues=model_table,
+                select={'target_NM': target_nm, 'outcome': outcome},
+                column_col='outcome', column_order=list,
+                measure=EFFECT_MEASURES[engine])
+            fig.savefig(figures_dir / f'{target_nm}_{outcome}_{model}.svg',
+                        dpi=FIGURE_DPI, bbox_inches='tight')
+            plt.close(fig)
 
 
 def parse_args(argv=None) -> argparse.Namespace:

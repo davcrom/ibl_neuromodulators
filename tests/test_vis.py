@@ -1222,7 +1222,7 @@ class TestPlotOlsTotalR2Violin:
 
 
 class TestPlotOlsDroponeTargetViolin:
-    """``plot_ols_dropone_target_violin`` — one target-NM, one slot per
+    """``plot_unique_contribution`` — one target-NM, one slot per
     drop-one label: a violin over recordings, one dot per mouse, and the
     per-target table's pooled marker and interval bar."""
 
@@ -1270,10 +1270,10 @@ class TestPlotOlsDroponeTargetViolin:
         the two interval bounds, and it carries one dot per mouse at that
         mouse's mean."""
         from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_ols_dropone_target_violin)
+                               plot_unique_contribution)
         terms = DROPONE_TERM_CLASSES['main']
-        fig = plot_ols_dropone_target_violin(
-            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]
         markers = self._marks(ax, 'pooled')
         bars = self._marks(ax, 'interval')
@@ -1294,10 +1294,10 @@ class TestPlotOlsDroponeTargetViolin:
         quarter-slot of the label's slot, so mice with equal means stay
         separable."""
         from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_ols_dropone_target_violin)
+                               plot_unique_contribution)
         terms = DROPONE_TERM_CLASSES['main']
-        fig = plot_ols_dropone_target_violin(
-            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, self._table(terms))
         for slot, dot in enumerate(self._marks(fig.axes[0], 'mice')):
             xs = np.asarray(dot.get_offsets())[:, 0]
             assert len(set(xs)) == len(xs)
@@ -1312,11 +1312,11 @@ class TestPlotOlsDroponeTargetViolin:
         ``PERSESSION_SIGNIFICANCE_ALPHA`` and is gray at or above it."""
         from iblnm.config import PERSESSION_SIGNIFICANCE_ALPHA, TARGETNM_COLORS
         from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_ols_dropone_target_violin)
+                               plot_unique_contribution)
         assert PERSESSION_SIGNIFICANCE_ALPHA == 0.05
         terms = DROPONE_TERM_CLASSES['main']
-        fig = plot_ols_dropone_target_violin(
-            self._df(terms), 't', 'VTA-DA', terms,
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms,
             self._table(terms, q_value=q_value))
         expected = TARGETNM_COLORS['VTA-DA'] if significant else 'gray'
         faces = {colors.to_hex(m.get_facecolor()[0], keep_alpha=False)
@@ -1334,10 +1334,10 @@ class TestPlotOlsDroponeTargetViolin:
         value."""
         from matplotlib.collections import PolyCollection
         from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_ols_dropone_target_violin)
+                               plot_unique_contribution)
         terms = DROPONE_TERM_CLASSES[term_class]
-        fig = plot_ols_dropone_target_violin(
-            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]
         labels = [t.get_text() for t in ax.get_xticklabels()]
         assert len(labels) == n_terms and labels == terms
@@ -1356,7 +1356,7 @@ class TestPlotOlsDroponeTargetViolin:
         """Columns taken from ``outcome`` on a frame with no ``event``: one
         panel column per outcome present, in the caller's order, each reading
         its own outcome's table rows for the pooled marker."""
-        from iblnm.vis import plot_ols_dropone_target_violin
+        from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
         outcomes = ['choice', 'accuracy']
         df = pd.concat([self._df(terms).drop(columns='event').assign(
@@ -1366,8 +1366,8 @@ class TestPlotOlsDroponeTargetViolin:
                 outcome=outcome, delta_r2=lambda t, k=k: t['delta_r2'] + k)
             for k, outcome in enumerate(outcomes)])
 
-        fig = plot_ols_dropone_target_violin(
-            df, 't', 'VTA-DA', terms, table, column_col='outcome',
+        fig = plot_unique_contribution(
+            df, 'VTA-DA', terms, table, column_col='outcome',
             column_order=lambda values: sorted(values, reverse=True))
 
         assert [ax.get_title() for ax in fig.axes] == outcomes
@@ -1381,21 +1381,21 @@ class TestPlotOlsDroponeTargetViolin:
     def test_effect_size_named_by_the_caller(self):
         """A logistic outcome's ``delta_r2`` holds deviance explained, and the
         y-axis says so when the caller names it."""
-        from iblnm.vis import plot_ols_dropone_target_violin
+        from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
-        fig = plot_ols_dropone_target_violin(
-            self._df(terms), 't', 'VTA-DA', terms, self._table(terms),
-            ylabel='deviance explained')
-        assert fig.get_supylabel() == 'deviance explained'
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, self._table(terms),
+            measure='deviance explained')
+        assert fig.get_supylabel() == 'Unique contribution (deviance explained)'
         plt.close(fig)
 
     def test_effect_size_defaults_to_unique_contribution(self):
         """With no caller label, the y-axis names ΔR² as each label's unique
         contribution."""
-        from iblnm.vis import plot_ols_dropone_target_violin
+        from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
-        fig = plot_ols_dropone_target_violin(
-            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, self._table(terms))
         assert fig.get_supylabel() == 'Unique contribution (ΔR²)'
         plt.close(fig)
 

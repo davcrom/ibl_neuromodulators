@@ -57,9 +57,9 @@ from iblnm.vis import (
     DROPONE_TERM_CLASSES,
     plot_masking_diagnostics,
     plot_mean_response_traces,
-    plot_relative_contrast,
-    plot_ols_dropone_target_violin,
     plot_ols_total_r2_violin,
+    plot_relative_contrast,
+    plot_unique_contribution,
 )
 from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions,
                             compute_response_magnitude)
@@ -750,11 +750,8 @@ def plot_persession_figures(results: pd.DataFrame,
     by_target = results.groupby('target_NM')
     for target_nm, target_rows in by_target:
         for term_class, terms in DROPONE_TERM_CLASSES.items():
-            fig = plot_ols_dropone_target_violin(
-                results,
-                title=f'Per-session OLS drop-one ΔR²: {target_nm}, '
-                      f'{term_class} terms',
-                target_nm=target_nm, terms=terms,
+            fig = plot_unique_contribution(
+                results, target_nm=target_nm, terms=terms,
                 target_pvalues=target_pvalues,
                 ylim=dropone_ylim(target_rows, terms))
             fig.savefig(figures_dir / f'{target_nm}_{term_class}.svg',

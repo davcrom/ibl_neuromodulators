@@ -2869,38 +2869,6 @@ DROPONE_TERM_CLASSES = {
 }
 
 
-# Causal drop-one label (`config.CAUSAL_DROPPED_TERMS`) -> display name. The
-# two contrast families' interactions read alike: each is the contrast the
-# outcome's models control for.
-_CAUSAL_TERM_NAMES = {
-    'baseline': 'baseline',
-    'stimulus_slope': 'stimulus slope',
-    'baseline:C(contrast)': 'baseline × contrast',
-    'baseline:C(relative_contrast)': 'baseline × contrast',
-}
-
-
-def causal_label(model: str, predictor: str) -> str:
-    """X-tick label of one causal drop-one cell: its model, then its term."""
-    return f'{model}: {_CAUSAL_TERM_NAMES[predictor]}'
-
-
-def _dropone_rows(target_nm):
-    """Grid row + shared y-label for one target-NM's drop-one ΔR² figure.
-
-    Returns
-    -------
-    rows : list[tuple[str, str, None]]
-        The one ``(row_label, value_column, predictor)`` row, reading the
-        unadjusted ``delta_r2`` — the quantity the per-target table pools and
-        bootstraps, so the violin, mouse dots and pooled marker share a scale.
-        ``predictor`` is ``None``: the grid is grouped by predictor, so each x
-        slot reads its own label's rows.
-    supylabel : str
-    """
-    return [(target_nm, 'delta_r2', None)], 'Unique contribution (ΔR²)'
-
-
 def _total_r2_rows():
     """Grid rows + shared y-label for the per-session full-model R² figure.
 
@@ -3007,8 +2975,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     df : pd.DataFrame
         Long-form per-session fits: ``target_NM``, ``column_col``,
         ``subject``, ``predictor``, and the value columns named in ``rows``.
-    title : str
-        Figure suptitle.
+    title : str or None
+        Figure suptitle; ``None`` draws none.
     rows : list[tuple[str, str, str | None]]
         ``(row_label, value_column, predictor)`` per grid row. ``predictor``
         selects the frame rows to read, unless ``group_col`` is
@@ -3053,7 +3021,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     if not has_data:
         fig, _ = plt.subplots(n_rows, n_cols, squeeze=False,
                               layout='constrained')
-        fig.suptitle(title, fontsize=LABELFONTSIZE)
+        if title:
+            fig.suptitle(title, fontsize=LABELFONTSIZE)
         return fig
 
     if group_order is None:
@@ -3104,16 +3073,17 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         axes[-1, c].set_xticklabels(group_order, rotation=30, ha='right',
                                     fontsize=TICKFONTSIZE)
     fig.supylabel(supylabel)
-    fig.suptitle(title, fontsize=LABELFONTSIZE)
+    if title:
+        fig.suptitle(title, fontsize=LABELFONTSIZE)
     return fig
 
 
-def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
-                                   ylim=None, select=None, column_col='event',
-                                   column_order=_sort_events,
-                                   alpha=PERSESSION_SIGNIFICANCE_ALPHA,
-                                   ylabel=None):
-    """Per-session drop-one ΔR² for one target-NM — drop-one labels along x.
+def plot_unique_contribution(df, target_nm, terms, target_pvalues,
+                             ylim=None, select=None, column_col='event',
+                             column_order=_sort_events,
+                             alpha=PERSESSION_SIGNIFICANCE_ALPHA,
+                             measure='ΔR²'):
+    """Each drop-one label's unique contribution for one target-NM, along x.
 
     Each label is a violin of the target's per-recording ``delta_r2`` in the
     target's color, one black dot per mouse at that mouse's mean, and the
@@ -3126,8 +3096,6 @@ def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
     df : pd.DataFrame
         The per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``); rows
         of other target-NMs are ignored.
-    title : str
-        Figure suptitle.
     target_nm : str
         The target-NM this figure covers.
     terms : sequence of str
@@ -3149,13 +3117,13 @@ def plot_ols_dropone_target_violin(df, title, target_nm, terms, target_pvalues,
         order.
     alpha : float
         False-discovery-rate threshold on ``q_value``.
-    ylabel : str or None
-        What ``delta_r2`` holds — deviance explained for a logistic fit.
-        ``None`` names ΔR² as each label's unique contribution.
+    measure : str
+        What ``delta_r2`` holds — deviance explained for a logistic fit —
+        named in the y-label ``Unique contribution ({measure})``.
     """
-    rows, supylabel = _dropone_rows(target_nm)
     return _persession_target_grid(
-        df, title, rows, ylabel or supylabel, ylim=ylim, group_col='predictor',
+        df, None, [(target_nm, 'delta_r2', None)],
+        f'Unique contribution ({measure})', ylim=ylim, group_col='predictor',
         group_order=terms, select=select or {'target_NM': target_nm},
         pvalues=target_pvalues, column_col=column_col,
         column_order=column_order, alpha=alpha)

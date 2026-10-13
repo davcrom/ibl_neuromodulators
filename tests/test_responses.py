@@ -969,8 +969,7 @@ class TestPlotPersessionFigures:
         results = self._two_target_frame()
         table = self._target_table(results)
         target_mock = MagicMock(side_effect=lambda *a, **k: plt.figure())
-        with patch.object(responses, 'plot_ols_dropone_target_violin',
-                          target_mock):
+        with patch.object(responses, 'plot_unique_contribution', target_mock):
             responses.plot_persession_figures(results, table, fig_dir)
 
         calls = {(call.kwargs['target_nm'], tuple(call.kwargs['terms'])):
