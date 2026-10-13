@@ -2817,6 +2817,22 @@ DROPONE_TERM_CLASSES = {
 }
 
 
+# Causal drop-one label (`config.CAUSAL_DROPPED_TERMS`) -> display name. The
+# two contrast families' interactions read alike: each is the contrast the
+# outcome's models control for.
+_CAUSAL_TERM_NAMES = {
+    'baseline': 'baseline',
+    'stimulus_slope': 'stimulus slope',
+    'baseline:C(contrast)': 'baseline × contrast',
+    'baseline:C(relative_contrast)': 'baseline × contrast',
+}
+
+
+def causal_label(model: str, predictor: str) -> str:
+    """X-tick label of one causal drop-one cell: its model, then its term."""
+    return f'{model}: {_CAUSAL_TERM_NAMES[predictor]}'
+
+
 def _dropone_rows(target_nm):
     """Grid row + shared y-label for one target-NM's drop-one ΔR² figure.
 

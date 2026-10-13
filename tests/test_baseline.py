@@ -157,6 +157,37 @@ class TestTargetTable:
                 alone['q_value'].to_numpy())
 
 
+class TestPlotTargetFigures:
+
+    def test_each_target_figure_receives_its_four_labels(self, tmp_path):
+        """One figure per target of the outcome, handed the four labels, each
+        naming its model, and selecting that target and outcome alone."""
+        import matplotlib.pyplot as plt
+        from unittest.mock import MagicMock, patch
+        from scripts import baseline
+        fits = _causal_fits()
+        drawer = MagicMock(side_effect=lambda *a, **k: plt.figure())
+
+        with patch.object(baseline, 'plot_ols_dropone_target_violin', drawer):
+            baseline.plot_target_figures(fits, baseline.target_table(fits),
+                                         'accuracy', tmp_path)
+
+        expected = ['baseline: baseline', 'baseline: baseline × contrast',
+                    'joint: baseline', 'joint: stimulus slope']
+        calls = {call.kwargs['target_nm']: call for call in drawer.call_args_list}
+        assert set(calls) == {'VTA-DA', 'DR-5HT'}
+        for target_nm, call in calls.items():
+            select = {'target_NM': target_nm, 'outcome': 'accuracy'}
+            assert call.kwargs['terms'] == expected
+            assert call.kwargs['select'] == select
+            df = call.args[0]
+            drawn = df[(df['target_NM'] == target_nm)
+                       & (df['outcome'] == 'accuracy')]
+            assert sorted(set(drawn['predictor'])) == sorted(expected)
+        assert {p.name for p in tmp_path.glob('*.svg')} == {
+            'VTA-DA_accuracy.svg', 'DR-5HT_accuracy.svg'}
+
+
 class TestParseArgs:
 
     @pytest.mark.parametrize('outcome', list(CAUSAL_OUTCOMES))

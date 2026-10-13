@@ -19,14 +19,17 @@ Usage:
     python scripts/baseline.py --outcome choice --reprocess  # refit, then save
 """
 import argparse
+from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 from iblnm import analysis, task
 from iblnm.analysis import add_fdr_qvalues
 from iblnm.config import (CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
-                          CAUSAL_STIMULUS_WINDOW, MIN_TRIALS_PERSESSION,
+                          CAUSAL_STIMULUS_WINDOW, FIGURE_DPI,
+                          MIN_TRIALS_PERSESSION,
                           OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
                           PERSESSION_PVAL_SEED, RESPONSES, RESULTS_DIR,
                           SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT,
@@ -34,6 +37,7 @@ from iblnm.config import (CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
                         assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
+from iblnm.vis import causal_label, plot_ols_dropone_target_violin
 
 from iblphotometry import processing
 
@@ -330,6 +334,57 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
             n_bootstrap=PERSESSION_N_RESAMPLES,
             random_state=PERSESSION_PVAL_SEED),
         group_cols=CAUSAL_FDR_GROUP_COLS)
+
+
+# config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
+EFFECT_LABELS = {'ols': 'ΔR² (per-session, in-sample)',
+                 'logit': 'deviance explained (per-session, in-sample)'}
+
+
+def _model_labelled(frame: pd.DataFrame) -> pd.DataFrame:
+    """``frame`` with each ``predictor`` replaced by its model-qualified
+    display label (:func:`iblnm.vis.causal_label`): the two models share the
+    ``baseline`` label, and one figure shows both."""
+    return frame.assign(predictor=[
+        causal_label(model, predictor)
+        for model, predictor in zip(frame['model'], frame['predictor'])])
+
+
+def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
+                        outcome: str, figures_dir: Path) -> None:
+    """Save one drop-one figure per target of ``outcome``.
+
+    ``{target_NM}_{outcome}.svg``: the outcome's four labels along x, both
+    models' in ``config.CAUSAL_DROPPED_TERMS`` order, each a violin of the
+    target's per-recording effect size with its pooled value and interval from
+    ``table``, colored where its ``q_value`` is significant.
+
+    Parameters
+    ----------
+    fits : pandas.DataFrame
+        ``CAUSAL_PERSESSION_COLUMNS`` rows; other outcomes' rows are ignored.
+    table : pandas.DataFrame
+        The per-target table (:func:`target_table`).
+    outcome : str
+        A ``config.CAUSAL_OUTCOMES`` key.
+    figures_dir : Path
+        Output directory for the SVG figures.
+    """
+    _, engine, family = CAUSAL_OUTCOMES[outcome]
+    terms = [causal_label(model, label)
+             for model, labels in CAUSAL_DROPPED_TERMS[family].items()
+             for label in labels]
+    fits, table = _model_labelled(fits), _model_labelled(table)
+    for target_nm in fits.loc[fits['outcome'] == outcome, 'target_NM'].unique():
+        fig = plot_ols_dropone_target_violin(
+            fits, title=f'{target_nm}: {outcome}', target_nm=target_nm,
+            terms=terms, target_pvalues=table,
+            select={'target_NM': target_nm, 'outcome': outcome},
+            column_col='outcome', column_order=list,
+            ylabel=EFFECT_LABELS[engine])
+        fig.savefig(figures_dir / f'{target_nm}_{outcome}.svg',
+                    dpi=FIGURE_DPI, bbox_inches='tight')
+        plt.close(fig)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
