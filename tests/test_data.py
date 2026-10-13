@@ -7649,6 +7649,31 @@ class TestFitRegionResponses:
 
         assert row['null'] == pytest.approx(expected, rel=1e-4)
 
+    def test_fit_region_responses_stores_each_donors_swapped_delta_r2(self):
+        """Beside `null`, each `null_delta_r2` entry is the ΔR² of the same
+        swapped fit: the main-effects R² with the donor's contrast, less the
+        focal model's R² without contrast."""
+        from iblnm.analysis import fit_ols
+        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
+        ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
+        donors = _donor_pool_for(*[
+            _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
+                               seed=i + 1) for i in range(3)])
+        frame = _coded_cell_frame(ps)
+        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
+        r2_reduced = fit_ols(mains.replace('contrast + ', ''), frame).rsquared
+        expected = [
+            fit_ols(mains, frame.assign(
+                contrast=donor.frame['contrast'].to_numpy()[:len(frame)]))
+            .rsquared - r2_reduced
+            for donor in donors.values()]
+
+        row = ps.fit_region_responses(
+            *_cell(), _dropped_terms(),
+            donors).set_index('predictor').loc['contrast']
+
+        assert row['null_delta_r2'] == pytest.approx(expected, rel=1e-4)
+
     def test_fit_region_responses_drops_a_cell_with_a_degenerate_model(self):
         """A rank-deficient main-effects design leaves no rows at all, the
         interaction label's included, though its own two models are fittable.
@@ -7898,8 +7923,9 @@ class TestModellingPass:
 
         def null_spy(focal_df, donor_dfs, formulas, *args, **kwargs):
             permuted.append(focal_df)
-            return {predictor: np.full(len(donor_dfs), 0.01)
+            null = {predictor: np.full(len(donor_dfs), 0.01)
                     for predictor in formulas}
+            return null, null
 
         monkeypatch.setattr(PhotometrySession, 'fit_response_model',
                             staticmethod(fit_spy))
@@ -8008,7 +8034,7 @@ def _session_fit(eid, subject, deltas, null=None, n_donors=1000,
 
     ``deltas`` maps predictor to its observed ΔR², and the likelihood ratio
     is a hundred times that; every row carries the same ``null`` vector of
-    swapped likelihood ratios.
+    swapped likelihood ratios, and ``null_delta_r2`` a hundredth of it.
     """
     null = np.full(4, 1.0) if null is None else null
     return pd.DataFrame([
@@ -8017,7 +8043,8 @@ def _session_fit(eid, subject, deltas, null=None, n_donors=1000,
          'n_trials': 100, 'r2_reference': 0.3, 'r2_reference_adj': 0.28,
          'delta_r2': delta_r2, 'delta_r2_adj': delta_r2 - 0.001,
          'likelihood_ratio': 100 * delta_r2,
-         'null': null, 'coef': 0.5, 'coef_se': 0.1, 'n_donors': n_donors}
+         'null': null, 'null_delta_r2': np.asarray(null) / 100,
+         'coef': 0.5, 'coef_se': 0.1, 'n_donors': n_donors}
         for predictor, delta_r2 in deltas.items()
     ])
 
@@ -8844,8 +8871,9 @@ class TestFitResponsesPermutation:
                       response_col='response', *, rng, **_):
             calls.append((len(donor_dfs), tuple(formulas)))
             length = len(donor_dfs) if n_entries is None else n_entries
-            return {predictor: np.full(length, delta)
+            null = {predictor: np.full(length, delta)
                     for predictor in formulas}
+            return null, null
 
         monkeypatch.setattr('iblnm.analysis.permutation_null_likelihood_ratio',
                             fake_null)
@@ -8924,7 +8952,7 @@ class TestFitResponsesPermutation:
             nulls = {predictor: rng.random(len(donor_dfs))
                      for predictor in formulas}
             draws.append(next(iter(nulls.values())))
-            return nulls
+            return nulls, nulls
 
         monkeypatch.setattr('iblnm.analysis.permutation_null_likelihood_ratio',
                             fake_null)

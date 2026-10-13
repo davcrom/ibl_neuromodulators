@@ -718,6 +718,7 @@ recording x event x label, with the columns of `config.OLS_PERSESSION_COLUMNS`:
 | `delta_r2`, `delta_r2_adj` | reference less reduced, raw and adjusted |
 | `likelihood_ratio` | the tested statistic, n · log(RSS reduced / RSS reference) |
 | `null` | the swapped likelihood ratio from every scorable donor, a list column |
+| `null_delta_r2` | the same swapped fits' ΔR², parallel to `null`, a list column |
 | `coef`, `coef_se` | the label's weight in its reference |
 | `n_donors` | donors admitted, by scope and by length |
 

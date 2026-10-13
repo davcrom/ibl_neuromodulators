@@ -3223,28 +3223,6 @@ class TestSubstitutableOLS:
         assert SubstitutableOLS(formula, df).fit().llf == pytest.approx(
             fit_ols(formula, df).llf)
 
-    def test_loglik_matches_statsmodels_with_and_without_a_swap(self):
-        """loglik() is statsmodels' log-likelihood for the same design, the
-        stored one and the one with a column swapped in."""
-        from iblnm.analysis import SubstitutableOLS, fit_ols
-        rng = np.random.default_rng(13)
-        df = self._frame(200, rng)
-        vals = rng.normal(0, 1, 200)
-        formula = 'response ~ x + s + x:s'
-        engine = SubstitutableOLS(formula, df)
-
-        assert engine.loglik() == pytest.approx(fit_ols(formula, df).llf)
-        assert engine.loglik(substitution={'x': vals}) == pytest.approx(
-            fit_ols(formula, df.assign(x=vals)).llf)
-
-    def test_rank_deficient_loglik_returns_none(self):
-        """loglik mirrors r2 on a degenerate swap: None, not a number."""
-        from iblnm.analysis import SubstitutableOLS
-        rng = np.random.default_rng(3)
-        df = self._frame(120, rng)
-        engine = SubstitutableOLS('response ~ x + s + x:s', df)
-        assert engine.loglik(substitution={'x': np.ones(120)}) is None
-
     def test_rank_deficient_substitution_returns_none(self):
         """A constant substituted column collapses x and x:s, making the design
         rank-deficient; r2 returns None rather than raising."""
@@ -3375,7 +3353,7 @@ class TestSubstitutableLogit:
         rng = np.random.default_rng(3)
         df = self._frame(120, rng)
         engine = SubstitutableLogit('response ~ x + s', df)
-        assert engine.loglik(substitution={'x': np.ones(120)}) is None
+        assert engine.fit(substitution={'x': np.ones(120)}) is None
 
 
 class TestPermutationNullLikelihoodRatio:
@@ -3416,10 +3394,26 @@ class TestPermutationNullLikelihoodRatio:
         focal = self._focal_frame(100, rng)
         donors = [pd.DataFrame({'x': rng.normal(0, 1, 100)}) for _ in range(2)]
         expected = self._scorable_ratios(focal, donors)
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(5))
         assert nulls['x'] == pytest.approx(expected)
+
+    def test_null_delta_r2_is_swapped_reference_r2_less_reduced_r2(self):
+        """Beside the ratios, each donor's null ΔR² is the R² of the reference
+        refit with that donor's x swapped in, less the reduced model's R²,
+        which the swap does not touch."""
+        from iblnm.analysis import fit_ols, permutation_null_likelihood_ratio
+        rng = np.random.default_rng(0)
+        focal = self._focal_frame(100, rng)
+        donors = [pd.DataFrame({'x': rng.normal(0, 1, 100)}) for _ in range(2)]
+        reduced_r2 = fit_ols('response ~ z', focal).rsquared
+        expected = [fit_ols('response ~ x + z', focal.assign(
+            x=donor['x'].to_numpy())).rsquared - reduced_r2 for donor in donors]
+        _, delta_r2 = permutation_null_likelihood_ratio(
+            focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
+            rng=np.random.default_rng(5))
+        assert delta_r2['x'] == pytest.approx(expected)
 
     def test_returns_one_null_per_predictor(self):
         """Two dropped predictors scored over one donor list: one key each,
@@ -3428,7 +3422,7 @@ class TestPermutationNullLikelihoodRatio:
         rng = np.random.default_rng(6)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(100, rng) for _ in range(3)]
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
@@ -3447,7 +3441,7 @@ class TestPermutationNullLikelihoodRatio:
         donors = [self._donor_frame(120, rng),
                   self._donor_frame(120, rng).assign(x=np.ones(120)),
                   self._donor_frame(120, rng)]
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
@@ -3463,7 +3457,7 @@ class TestPermutationNullLikelihoodRatio:
         focal = self._focal_frame(120, rng)
         donors = [self._donor_frame(120, rng).assign(x=np.full(120, fill))
                   for fill in (1.0, 3.0)]
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'z': ('{response} ~ x + z', '{response} ~ x')},
@@ -3506,7 +3500,7 @@ class TestPermutationNullLikelihoodRatio:
         donors = [pd.DataFrame({'x': rng.normal(0, 1, n)})
                   for n in (200, 300, 400)]
         expected = self._scorable_ratios(focal, donors[1:])
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (2,)
@@ -3522,7 +3516,7 @@ class TestPermutationNullLikelihoodRatio:
         focal_ratio = len(focal) * np.log(
             fit_ols('response ~ z', focal).ssr
             / fit_ols('response ~ x + z', focal).ssr)
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (3,)
@@ -3537,7 +3531,7 @@ class TestPermutationNullLikelihoodRatio:
         scorable = [pd.DataFrame({'x': rng.normal(0, 1, 120)}) for _ in range(2)]
         donors = [scorable[0], pd.DataFrame({'x': np.ones(120)}), scorable[1]]
         expected = self._scorable_ratios(focal, scorable)
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'] == pytest.approx(expected)
@@ -3550,7 +3544,7 @@ class TestPermutationNullLikelihoodRatio:
         focal = self._focal_frame(120, rng)
         donors = [pd.DataFrame({'x': np.ones(120)}),
                   pd.DataFrame({'x': np.full(120, 3.0)})]
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0))
         assert nulls['x'].shape == (0,)
@@ -3563,7 +3557,7 @@ class TestPermutationNullLikelihoodRatio:
         rng = np.random.default_rng(3)
         focal = self._focal_frame(120, rng)
         donors = [self._donor_frame(120, rng) for _ in range(3)]
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
@@ -3584,7 +3578,7 @@ class TestPermutationNullLikelihoodRatio:
         expected = len(focal) * np.log(
             fit_ols('response ~ x + z', hand).ssr
             / fit_ols('response ~ x + z + xz', hand).ssr)
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, [donor],
             {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
             rng=np.random.default_rng(0))
@@ -3606,7 +3600,7 @@ class TestPermutationNullLikelihoodRatio:
                             d2=donor['b'] * (focal['c'] == 12.5))
         expected = 2 * (fit_ols('response ~ C(c) + b + d1 + d2', hand).llf
                         - fit_ols('response ~ C(c) + b', focal).llf)
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, [donor],
             {'b:C(c)': ('{response} ~ C(c) + b + b:C(c)',
                         '{response} ~ C(c) + b')},
@@ -3632,7 +3626,7 @@ class TestPermutationNullLikelihoodRatio:
                 x=donor['x'].to_numpy())).fit().llf - reduced_llf)
             for donor in donors]
 
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors, {'x': ('{response} ~ x + z', '{response} ~ z')},
             rng=np.random.default_rng(0), engine=SubstitutableLogit)
 
@@ -3640,22 +3634,21 @@ class TestPermutationNullLikelihoodRatio:
         assert np.isfinite(nulls['x']).all() and (nulls['x'] >= 0).all()
 
     def test_reduced_fit_is_computed_once_per_label(self, monkeypatch):
-        """The reduced fit ignores the donor, so it is one donor-free `loglik`
+        """The reduced fit ignores the donor, so it is one donor-free `fit`
         call however many donors are scored."""
         from iblnm import analysis
         rng = np.random.default_rng(11)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(n, rng) for n in (100, 100, 140)]
         donor_free = []
-        real_loglik = analysis.SubstitutableOLS.loglik
+        real_fit = analysis.SubstitutableOLS.fit
 
-        def counting_loglik(self, substitution=None, terms=None):
+        def counting_fit(self, substitution=None, terms=None):
             if substitution is None:
                 donor_free.append(self)
-            return real_loglik(self, substitution, terms)
+            return real_fit(self, substitution, terms)
 
-        monkeypatch.setattr(analysis.SubstitutableOLS, 'loglik',
-                            counting_loglik)
+        monkeypatch.setattr(analysis.SubstitutableOLS, 'fit', counting_fit)
         analysis.permutation_null_likelihood_ratio(
             focal, donors,
             {'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},
@@ -3670,7 +3663,7 @@ class TestPermutationNullLikelihoodRatio:
         rng = np.random.default_rng(12)
         focal = self._focal_frame(100, rng)
         donors = [self._donor_frame(100, rng) for _ in range(3)]
-        nulls = permutation_null_likelihood_ratio(
+        nulls, _ = permutation_null_likelihood_ratio(
             focal, donors,
             {'x': ('{response} ~ x + z', '{response} ~ z'),
              'x:z': ('{response} ~ x + z + x:z', '{response} ~ x + z')},

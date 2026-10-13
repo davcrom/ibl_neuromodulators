@@ -314,7 +314,8 @@ def _dropone_rows(fits: dict, n_trials: int) -> pd.DataFrame:
                     n_trials=n_trials))
 
 
-def _attach_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
+def _attach_null(rows: pd.DataFrame,
+                 nulls: tuple[dict[str, np.ndarray], dict[str, np.ndarray]],
                  n_donors: int) -> pd.DataFrame:
     """Put one cell's swap null on its fitted rows.
 
@@ -322,10 +323,11 @@ def _attach_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
     ----------
     rows : pandas.DataFrame
         One cell's fitted rows, one per dropped ``predictor``.
-    nulls : dict[str, numpy.ndarray]
-        That cell's swapped likelihood ratios per predictor, from
+    nulls : tuple of dict[str, numpy.ndarray]
+        That cell's swapped likelihood ratios and swapped ΔR² per predictor,
+        parallel, from
         :func:`iblnm.analysis.permutation_null_likelihood_ratio`. A predictor
-        no donor was scorable for has an empty vector.
+        no donor was scorable for has empty vectors.
     n_donors : int
         Donors admitted for this cell, by scope and by length, recorded on
         every row. A predictor's own null is one entry shorter for each of
@@ -335,17 +337,21 @@ def _attach_null(rows: pd.DataFrame, nulls: dict[str, np.ndarray],
     Returns
     -------
     pandas.DataFrame
-        ``rows`` with ``null`` and ``n_donors`` added. ``null`` is an object
-        column of float32 arrays — parquet stores it as a list column and the
-        pooled tests read it back rather than refitting. It is empty where no
-        donor was scorable: such a cell keeps its fit rather than dropping
-        out.
+        ``rows`` with ``null``, ``null_delta_r2`` and ``n_donors`` added.
+        ``null`` and ``null_delta_r2`` are object columns of float32 arrays —
+        parquet stores them as list columns and the pooled tests and figures
+        read them back rather than refitting. They are empty where no donor
+        was scorable: such a cell keeps its fit rather than dropping out.
     """
-    null = [np.asarray(nulls[predictor], dtype=np.float32)
-            for predictor in rows['predictor']]
-    return rows.assign(
-        null=pd.Series(null, index=rows.index, dtype=object),
-        n_donors=n_donors)
+    def column(by_predictor: dict[str, np.ndarray]) -> pd.Series:
+        return pd.Series([np.asarray(by_predictor[predictor], dtype=np.float32)
+                          for predictor in rows['predictor']],
+                         index=rows.index, dtype=object)
+
+    ratios, delta_r2 = nulls
+    return rows.assign(null=column(ratios),
+                       null_delta_r2=column(delta_r2),
+                       n_donors=n_donors)
 
 
 def _replace_group(parent, name):

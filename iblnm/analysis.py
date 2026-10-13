@@ -2367,15 +2367,6 @@ class SubstitutableModel:
         result = self.fit(substitution, terms)
         return None if result is None else result.rsquared
 
-    def loglik(
-        self,
-        substitution: dict[str, np.ndarray] | None = None,
-        terms: list[str] | None = None,
-    ) -> float | None:
-        """:meth:`fit`'s ``llf``, or ``None`` where it returns None."""
-        result = self.fit(substitution, terms)
-        return None if result is None else result.llf
-
     def _design(
         self,
         substitution: dict[str, np.ndarray],
@@ -2693,7 +2684,7 @@ def permutation_null_likelihood_ratio(
     rng: np.random.Generator,
     swapped: list[str] | None = None,
     engine: type[SubstitutableModel] = SubstitutableOLS,
-) -> dict[str, np.ndarray]:
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     """Cross-session swap null likelihood ratio for one focal recording-event.
 
     Variable-agnostic permutation primitive. A label's terms are the ones its
@@ -2704,7 +2695,10 @@ def permutation_null_likelihood_ratio(
     reference is refit via ``engine`` instances built once from the
     focal frame — one engine per distinct formula, shared by every label that
     names it. The label's null statistic is the likelihood ratio of that
-    swapped reference over the label's reduced model (:func:`likelihood_ratio`).
+    swapped reference over the label's reduced model (:func:`likelihood_ratio`),
+    and beside it the same pair's ΔR², the swapped reference's ``rsquared``
+    less the reduced model's — the effect size a donor's unrelated task
+    sequence reaches, on the scale the observed ``delta_r2`` is reported on.
     Every swapped fit runs on all the focal rows, the ones the observed fit
     used, so a donor holding fewer rows than the focal frame cannot cover them
     and is not used. Every column outside the label's terms stays at its real
@@ -2748,13 +2742,14 @@ def permutation_null_likelihood_ratio(
 
     Returns
     -------
-    dict[str, np.ndarray]
-        The scorable-donor likelihood ratios per ``formulas`` key, one entry
-        per donor long enough, in ``donor_dfs`` order and nothing resampled. A
-        donor whose swapped reference or reduced fit is
-        degenerate (the engine's ``loglik`` returns ``None``) is skipped for
-        that predictor alone, shortening its null by one. A predictor with no
-        scorable donor gets an empty array (the caller drops such a session).
+    ratios, delta_r2 : dict[str, np.ndarray]
+        The scorable-donor likelihood ratios and ΔR² per ``formulas`` key,
+        parallel to each other, one entry per donor long enough, in
+        ``donor_dfs`` order and nothing resampled. A donor whose swapped
+        reference or reduced fit is degenerate (the engine's ``fit`` returns
+        ``None``) is skipped for that predictor alone, shortening both of its
+        nulls by one. A predictor with no scorable donor gets empty arrays
+        (the caller drops such a session).
     """
     engines = {
         formula: engine(formula.format(response=response_col), focal_df)
@@ -2776,23 +2771,29 @@ def permutation_null_likelihood_ratio(
                                    else tokens & set(swapped))
 
     n_focal = len(focal_df)
-    reduced_llf = {predictor: engines[reduced].loglik()
-                   for predictor, (_, reduced) in formulas.items()}
+    reduced_fits = {predictor: engines[reduced].fit()
+                    for predictor, (_, reduced) in formulas.items()}
     null_ratios = {predictor: [] for predictor in formulas}
+    null_delta_r2 = {predictor: [] for predictor in formulas}
     for donor_df in donor_dfs:
         if len(donor_df) < n_focal:
             continue
         for predictor, (reference, _) in formulas.items():
-            reference_llf = engines[reference].loglik(
+            swapped = engines[reference].fit(
                 substitution={token: donor_df[token].iloc[:n_focal].to_numpy()
                               for token in donor_tokens[predictor]},
                 terms=label_terms[predictor])
-            if reference_llf is None or reduced_llf[predictor] is None:
+            reduced_fit = reduced_fits[predictor]
+            if swapped is None or reduced_fit is None:
                 continue
             null_ratios[predictor].append(likelihood_ratio(
-                reference_llf, reduced_llf[predictor]))
-    return {predictor: np.asarray(ratios, dtype=float)
-            for predictor, ratios in null_ratios.items()}
+                swapped.llf, reduced_fit.llf))
+            null_delta_r2[predictor].append(
+                swapped.rsquared - reduced_fit.rsquared)
+    return ({predictor: np.asarray(values, dtype=float)
+             for predictor, values in null_ratios.items()},
+            {predictor: np.asarray(values, dtype=float)
+             for predictor, values in null_delta_r2.items()})
 
 
 def compute_feature_dispersion(
