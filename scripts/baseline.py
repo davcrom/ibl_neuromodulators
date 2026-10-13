@@ -460,7 +460,7 @@ def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
                         outcome: str, figures_dir: Path) -> None:
     """Save one drop-one figure per target and model of ``outcome``.
 
-    ``{target_NM}_{outcome}_{model}.svg``: the model's labels along x in
+    ``{target_NM}_{model}.svg``: the model's labels along x in
     ``config.CAUSAL_DROPPED_TERMS`` order, each a violin of the target's
     per-recording effect size with its pooled value and interval from
     ``table``, colored where its ``q_value`` is significant. One figure per
@@ -475,7 +475,7 @@ def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
     outcome : str
         A ``config.CAUSAL_OUTCOMES`` key.
     figures_dir : Path
-        Output directory for the SVG figures.
+        The outcome's directory for the SVG figures.
     """
     _, engine, family = CAUSAL_OUTCOMES[outcome]
     targets = fits.loc[fits['outcome'] == outcome, 'target_NM'].unique()
@@ -489,7 +489,7 @@ def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
                 select={'target_NM': target_nm, 'outcome': outcome},
                 column_col='outcome', column_order=list,
                 measure=EFFECT_MEASURES[engine])
-            fig.savefig(figures_dir / f'{target_nm}_{outcome}_{model}.svg',
+            fig.savefig(figures_dir / f'{target_nm}_{model}.svg',
                         dpi=FIGURE_DPI, bbox_inches='tight')
             plt.close(fig)
 
@@ -531,8 +531,8 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
     The response contrast curves' layout and aggregation
     (``responses.py → plot_response_figures``), with baseline terciles in
     place of feedback: one figure per target and aggregation mode,
-    ``{target_NM}_{outcome}_tercile_{mode}.svg``. A target with fewer than two
-    mice is skipped.
+    ``{target_NM}_tercile_{mode}.svg``. A target with fewer than two mice is
+    skipped.
 
     Parameters
     ----------
@@ -541,7 +541,7 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
     outcome : str
         A ``config.CAUSAL_OUTCOMES`` key.
     figures_dir : Path
-        Output directory for the SVG figures.
+        The outcome's directory for the SVG figures.
     modes : sequence of str
         Keys of ``config.AGGREGATION_MODES``.
     """
@@ -562,18 +562,17 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
                 ylabel=CAUSAL_OUTCOME_LABELS[outcome],
                 line_col='tercile', line_styles=TERCILE_LINE_STYLES,
                 ylim=ylim)
-            fig.savefig(
-                figures_dir / f'{target_nm}_{outcome}_tercile_{mode}.svg',
-                dpi=FIGURE_DPI, bbox_inches='tight')
+            fig.savefig(figures_dir / f'{target_nm}_tercile_{mode}.svg',
+                        dpi=FIGURE_DPI, bbox_inches='tight')
             plt.close(fig)
 
 
 def plot_block_switch_figures(frame: pd.DataFrame, figures_dir: Path) -> None:
-    """Save ``{target_NM}_block_switch.svg`` per target from
-    :func:`block_switch_traces` over ``frame``."""
+    """Save ``{target_NM}.svg`` per target from :func:`block_switch_traces`
+    over ``frame``."""
     for target_nm, traces in block_switch_traces(frame).items():
         fig = plot_block_switch(traces, target_nm)
-        fig.savefig(figures_dir / f'{target_nm}_block_switch.svg',
+        fig.savefig(figures_dir / f'{target_nm}.svg',
                     dpi=FIGURE_DPI, bbox_inches='tight')
         plt.close(fig)
 
@@ -623,17 +622,22 @@ if __name__ == '__main__':
     table.to_csv(BASELINE_RESULTS_DIR / 'causal_target.csv', index=False)
     print(table[table['outcome'] == args.outcome].to_string(index=False))
 
-    BASELINE_FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-    plot_target_figures(fits, table, args.outcome, BASELINE_FIGURES_DIR)
+    # One folder per outcome, as responses.py keeps one per window; the block
+    # switches read no outcome, so they get a folder of their own.
+    outcome_dir = BASELINE_FIGURES_DIR / args.outcome
+    switch_dir = BASELINE_FIGURES_DIR / 'block_switch'
+    for directory in (outcome_dir, switch_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+    plot_target_figures(fits, table, args.outcome, outcome_dir)
     print("Measuring tercile curves...")
     plot_tercile_figures(
         pd.concat([frame for frame in group.process(
             baseline_trials, outcome=args.outcome) if frame is not None],
             ignore_index=True),
-        args.outcome, BASELINE_FIGURES_DIR)
+        args.outcome, outcome_dir)
     print("Tracing block switches...")
     plot_block_switch_figures(
         pd.concat([frame for frame in group.process(block_switch_frame)
                    if frame is not None], ignore_index=True),
-        BASELINE_FIGURES_DIR)
-    print(f"Figures saved to {BASELINE_FIGURES_DIR}")
+        switch_dir)
+    print(f"Figures saved to {outcome_dir} and {switch_dir}")

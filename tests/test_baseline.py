@@ -284,7 +284,7 @@ class TestPlotBlockSwitchFigures:
         baseline = drawn['DR-5HT']['contra']['mean'][:-1, 0]
         np.testing.assert_allclose(baseline, 0)
         assert {p.name for p in tmp_path.glob('*.svg')} == {
-            'VTA-DA_block_switch.svg', 'DR-5HT_block_switch.svg'}
+            'VTA-DA.svg', 'DR-5HT.svg'}
 
 
 class TestPlotTercileFigures:
@@ -322,8 +322,7 @@ class TestPlotTercileFigures:
                 agg_df.set_index(keys)['mean'].sort_index(),
                 expected.sort_index(), check_names=False)
         assert {p.name for p in tmp_path.glob('*.svg')} == {
-            'VTA-DA_log_reaction_time_tercile_pool.svg',
-            'DR-5HT_log_reaction_time_tercile_pool.svg'}
+            'VTA-DA_tercile_pool.svg', 'DR-5HT_tercile_pool.svg'}
 
 
 class TestPlotTargetFigures:
@@ -353,7 +352,7 @@ class TestPlotTargetFigures:
             assert set(call.args[0]['model']) == {model}
             assert set(call.kwargs['target_pvalues']['model']) == {model}
         assert {p.name for p in tmp_path.glob('*.svg')} == {
-            f'{t}_accuracy_{m}.svg' for t in ('VTA-DA', 'DR-5HT')
+            f'{t}_{m}.svg' for t in ('VTA-DA', 'DR-5HT')
             for m in expected}
 
 

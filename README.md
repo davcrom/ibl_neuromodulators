@@ -1051,15 +1051,17 @@ main effect kept, as the response models null an interaction. Donors are other
 mice recording the same target (`donor_scope='same_target'`), one frame per
 recording.
 
-Outputs go to `results/baseline/` and `figures/baseline/`:
+Outputs go to `results/baseline/` and `figures/baseline/`. Each outcome's
+figures sit in their own folder, as each response window's do; the block-switch
+figures read no outcome and sit in `block_switch/`:
 
 | File | Holds |
 |---|---|
 | `causal_models_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
 | `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_models_target.csv`, keyed by those four columns |
-| `{target_NM}_{outcome}_{model}.svg` | the drop-one figure of one model, its labels along x |
-| `{target_NM}_{outcome}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
-| `{target_NM}_block_switch.svg` | baseline and the fractions of contra and ipsi choices from 10 trials before to 10 after a switch into a contra-likely or ipsi-likely block, averaged within mouse, then across mice |
+| `{outcome}/{target_NM}_{model}.svg` | the drop-one figure of one model, its labels along x |
+| `{outcome}/{target_NM}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
+| `block_switch/{target_NM}.svg` | baseline and the fractions of contra and ipsi choices from 10 trials before to 10 after a switch into a contra-likely or ipsi-likely block, averaged within mouse, then across mice |
 
 For the logistic outcomes the `delta_r2` column holds deviance explained, so
 the assembler and the figure read it unchanged.
