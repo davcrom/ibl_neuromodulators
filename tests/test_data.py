@@ -6970,6 +6970,21 @@ class TestCodePredictors:
             coded['log_reaction_time'].values, logged - np.nanmean(logged))
         assert coded['log_reaction_time'].mean() == pytest.approx(0.0, abs=1e-12)
 
+    def test_quiescence_zscored(self):
+        df = self._frame().assign(quiescencePeriod=[0.4, 0.6, 1.1])
+        coded = self._code(df)
+        values = df['quiescencePeriod'].values
+        np.testing.assert_allclose(
+            coded['quiescence'].values,
+            (values - values.mean()) / values.std())
+
+    def test_response_time_logged_and_centered(self):
+        df = self._frame().assign(response_time=[0.5, 1.0, 2.0])
+        coded = self._code(df)
+        logged = np.log10([0.5, 1.0, 2.0])
+        np.testing.assert_allclose(
+            coded['log_response_time'].values, logged - logged.mean())
+
     def test_input_frame_not_mutated(self):
         df = self._frame()
         before = df.copy(deep=True)

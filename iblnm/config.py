@@ -688,8 +688,10 @@ def zscore(values):
 # `code_predictors` is handed (one recording-event for the per-session fits),
 # so every main effect is read at that frame's own mean rather than at a raw
 # zero no go trial reaches -- a 1 s reaction time (log10 = 0) or a motionless
-# wheel. Centering after the log, never before it. `wheel_speed` is z-scored
-# rather than only centered: it is a control whose coefficient nothing reads.
+# wheel. Centering after the log, never before it. `wheel_speed` and
+# `quiescencePeriod` are z-scored rather than only centered: they are controls
+# whose coefficients nothing reads. response_time is coded as reaction_time is;
+# the causal models read it as an outcome.
 PREDICTOR_TRANSFORMS = {
     'contrast': (lambda s: center(log2_contrast(s)), 'contrast'),
     'side': (lambda s: np.where(s == 'contra', 0.5, -0.5), 'side'),
@@ -697,8 +699,11 @@ PREDICTOR_TRANSFORMS = {
     'choice_side': (lambda s: np.where(s == 'contra', 0.5, -0.5), 'choice_side'),
     'reaction_time': (lambda s: center(np.log10(s.where(s > 0))),
                       'log_reaction_time'),
+    'response_time': (lambda s: center(np.log10(s.where(s > 0))),
+                      'log_response_time'),
     'peak_velocity': (lambda s: center(s), 'peak_velocity'),
     'wheel_speed': (zscore, 'wheel_speed'),
+    'quiescencePeriod': (zscore, 'quiescence'),
 }
 
 # Pose QC (LightningPose output verification)

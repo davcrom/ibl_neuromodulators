@@ -157,6 +157,8 @@ _EXPECTED_PREDICTOR_COLUMNS = {
     'reaction_time': 'log_reaction_time',
     'peak_velocity': 'peak_velocity',
     'wheel_speed': 'wheel_speed',
+    'quiescencePeriod': 'quiescence',
+    'response_time': 'log_response_time',
 }
 
 
