@@ -1294,10 +1294,12 @@ class TestPlotOlsDroponeTargetViolin:
                 [base + 0.005, base + 0.02, base + 0.035])
         plt.close(fig)
 
-    def test_pvalue_printed_beside_each_diamond(self):
-        """Each label's p-value is printed at its diamond's height, just right
-        of its slot, to two significant figures; a p below 0.001 — the floor
-        of 1000 resamples sits at 1/1001 — prints as a bound."""
+    def test_pvalue_printed_over_each_violin(self):
+        """Each label's p-value is printed centered on its slot, anchored by
+        its bottom edge at the top of the label's violin — the largest of the
+        target's recordings, base + 0.04 — to two significant figures; a p
+        below 0.001 — the floor of 1000 resamples sits at 1/1001 — prints as a
+        bound."""
         from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope', 'contrast']
         table = self._table(terms).assign(p_value=[1 / 1001, 0.01234, 0.5])
@@ -1309,9 +1311,21 @@ class TestPlotOlsDroponeTargetViolin:
         assert [t.get_text() for t in texts] == [
             'p<0.001', 'p=0.012', 'p=0.5']
         for i, text in enumerate(texts):
-            x, y = text.get_position()
-            assert i < x < i + 0.5
-            assert y == pytest.approx(0.1 * (i + 1) + 0.02)
+            assert text.xy == pytest.approx((i, 0.1 * (i + 1) + 0.04))
+            assert (text.get_ha(), text.get_va()) == ('center', 'bottom')
+        plt.close(fig)
+
+    def test_headroom_above_the_shared_ylim_for_the_pvalues(self):
+        """Given a y-range, the axis keeps its bottom and extends its top, so
+        the p-value over the tallest violin stays inside the axes."""
+        from iblnm.vis import DROPONE_TERM_CLASSES, plot_unique_contribution
+        terms = DROPONE_TERM_CLASSES['main']
+        fig = plot_unique_contribution(
+            self._df(terms), 'VTA-DA', terms, self._table(terms),
+            ylim=(0.0, 0.6))
+        low, high = fig.axes[0].get_ylim()
+        assert low == pytest.approx(0.0)
+        assert high > 0.6
         plt.close(fig)
 
     def test_mouse_dots_jittered_about_their_slot(self):
@@ -1428,7 +1442,7 @@ class TestPlotOlsDroponeTargetViolin:
             self._df(terms), 'VTA-DA', terms, self._table(terms),
             measure='deviance explained')
         assert fig.get_supylabel() == (
-            'Unique contribution (deviance explained above swap null)')
+            'Unique contribution\n(deviance explained above swap null)')
         plt.close(fig)
 
     def test_effect_size_defaults_to_unique_contribution(self):
@@ -1439,7 +1453,7 @@ class TestPlotOlsDroponeTargetViolin:
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
         assert fig.get_supylabel() == (
-            'Unique contribution (ΔR² above swap null)')
+            'Unique contribution\n(ΔR² above swap null)')
         plt.close(fig)
 
 
