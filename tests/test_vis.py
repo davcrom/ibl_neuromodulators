@@ -3213,44 +3213,59 @@ class TestStateNeural:
 
 
 class TestStateEncodingPopulation:
-    """Across-mouse figure: per-state values against each DDM parameter."""
+    """One cohort's figure: per-state values against each DDM parameter."""
 
     MEASURE_LABELS = {'baseline': 'pre-stimulus baseline',
                       'stimulus': 'stimulus response'}
     QUANTITY_LABELS = {'magnitude': 'mean response',
                        'side': 'contra − ipsi stimulus (SD)'}
-    PARAM_LABELS = {'k': 'k (drift rate)', 'a0': 'a₀ (bias)'}
-    COLORS = {'VTA-DA': '#ff0000', 'DR-5HT': '#0000ff'}
+    PARAM_LABELS = {'k': 'k', 'a0': 'a₀'}
+    COLOR = '#ff0000'
 
     def _table(self):
         rows = []
-        for target, mouse, k, a0 in [('VTA-DA', 'M1', 1.0, 0.3),
-                                     ('DR-5HT', 'M2', 2.0, 0.7)]:
+        for mouse, k, a0 in [('M1', 1.0, 0.3), ('M2', 2.0, 0.7)]:
             for measure in self.MEASURE_LABELS:
                 for offset, quantity in enumerate(self.QUANTITY_LABELS):
-                    rows.append({'mouse': mouse, 'target_NM': target,
+                    rows.append({'mouse': mouse, 'target_NM': 'VTA-DA',
                                  'state': 1, 'measure': measure,
                                  'quantity': quantity, 'k': k, 'a0': a0,
                                  'value': 10 * offset + k})
         return pd.DataFrame(rows)
 
-    def test_each_panel_plots_its_quantity_against_its_parameter(self):
-        from matplotlib import colors
+    def _figure(self):
         from iblnm.vis import plot_state_encoding_population
+        return plot_state_encoding_population(
+            self._table(), 'VTA-DA', self.MEASURE_LABELS, self.QUANTITY_LABELS,
+            self.PARAM_LABELS, self.COLOR)
 
-        fig = plot_state_encoding_population(
-            self._table(), self.MEASURE_LABELS, self.QUANTITY_LABELS,
-            self.PARAM_LABELS, self.COLORS)
+    def test_one_block_per_parameter_each_plotting_every_quantity(self):
+        fig = self._figure()
 
-        axes = np.array(fig.axes[:8]).reshape(2, 4)
-        # Columns: (magnitude vs k, magnitude vs a0, side vs k, side vs a0).
-        ax = axes[1, 3]
-        assert ax.get_xlabel() == 'a₀ (bias)'
+        # One block per parameter, in order, titled by it.
+        blocks = fig.subfigs
+        assert [block._suptitle.get_text() for block in blocks] == ['k', 'a₀']
+        # Within the a₀ block: rows are measures, columns quantities.
+        axes = np.array(blocks[1].axes).reshape(2, 2)
+        ax = axes[1, 1]
+        assert ax.get_xlabel() == 'a₀'
         assert ax.get_title() == 'contra − ipsi stimulus (SD)'
         assert ax.get_ylabel() == 'stimulus response'
-        points = {colors.to_hex(c.get_facecolor()[0]): c.get_offsets()[0].tolist()
-                  for c in ax.collections}
-        assert points == {'#ff0000': [0.3, 11.0], '#0000ff': [0.7, 12.0]}
+        points = sorted(c.get_offsets()[0].tolist() for c in ax.collections)
+        assert points == [[0.3, 11.0], [0.7, 12.0]]
+        assert fig._suptitle.get_text() == 'VTA-DA'
+        plt.close(fig)
+
+    def test_each_mouse_has_its_own_marker_in_the_cohort_color(self):
+        from matplotlib import colors
+
+        fig = self._figure()
+
+        ax = fig.subfigs[0].axes[0]
+        markers = [c.get_paths()[0].vertices.tobytes() for c in ax.collections]
+        assert len(markers) == 2 and markers[0] != markers[1]
+        assert {colors.to_hex(c.get_facecolor()[0]) for c in ax.collections} \
+            == {self.COLOR}
         plt.close(fig)
 
 

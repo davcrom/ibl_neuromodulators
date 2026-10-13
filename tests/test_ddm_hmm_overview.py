@@ -743,7 +743,7 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
                         lambda title, *args: titles.append(title))
     population = []
     monkeypatch.setattr(ddm, 'plot_state_encoding_population',
-                        lambda table, *args: population.append(table))
+                        lambda table, title, *args: population.append((table, title)))
     saved = []
     monkeypatch.setattr(ddm, '_save', lambda fig, name, **kwargs: saved.append(name))
 
@@ -751,11 +751,13 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
 
     assert [name for name in saved if name.endswith('_neural')] == ['M1_neural']
     assert titles == ['M1 SNc-DA']
-    # Only the measured mouse enters the population figure, with its states'
-    # parameters attached.
-    assert saved[-1] == 'state_encoding_population'
-    assert set(population[0]['mouse']) == {'M1'}
-    assert set(population[0]['k']) == {3.0, 4.0}
+    # One population figure per cohort; only the measured mouse enters it,
+    # with its states' parameters attached.
+    assert saved[-1] == 'state_encoding_SNc-DA'
+    table, title = population[0]
+    assert len(population) == 1 and title == 'SNc-DA'
+    assert set(table['mouse']) == {'M1'}
+    assert set(table['k']) == {3.0, 4.0}
 
 
 def test_state_colors_place_every_mouse_on_one_shared_scale():

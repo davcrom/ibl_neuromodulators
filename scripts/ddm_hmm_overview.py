@@ -28,10 +28,11 @@ It writes a second figure per mouse, ``figures/ddm-hmm/{subject}_neural.svg``,
    component of the pooled DDM parameters rather than by their within-mouse
    order, so one mouse's panel can be read against another's.
 
-An across-mouse neural figure, ``state_encoding_population.svg``, plots each
-(mouse, target-NM, DDM state)'s session-averaged mean response, side
-difference and contrast difference against the state's ``k`` (drift rate at
-100 % contrast) and ``a0`` (bias), one row per window, colored by target-NM.
+An across-mouse neural figure per target-NM cohort,
+``state_encoding_{target_NM}.svg``, plots each (mouse, DDM state)'s
+session-averaged mean response, side difference and contrast difference
+against the state's ``k`` in one block and ``a0`` in another, one row per
+window, one marker per mouse.
 
 It also writes one across-mouse figure, ``ddm_param_scatter.svg``: a 3D scatter
 of every mouse's per-state ``B``, ``k`` and ``a0``, one point per (mouse, DDM
@@ -108,10 +109,8 @@ MIN_OUTCOME_TRIALS = 5
 POPULATION_QUANTITIES = {'magnitude': 'mean response',
                          'side': 'contra − ipsi stimulus (SD)',
                          'contrast': '100 % − 6.25 % contrast (SD)'}
-# The DDM parameters the population figure plots against. At full contrast
-# the drift rate k·c^α is k itself.
-POPULATION_PARAMS = {'k': 'k (drift rate at 100 % contrast)',
-                     'a0': 'a₀ (bias)'}
+# The DDM parameters the population figure plots against, one block each.
+POPULATION_PARAMS = {'k': 'k', 'a0': 'a₀'}
 # Half-window in trials of the posterior kernels, and their ridge penalty.
 # Narrower than SWITCH_WINDOW: the median state run is ~2 trials, so the
 # outer lags of a wider kernel sit in neighbouring states.
@@ -701,14 +700,16 @@ def main(one=None, show: bool = False) -> None:
                                        params[params['mouse'] == subject]))
         print(f"  {subject}: {len(sessions)} measured sessions")
 
-    if encoding:
+    cohorts = (pd.concat(encoding, ignore_index=True).groupby('target_NM')
+               if encoding else [])
+    for target_nm, cohort in cohorts:
         _save(plot_state_encoding_population(
-                  pd.concat(encoding, ignore_index=True), MEASURE_LABELS,
-                  POPULATION_QUANTITIES, POPULATION_PARAMS, TARGETNM_COLORS),
-              'state_encoding_population')
+                  cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
+                  POPULATION_PARAMS, TARGETNM_COLORS[target_nm]),
+              f'state_encoding_{target_nm}')
 
-    print(f"Wrote {len(by_subject) + len(measured_by_subject) + 2} figures "
-          f"to {DDM_HMM_FIGURES_DIR}")
+    n_figures = len(by_subject) + len(measured_by_subject) + len(cohorts) + 1
+    print(f"Wrote {n_figures} figures to {DDM_HMM_FIGURES_DIR}")
     if show:
         print("Close the parameter-scatter window to finish.")
         plt.show()
