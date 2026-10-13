@@ -62,7 +62,7 @@ from iblnm.analysis import (
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.task import fit_psychometric
+from iblnm.task import add_relative_contrast, fit_psychometric
 from iblnm.vis import (
     plot_state_behavior, plot_state_neural, plot_state_param_scatter,
 )
@@ -94,7 +94,7 @@ KERNEL_ALPHA = 1.0
 PARAM_COMPONENT_CMAP = plt.cm.viridis
 # What one measured row is, before the three measures are pivoted apart: one
 # fiber's response on one trial.
-MEASURE_KEYS = ['trial', 'target_NM', 'brain_region']
+MEASURE_KEYS = ['trial', 'target_NM', 'brain_region', 'hemisphere']
 
 
 def load_session_states(ps: PhotometrySession, k: int) -> dict:
@@ -156,8 +156,11 @@ def load_session_measures(ps: PhotometrySession, k: int) -> dict:
     -------
     dict
         ``{'trials': DataFrame, 'attrs': dict}``: the joined per-trial frame,
-        one row per fiber x trial and carrying ``brain_region`` and
-        ``target_NM``, and the fit's run summary and parameters.
+        one row per fiber x trial and carrying ``brain_region``,
+        ``hemisphere``, ``target_NM`` and the stimulus ``side`` relative to
+        that fiber (``'contra'``/``'ipsi'``, from
+        :func:`iblnm.task.add_relative_contrast`), and the fit's run summary
+        and parameters.
 
     Raises
     ------
@@ -192,7 +195,7 @@ def load_session_measures(ps: PhotometrySession, k: int) -> dict:
         raise ValueError(
             f"no measured trial for eid {ps.eid}: the session has no recording "
             f"the response cut holds, or none of the fit's trials")
-    return {'trials': frame, 'attrs': fit['attrs']}
+    return {'trials': add_relative_contrast(frame), 'attrs': fit['attrs']}
 
 
 def behavioral_frame(

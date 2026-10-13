@@ -354,12 +354,46 @@ class _MeasureSession(_FitSession):
         return self._magnitudes[events[0], window]
 
 
-def _magnitude_frame(trials, response, region='VTA'):
+def _side_trials(trials):
+    """Stored trials carrying the stimulus columns the side coding reads."""
+    return pd.DataFrame({'trial': trials, 'stim_side': 'right',
+                         'signed_contrast': 25.0})
+
+
+def _magnitude_frame(trials, response, region='VTA', hemisphere='l'):
     """One event's magnitudes: one row per trial of one recording."""
     return pd.DataFrame({
         'trial': trials, 'target_NM': 'VTA-DA', 'brain_region': region,
-        'event': 'x', 'response': response, 'masked_fraction': 0.0,
+        'hemisphere': hemisphere, 'event': 'x', 'response': response,
+        'masked_fraction': 0.0,
     })
+
+
+def test_load_session_measures_codes_stimulus_side_relative_to_the_fiber():
+    """``side`` is contra/ipsi to each fiber's hemisphere, per recording row.
+
+    Trial 0 shows a right stimulus, trial 1 a left one. For the left fiber the
+    right stimulus is contralateral; for the right fiber it is ipsilateral.
+    """
+    trials = pd.DataFrame({'trial': [0, 1], 'stim_side': ['right', 'left'],
+                           'signed_contrast': [25.0, -25.0]})
+    fit_trials = pd.DataFrame({'trial': [0, 1], 'viterbi_state': [1, 2]})
+    entries = {measure: ddm.RESPONSES[measure] for measure in ddm.MEASURE_LABELS}
+    magnitudes = {
+        (entry['event'], entry['window']): pd.concat(
+            [_magnitude_frame([0, 1], [1.0, 2.0], region='VTA', hemisphere='l'),
+             _magnitude_frame([0, 1], [3.0, 4.0], region='SNc', hemisphere='r')],
+            ignore_index=True)
+        for entry in entries.values()
+    }
+    ps = _MeasureSession(trials, {4: {'trials': fit_trials, 'attrs': {}}},
+                         magnitudes)
+
+    frame = ddm.load_session_measures(ps, k=4)['trials'].sort_values(
+        ['brain_region', 'trial'])
+
+    assert list(frame['brain_region']) == ['SNc', 'SNc', 'VTA', 'VTA']
+    assert list(frame['side']) == ['ipsi', 'contra', 'contra', 'ipsi']
 
 
 def test_load_session_measures_puts_one_column_per_measure_on_the_trials():
@@ -369,7 +403,7 @@ def test_load_session_measures_puts_one_column_per_measure_on_the_trials():
     trials 1 and 2 — and the magnitudes arrive in a different row order than
     the trials, so only a join on ``trial`` puts each value on its own trial.
     """
-    trials = pd.DataFrame({'trial': [0, 1, 2], 'choice': [1, -1, 1]})
+    trials = _side_trials([0, 1, 2]).assign(choice=[1, -1, 1])
     fit_trials = pd.DataFrame({'trial': [0, 1, 2], 'viterbi_state': [1, 2, 1]})
     entries = {measure: ddm.RESPONSES[measure] for measure in ddm.MEASURE_LABELS}
     magnitudes = {
@@ -392,7 +426,7 @@ def test_load_session_measures_puts_one_column_per_measure_on_the_trials():
 
 def test_load_session_measures_keeps_one_row_per_recording_and_trial():
     """A two-fiber session contributes both fibers' measures, not one merged row."""
-    trials = pd.DataFrame({'trial': [0, 1]})
+    trials = _side_trials([0, 1])
     fit_trials = pd.DataFrame({'trial': [0, 1], 'viterbi_state': [1, 2]})
     entries = {measure: ddm.RESPONSES[measure] for measure in ddm.MEASURE_LABELS}
     magnitudes = {
@@ -419,7 +453,7 @@ def test_load_session_measures_measure_wins_a_name_shared_with_the_fit():
     measure; pandas would suffix both to ``stimulus_x``/``stimulus_y`` and the
     per-mouse figure would find neither.
     """
-    trials = pd.DataFrame({'trial': [0, 1]})
+    trials = _side_trials([0, 1])
     fit_trials = pd.DataFrame({'trial': [0, 1], 'map_state': [1, 2],
                                'stimulus': [-1, 1]})
     entries = {measure: ddm.RESPONSES[measure] for measure in ddm.MEASURE_LABELS}
