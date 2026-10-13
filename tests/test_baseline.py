@@ -1,5 +1,6 @@
 """Tests for scripts/baseline.py, the causal-model fitting pass."""
 import numpy as np
+import pandas as pd
 import pytest
 
 from iblnm.config import CAUSAL_OUTCOMES
@@ -117,6 +118,43 @@ class TestFitSession:
 
         joint = rows[rows['model'] == 'joint']
         assert (joint['n_trials'] == expected).all()
+
+
+def _causal_fits(seed=0):
+    """A per-recording causal table: two targets, two outcomes, the four
+    labels, three mice of two recordings each, nulls drawn at random."""
+    rng = np.random.default_rng(seed)
+    labels = [('baseline', 'baseline'), ('baseline', 'baseline:C(contrast)'),
+              ('joint', 'baseline'), ('joint', 'stimulus_slope')]
+    return pd.DataFrame([
+        {'eid': f'{target}-e{i}', 'subject': f'{target}-m{i % 3}',
+         'target_NM': target, 'brain_region': target.split('-')[0],
+         'outcome': outcome, 'model': model, 'predictor': predictor,
+         'delta_r2': rng.uniform(0, 0.02),
+         'likelihood_ratio': rng.chisquare(1),
+         'null': rng.chisquare(1, size=10), 'n_donors': 10}
+        for target in ('VTA-DA', 'DR-5HT') for i in range(6)
+        for outcome in ('accuracy', 'log_reaction_time')
+        for model, predictor in labels])
+
+
+class TestTargetTable:
+
+    def test_one_row_per_cell_corrected_within_target_and_outcome(self):
+        from iblnm.analysis import add_fdr_qvalues
+        from scripts.baseline import target_table
+
+        table = target_table(_causal_fits())
+
+        cells = ['target_NM', 'outcome', 'model', 'predictor']
+        assert len(table) == 2 * 2 * 4
+        assert not table.duplicated(cells).any()
+        families = table.groupby(['target_NM', 'outcome'])
+        assert (families.size() == 4).all()
+        for _, family in families:
+            alone = add_fdr_qvalues(family.drop(columns='q_value'))
+            assert family['q_value'].to_numpy() == pytest.approx(
+                alone['q_value'].to_numpy())
 
 
 class TestParseArgs:

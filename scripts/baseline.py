@@ -24,13 +24,15 @@ import numpy as np
 import pandas as pd
 
 from iblnm import analysis, task
+from iblnm.analysis import add_fdr_qvalues
 from iblnm.config import (CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
                           CAUSAL_STIMULUS_WINDOW, MIN_TRIALS_PERSESSION,
-                          OLS_PERSESSION_COLUMNS, PERSESSION_PVAL_SEED,
-                          RESPONSES, RESULTS_DIR, SESSIONS_FPATH,
-                          SESSIONS_H5_DIR, STIM_ONSET_EVENT, zscore)
+                          OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
+                          PERSESSION_PVAL_SEED, RESPONSES, RESULTS_DIR,
+                          SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT,
+                          zscore)
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
-                        response_column)
+                        assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
 
 from iblphotometry import processing
@@ -294,6 +296,40 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
                 donor_scope='same_target', rng=rng))
     return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame(
         columns=CAUSAL_PERSESSION_COLUMNS)
+
+
+# One per-target cell: a target's recordings of one outcome under one model's
+# label. Corrected within target x outcome, the four labels one figure shows.
+CAUSAL_CELL_KEYS = ['target_NM', 'outcome', 'model', 'predictor']
+CAUSAL_FDR_GROUP_COLS = ('target_NM', 'outcome')
+
+
+def target_table(fits: pd.DataFrame) -> pd.DataFrame:
+    """Pool the per-recording fits into one swap test per target cell.
+
+    The response models' assembler (:func:`iblnm.data.assemble_pvalue_table`)
+    over ``CAUSAL_CELL_KEYS``, its ``delta_r2`` the deviance explained for the
+    logistic outcomes, then Benjamini-Hochberg q-values within each
+    ``CAUSAL_FDR_GROUP_COLS`` family. ``term_class`` is 'interaction' for the
+    ``baseline:contrast`` label and 'main' otherwise.
+
+    Parameters
+    ----------
+    fits : pandas.DataFrame
+        ``CAUSAL_PERSESSION_COLUMNS`` rows, any number of outcomes.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per target x outcome x model x label.
+    """
+    return add_fdr_qvalues(
+        assemble_pvalue_table(
+            fits, cell_keys=CAUSAL_CELL_KEYS,
+            term_class=lambda label: 'interaction' if ':' in label else 'main',
+            n_bootstrap=PERSESSION_N_RESAMPLES,
+            random_state=PERSESSION_PVAL_SEED),
+        group_cols=CAUSAL_FDR_GROUP_COLS)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
