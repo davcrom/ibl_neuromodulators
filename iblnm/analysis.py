@@ -4058,8 +4058,9 @@ def normalized_outcome_difference(
     cell = measured.groupby(group_cols)[value].std(ddof=1)
     keep = (per_outcome['size'].reindex(columns=[positive, negative])
             >= min_trials).all(axis=1)
-    difference = (per_outcome['mean'][positive]
-                  - per_outcome['mean'][negative]) / cell
+    # Reindexed so an outcome no row carries is NaN rather than a KeyError.
+    means = per_outcome['mean'].reindex(columns=[positive, negative])
+    difference = (means[positive] - means[negative]) / cell
     return (difference[keep].dropna().rename(value)
             .reset_index())
 

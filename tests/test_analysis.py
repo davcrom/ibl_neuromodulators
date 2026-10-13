@@ -4415,6 +4415,17 @@ class TestNormalizedOutcomeDifference:
             short, 'value', ['eid', 'state'], 'feedbackType', 1, -1,
             min_trials=5)) == 0
 
+    def test_outcome_absent_from_the_whole_frame_yields_no_rows(self):
+        # No incorrect trial anywhere: every cell is absent, not a KeyError.
+        frame = self._cell('e1', 1, [2.0] * 5, [])
+
+        out = normalized_outcome_difference(
+            frame, 'value', ['eid', 'state'], 'feedbackType', 1, -1,
+            min_trials=5)
+
+        assert list(out.columns) == ['eid', 'state', 'value']
+        assert len(out) == 0
+
 
 class TestAddFdrQvalues:
     def test_ungrouped_matches_multipletests(self):
