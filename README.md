@@ -220,7 +220,7 @@ reaches `min_sessions` sessions. Grouping only labels the sessions —
 | Script | Purpose |
 |---|---|
 | `responses.py` | Trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run |
-| `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one `--outcome` per run (see "The causal models") |
+| `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The causal models") |
 | `task_encoding.py` | Per-session GLM encoding decomposed via PCA/ICA, per-cohort CCA |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
@@ -1007,11 +1007,11 @@ unchanged where they can: the drop-one tables, the per-recording fit
 pooling, interval and correction of "Significance grains".
 
 ```bash
-python scripts/baseline.py --outcome choice --reprocess  # fit, save, plot
-python scripts/baseline.py --outcome choice              # re-plot from saved fits
+python scripts/baseline.py choice --reprocess  # fit, save, plot
+python scripts/baseline.py choice              # re-plot from saved fits
 ```
 
-Each run fits one `--outcome`, a `config.CAUSAL_OUTCOMES` key, so the four can
+Each run fits one outcome, a `config.CAUSAL_OUTCOMES` key, so the four can
 run as separate processes. The group is built and filtered as in
 `scripts/responses.py`: biased and ephys sessions, deduplicated.
 

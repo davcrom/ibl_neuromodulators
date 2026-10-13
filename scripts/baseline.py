@@ -1,7 +1,7 @@
 """Causal models of behavior on pre- and early post-stimulus activity.
 
 Asks whether a recording's activity predicts behavior on the same trial beyond
-what the task sets: each --outcome is regressed, per recording, on the
+what the task sets: each outcome is regressed, per recording, on the
 pre-stimulus ``baseline`` and the early ``stimulus_slope`` with the contrast,
 the block side and the quiescence period held as controls. Two models per
 outcome, ``config.CAUSAL_DROPPED_TERMS``: ``baseline`` on every selected trial,
@@ -9,14 +9,14 @@ and ``joint`` on the trials with no movement inside the slope's window. Each
 label is scored against a cross-session swap null drawn from other mice
 recording the same target.
 
-Each --outcome is one independent analysis, written to its own file,
+Each outcome is one independent analysis, written to its own file,
 ``results/baseline/causal_persession_{outcome}.parquet``, so outcomes run as
 separate processes in parallel without contending for one file. Its rows carry
 an ``outcome`` column, so the four files concatenate into one table.
 
 Usage:
-    python scripts/baseline.py --outcome choice              # read saved fits
-    python scripts/baseline.py --outcome choice --reprocess  # refit, then save
+    python scripts/baseline.py choice              # read saved fits
+    python scripts/baseline.py choice --reprocess  # refit, then save
 """
 import argparse
 from pathlib import Path
@@ -498,8 +498,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--outcome', choices=list(CAUSAL_OUTCOMES),
-                        required=True,
+    parser.add_argument('outcome', choices=list(CAUSAL_OUTCOMES),
                         help='the behavioral outcome to model, a '
                              'config.CAUSAL_OUTCOMES key')
     parser.add_argument('--reprocess', action='store_true',
@@ -610,7 +609,7 @@ if __name__ == '__main__':
         print(f"Saved per-recording fits to {fits_path(args.outcome)}")
     elif not fits_path(args.outcome).exists():
         print(f"Error: {fits_path(args.outcome)} not found. Run `python "
-              f"scripts/baseline.py --outcome {args.outcome} --reprocess` "
+              f"scripts/baseline.py {args.outcome} --reprocess` "
               "first.")
         raise SystemExit(1)
 

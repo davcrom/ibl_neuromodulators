@@ -362,7 +362,12 @@ class TestParseArgs:
     @pytest.mark.parametrize('outcome', list(CAUSAL_OUTCOMES))
     def test_each_outcome_is_accepted(self, outcome):
         from scripts.baseline import parse_args
-        assert parse_args(['--outcome', outcome]).outcome == outcome
+        assert parse_args([outcome]).outcome == outcome
+
+    def test_outcome_is_required(self):
+        from scripts.baseline import parse_args
+        with pytest.raises(SystemExit):
+            parse_args([])
 
     def test_model_is_rejected(self):
         from scripts.baseline import parse_args
@@ -371,5 +376,5 @@ class TestParseArgs:
 
     def test_reprocess_is_off_unless_named(self):
         from scripts.baseline import parse_args
-        assert not parse_args(['--outcome', 'choice']).reprocess
-        assert parse_args(['--outcome', 'choice', '--reprocess']).reprocess
+        assert not parse_args(['choice']).reprocess
+        assert parse_args(['choice', '--reprocess']).reprocess
