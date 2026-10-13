@@ -3104,15 +3104,15 @@ class TestStateNeural:
                                 kernel_window=self.KERNEL_WINDOW)
 
         axes = np.array(fig.axes).reshape(3, len(self.CONTRAST_LABELS) + 2)
-        # Rows are the measures; columns are trace, one violin panel per
-        # contrast, kernel.
+        # Rows are the measures; columns are trace, kernel, one violin panel
+        # per contrast.
         for row, label in zip(axes, self.MEASURE_LABELS.values()):
             assert [ax.get_ylabel() for ax in row] == [
-                f'Δ {label}', label, label, label, f'{label} weight']
-        assert [ax.get_title() for ax in axes[0, 1:4]] == list(
-            self.CONTRAST_LABELS.values())
+                f'Δ {label}', f'{label} weight', label, label, label]
+        assert [ax.get_title() for ax in axes[0, 1:]] == [
+            'posterior kernel', *self.CONTRAST_LABELS.values()]
         # Each violin column draws its own contrast: the medians scale 1, 2, 3.
-        for ax, scale in zip(axes[1, 1:4], (1, 2, 3)):
+        for ax, scale in zip(axes[1, 2:], (1, 2, 3)):
             bodies = [c for c in ax.collections if isinstance(c, PolyCollection)]
             assert len(bodies) == 2  # one per state present
             dots = np.concatenate([c.get_offsets()[:, 1] for c in ax.collections
@@ -3131,7 +3131,7 @@ class TestStateNeural:
                                 window=5,
                                 kernel_window=self.KERNEL_WINDOW)
 
-        ax = fig.axes[4]
+        ax = fig.axes[1]
         kernels = [ln for ln in ax.lines if len(ln.get_ydata()) > 2]
         assert len(kernels) == 2  # K states
         # The kernel column spans its own window, not the lag traces'.

@@ -4150,10 +4150,10 @@ def plot_state_neural(
     """One mouse's DDM-HMM neural figure, one row per measure.
 
     One row per ``measure_labels`` entry. Columns: the measure's change around
-    entry into each state (one line per entered state); one column per
+    entry into each state (one line per entered state); the measure's ridge
+    kernel on the state posteriors (one line per state); and one column per
     ``contrast_labels`` entry, the per-session difference between that
-    contrast's two trial levels in the measure (one violin per state); and the
-    measure's ridge kernel on the state posteriors (one line per state). States
+    contrast's two trial levels in the measure (one violin per state). States
     are colored by position within the mouse, which carries no meaning across
     mice.
 
@@ -4189,7 +4189,7 @@ def plot_state_neural(
     Returns
     -------
     matplotlib.figure.Figure
-        Axes row-major: (trace, one violin panel per contrast, kernel) per
+        Axes row-major: (trace, kernel, one violin panel per contrast) per
         measure.
     """
     traces, differences, kernels = (panels['traces'], panels['differences'],
@@ -4200,7 +4200,7 @@ def plot_state_neural(
                                       len(measure_labels) * ROW_HEIGHT),
                              layout='constrained')
     for (measure, label), row in zip(measure_labels.items(), axes):
-        ax_trace, *ax_violins, ax_kernel = row
+        ax_trace, ax_kernel, *ax_violins = row
         stats = traces.get(measure)
         if stats is None:
             ax_trace.axis('off')
@@ -4219,9 +4219,9 @@ def plot_state_neural(
                        line_labels=_state_line_labels(kernel['mean'].shape[1]))
     if next(iter(measure_labels)) in traces:
         axes[0, 0].legend(fontsize=6, frameon=False)
-    for ax, contrast_title in zip(axes[0, 1:], contrast_labels.values()):
+    axes[0, 1].set_title('posterior kernel', fontsize=9)
+    for ax, contrast_title in zip(axes[0, 2:], contrast_labels.values()):
         ax.set_title(contrast_title, fontsize=9)
-    axes[0, -1].set_title('posterior kernel', fontsize=9)
     fig.suptitle(title)
     return fig
 

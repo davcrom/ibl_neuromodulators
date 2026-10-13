@@ -15,15 +15,15 @@ It writes a second figure per mouse, ``figures/ddm-hmm/neural/{subject}.svg``,
 3x5, one row per ``config.RESPONSES`` window (baseline, stimulus, feedback):
 
 1. The measure's change around entry into each state, one line per state.
-2-4. Per-state violins of each session's difference in that measure between
+2. The measure's ridge kernel on the state posteriors at lags
+   ``-KERNEL_WINDOW … +KERNEL_WINDOW``, one line per state, shaded with the
+   weight's standard error. The other panels read against an assigned state;
+   this one regresses on the posteriors themselves, so it stands whether or
+   not a trial's state is crisp.
+3-5. Per-state violins of each session's difference in that measure between
    two levels of a trial variable (``STATE_CONTRASTS``: correct − incorrect,
    contralateral − ipsilateral stimulus, 100 % − 6.25 % contrast), in units of
    the session's own spread over those two levels' trials.
-5. The measure's ridge kernel on the state posteriors at lags
-   ``-KERNEL_WINDOW … +KERNEL_WINDOW``, one line per state, shaded with the
-   weight's standard error. The panels before it read against an assigned
-   state; this one regresses on the posteriors themselves, so it stands
-   whether or not a trial's state is crisp.
 
 Two across-mouse neural figures per target-NM cohort plot each (mouse, DDM
 state)'s session-averaged mean response, outcome difference, side difference
