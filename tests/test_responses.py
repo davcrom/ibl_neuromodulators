@@ -332,7 +332,7 @@ class _LinkSession:
         raise AttributeError(name)
 
     def wheel_speed_around_events(self, velocity, event='stimOnTrigger_times',
-                                  span=(0.05, 0.4), fs=1000):
+                                  span=(0.0, 0.4), fs=1000):
         """A wheel velocity of ``velocity`` over ``span`` s after each trial's
         ``event`` and 0 elsewhere, so any window inside ``span`` averages to
         its magnitude."""

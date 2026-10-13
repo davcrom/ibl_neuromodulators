@@ -10,7 +10,7 @@ import pytest
 # Every analysis script, mapped to the arguments it cannot run without, so
 # `parse_args` can be exercised on a parsable command line.
 ANALYSIS_SCRIPTS = {
-    'baseline': ['--model', 'performance'],
+    'baseline': ['--outcome', 'choice'],
     'collect_trials': [],
     'ddm_hmm_overview': [],
     'encoding': ['some-eid', 'SNc'],
