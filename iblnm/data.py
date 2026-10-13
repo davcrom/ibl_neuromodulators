@@ -1951,7 +1951,7 @@ class PhotometrySession(PhotometrySessionLoader):
         self._trial_mask = keep
         # Only the criteria in force, so the record reads as what was applied
         # rather than as the signature. It is what `fit_region_responses`
-        # checks its response column against.
+        # checks its dependent column against.
         self._trial_filters = {name: value for name, value in criteria.items()
                                if value is not False}
         return None
@@ -3712,8 +3712,9 @@ class PhotometrySession(PhotometrySessionLoader):
         The measurement frame is one row per fiber x event x trial and the
         trials table one row per trial, so this is the shape a magnitude has to
         take to join the two — the payload
-        :meth:`add_trial_columns` puts on the trials table, and the dependent
-        variable :meth:`fit_region_responses` models. Read off the stored frame
+        :meth:`add_trial_columns` puts on the trials table, where
+        :meth:`fit_responses` names it as the dependent variable
+        :meth:`fit_region_responses` models. Read off the stored frame
         rather than the masked property: the join is what the mask is computed
         from.
 
@@ -3932,16 +3933,20 @@ class PhotometrySession(PhotometrySessionLoader):
         admits = _SESSION_DONOR_SCOPES[donor_scope]
         return [donor.frame for donor in donors.values() if admits(self, donor)]
 
-    def fit_region_responses(self, region: str, event: str,
-                             dropped_terms: dict[str, tuple[str, list[str]]],
-                             donors: dict[str, DonorFrame],
-                             response_col: str = 'response',
-                             donor_scope: str = 'exclude_subject',
-                             rng: np.random.Generator | None = None,
-                             min_trials: int = MIN_TRIALS_PERSESSION,
-                             max_trials: int = MAX_TRIALS_PERSESSION,
-                             ) -> pd.DataFrame:
-        """Fit one fiber x event on the rows the trial mask currently selects.
+    def fit_region_responses(
+        self, region: str, dependent: str, identity: dict[str, str],
+        dropped_terms: dict[str, tuple[str, list[str]]],
+        donors: dict[str | tuple[str, str], DonorFrame],
+        engine: type[analysis.SubstitutableModel] = analysis.SubstitutableOLS,
+        swapped: list[str] | None = None,
+        columns: list[str] = OLS_PERSESSION_COLUMNS,
+        response_col: str = 'response',
+        donor_scope: str = 'exclude_subject',
+        rng: np.random.Generator | None = None,
+        min_trials: int = MIN_TRIALS_PERSESSION,
+        max_trials: int = MAX_TRIALS_PERSESSION,
+    ) -> pd.DataFrame:
+        """Fit one fiber's model of one trial column on the rows the mask selects.
 
         The whole drop-one result for one cell: each label's reduced model
         differenced off that label's own reference
@@ -3950,35 +3955,55 @@ class PhotometrySession(PhotometrySessionLoader):
         swap null of each label's likelihood ratio
         (:func:`iblnm.analysis.permutation_null_likelihood_ratio`). A model is
         identified by its formula, and each distinct one is fitted once
-        however many labels name it.
+        however many labels name it. What is modelled is the caller's: the
+        dependent column, the model family and the swapped columns are all
+        arguments — a fiber's response magnitudes under OLS for the encoding
+        models, a behavioral outcome under the Firth logistic engine for the
+        causal ones.
 
         The frame it fits is ``self.trials`` coded — this fiber's
         hemisphere-relative ``side`` and ``choice_side``
         (:func:`iblnm.task.add_relative_contrast`), then
-        :meth:`code_predictors` — with this cell's magnitudes joined on as the
-        dependent variable, and cut to its first ``max_trials`` rows. The view
-        is in trial order, so the fitted rows are the earliest the mask
-        selects, and every other exclusion is one the mask already made. The
-        swap null is fitted on those same rows, from the admitted donors
-        holding at least that many.
+        :meth:`code_predictors` — with the ``dependent`` column copied in as
+        ``response_col``, and cut to its first ``max_trials`` rows. The view is
+        in trial order, so the fitted rows are the earliest the mask selects,
+        and every other exclusion is one the mask already made. The swap null
+        is fitted on those same rows, from the admitted donors holding at
+        least that many.
 
         Parameters
         ----------
-        region, event : str
-            The fiber and the event this cell measures, keying both
-            ``self._response_magnitudes`` and the trials-table column
-            :func:`response_column` names.
+        region : str
+            The fiber this cell belongs to, whose hemisphere codes the frame
+            and whose ``target_NM`` entry tags the rows.
+        dependent : str
+            The trials-table column modelled, joined on by the caller
+            (:meth:`add_trial_columns`) — :func:`response_column` for a
+            fiber's response magnitudes.
+        identity : dict[str, str]
+            Columns tagging every row beside the recording's own, naming the
+            cell within the recording: ``{'event': ...}`` for the response
+            models.
         dropped_terms : dict[str, tuple[str, list[str]]]
             Drop-one label → (reference formula, `{response}` unfilled, and
             the terms reduced out of it) (`config.RESPONSE_DROPPED_TERMS`).
             One row of the result per label;
             :func:`iblnm.analysis.dropone_formulas` renders each label's pair.
-        donors : dict[str, DonorFrame]
-            Every prepared donor of the pass, keyed by eid, this session's own
-            included; ``donor_scope`` excludes it (:meth:`select_donors`). An
-            empty mapping fits without scoring.
+        donors : dict[str or tuple[str, str], DonorFrame]
+            Every prepared donor of the pass, keyed by eid or by (eid, region)
+            (:meth:`PhotometrySessionGroup.collect_donor_frames`), this
+            session's own included; ``donor_scope`` excludes it
+            (:meth:`select_donors`). An empty mapping fits without scoring.
+        engine : type[iblnm.analysis.SubstitutableModel]
+            The model family fitted and refitted for the null.
+        swapped : list[str] or None
+            Columns the donor supplies; ``None`` swaps every token of each
+            label's terms.
+        columns : list[str]
+            The result's columns, in order: the fit's, the recording's
+            identity and ``identity``'s keys.
         response_col : str
-            Name the magnitudes are modelled under, substituted into each
+            Name the dependent column is modelled under, substituted into each
             formula. Not :func:`response_column`'s name, which carries the
             region and so is no valid formula term.
         donor_scope : {'exclude_subject', 'exclude_session', 'same_target'}
@@ -3997,43 +4022,42 @@ class PhotometrySession(PhotometrySessionLoader):
         Returns
         -------
         pandas.DataFrame
-            `config.OLS_PERSESSION_COLUMNS`, one row per ``dropped_terms``
-            label, tagged with this cell's identity. Empty when the design of any
-            model any label names is degenerate. Assigns nothing.
+            ``columns``, one row per ``dropped_terms`` label. Empty when the
+            design of any model any label names is degenerate. Assigns
+            nothing.
 
         Raises
         ------
         ValueError
-            The last :meth:`filter_trials` call did not require this cell's
-            response column present — nothing else stops one fiber's trials
-            being fitted under another fiber's label — or the mask selects
-            fewer than ``min_trials`` rows.
+            The last :meth:`filter_trials` call did not require ``dependent``
+            present — nothing else stops one fiber's trials being fitted under
+            another fiber's label — or the mask selects fewer than
+            ``min_trials`` rows.
         """
-        column = response_column(region, event)
-        if column not in (self._trial_filters.get('complete') or []):
+        if dependent not in (self._trial_filters.get('complete') or []):
             raise ValueError(
-                f"the trial mask does not require {column!r} present; "
+                f"the trial mask does not require {dependent!r} present; "
                 f"`filter_trials(complete=...)` recorded "
                 f"{self._trial_filters.get('complete')} (eid {self.eid})")
         trials = self.trials
         if len(trials) < min_trials:
             raise ValueError(
                 f"the trial mask selects {len(trials)} trials for "
-                f"{region} {event}, fewer than the {min_trials} required to "
-                f"fit (eid {self.eid})")
+                f"{region} {dependent}, fewer than the {min_trials} required "
+                f"to fit (eid {self.eid})")
 
         hemisphere = dict(zip(self.brain_region, self.hemisphere))[region]
-        frame = self.code_predictors(
-            task.add_relative_contrast(trials.assign(hemisphere=hemisphere)))
-        frame = frame.join(self.cell_magnitudes(region, event)
-                           .rename(response_col),
-                           on='trial').iloc[:max_trials]
+        frame = self.code_predictors(task.add_relative_contrast(
+            trials.assign(hemisphere=hemisphere,
+                          **{response_col: trials[dependent]})))
+        frame = frame.iloc[:max_trials]
 
         pairs = analysis.dropone_formulas(dropped_terms)
-        fits = {formula: self.fit_response_model(frame, formula, response_col)
+        fits = {formula: self.fit_response_model(frame, formula, response_col,
+                                                 engine)
                 for formula in dict.fromkeys(itertools.chain(*pairs.values()))}
         if any(fit is None for fit in fits.values()):
-            return pd.DataFrame(columns=OLS_PERSESSION_COLUMNS)
+            return pd.DataFrame(columns=columns)
 
         if rng is None:
             rng = np.random.default_rng(PERSESSION_PVAL_SEED)
@@ -4043,7 +4067,8 @@ class PhotometrySession(PhotometrySessionLoader):
                         for donor in self.select_donors(donors, donor_scope)
                         if len(donor) >= len(frame)]
         nulls = analysis.permutation_null_likelihood_ratio(
-            frame, donor_frames, pairs, response_col, rng=rng)
+            frame, donor_frames, pairs, response_col, rng=rng,
+            swapped=swapped, engine=engine)
         rows = _dropone_rows(
             {label: (fits[reference], fits[reduced])
              for label, (reference, reduced) in pairs.items()},
@@ -4052,8 +4077,8 @@ class PhotometrySession(PhotometrySessionLoader):
                 .assign(eid=self.eid, subject=self.subject,
                         target_NM=dict(zip(self.brain_region,
                                            self.target_NM))[region],
-                        brain_region=region, event=event)
-                [OLS_PERSESSION_COLUMNS])
+                        brain_region=region, **identity)
+                [columns])
 
     def fit_responses(self,
                       dropped_terms: dict[str, tuple[str, list[str]]],
@@ -4136,21 +4161,24 @@ class PhotometrySession(PhotometrySessionLoader):
             if len(self.trials) < MIN_TRIALS_PERSESSION:
                 continue
             fits.append(self.fit_region_responses(
-                region, event, dropped_terms, donors,
-                response_col=response_col, donor_scope=donor_scope, rng=rng))
+                region, response_column(region, event), {'event': event},
+                dropped_terms, donors, response_col=response_col,
+                donor_scope=donor_scope, rng=rng))
         return _concat_frames(fits, OLS_PERSESSION_COLUMNS)
 
     @staticmethod
-    def fit_response_model(df: pd.DataFrame, formula: str,
-                           response_col: str = 'response'):
-        """Fit one OLS response model on a prepared trial frame.
+    def fit_response_model(
+        df: pd.DataFrame, formula: str, response_col: str = 'response',
+        engine: type[analysis.SubstitutableModel] = analysis.SubstitutableOLS,
+    ):
+        """Fit one drop-one model on a prepared trial frame.
 
-        Thin, event/region-agnostic wrapper over
-        :class:`iblnm.analysis.SubstitutableOLS`: the ``{response}``
-        placeholder in ``formula`` is filled with ``response_col`` before
-        fitting, so the caller owns which magnitude column is the response.
-        Static because it reads nothing off the session — the group-level
-        drop-one calls it once per formula on a frame it already holds.
+        Thin, event/region-agnostic wrapper over a substitutable ``engine``:
+        the ``{response}`` placeholder in ``formula`` is filled with
+        ``response_col`` before fitting, so the caller owns which column is the
+        response. Static because it reads nothing off the session — the
+        group-level drop-one calls it once per formula on a frame it already
+        holds.
 
         The engine rather than ``analysis.fit_ols`` because the permutation
         null refits through it thousands of times per cell, and a test
@@ -4168,15 +4196,19 @@ class PhotometrySession(PhotometrySessionLoader):
             replaced by ``response_col``; passed through unchanged otherwise.
         response_col : str
             Name of the response column substituted into ``formula``.
+        engine : type[iblnm.analysis.SubstitutableModel]
+            The model family: :class:`iblnm.analysis.SubstitutableOLS` for a
+            continuous response, :class:`iblnm.analysis.SubstitutableLogit`
+            for a 0/1 one.
 
         Returns
         -------
-        iblnm.analysis.OLSResult or None
-            The fitted model (exposes ``.rsquared``, ``.df_model``,
+        iblnm.analysis.OLSResult or iblnm.analysis.LogitResult or None
+            The fitted model (exposes ``.rsquared``, ``.df_model``, ``.llf``,
             ``.params``, ``.bse``), or ``None`` if the design is degenerate.
         """
         formula = formula.format(response=response_col)
-        return analysis.SubstitutableOLS(formula, df).fit()
+        return engine(formula, df).fit()
 
     def delta_r_squared(self, fit, cv: int = None) -> pd.Series:
         """Leave-one-regressor-out drop in R² for each block of an encoding fit.

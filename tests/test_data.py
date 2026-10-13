@@ -7469,6 +7469,14 @@ def _session_for_cell_fit(region='VTA-r', event='stimOnTrigger_times',
     return ps
 
 
+def _cell(region='VTA-r', event='stimOnTrigger_times'):
+    """The leading `fit_region_responses` arguments naming one fiber x
+    event's response model: the fiber, its response column and the event that
+    tags the rows, as `fit_responses` passes them."""
+    from iblnm.data import response_column
+    return region, response_column(region, event), {'event': event}
+
+
 class TestFitRegionResponses:
     """One fiber x event fitted on the rows the trial mask selects."""
 
@@ -7481,7 +7489,7 @@ class TestFitRegionResponses:
         from iblnm.config import OLS_PERSESSION_COLUMNS
         ps = _session_for_cell_fit()
 
-        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), {})
 
         assert list(rows.columns) == OLS_PERSESSION_COLUMNS
@@ -7496,7 +7504,7 @@ class TestFitRegionResponses:
         with no complete-case drop of its own inside the fit."""
         ps = _session_for_cell_fit()
 
-        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), {})
 
         assert len(ps.trials) == 120
@@ -7513,7 +7521,7 @@ class TestFitRegionResponses:
         mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
 
         row = ps.fit_region_responses(
-            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            *_cell(), _dropped_terms(),
             {}).set_index('predictor').loc['contrast']
 
         assert len(ps.trials) == 1200
@@ -7528,8 +7536,7 @@ class TestFitRegionResponses:
         ps = _add_second_recording(_session_for_cell_fit())
 
         with pytest.raises(ValueError) as excinfo:
-            ps.fit_region_responses('DR-l', 'stimOnTrigger_times',
-                                    _dropped_terms(), {})
+            ps.fit_region_responses(*_cell('DR-l'), _dropped_terms(), {})
 
         assert 'response_DR-l_stimOnTrigger_times' in str(excinfo.value)
 
@@ -7537,7 +7544,7 @@ class TestFitRegionResponses:
         ps = _session_for_cell_fit(n_trials=20)
 
         with pytest.raises(ValueError) as excinfo:
-            ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+            ps.fit_region_responses(*_cell(),
                                     _dropped_terms(), {})
 
         assert '20' in str(excinfo.value)
@@ -7551,7 +7558,7 @@ class TestFitRegionResponses:
 
         rows = {
             hemisphere: ps.fit_region_responses(
-                'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+                *_cell(), _dropped_terms(),
                 {}).set_index('predictor')
             for hemisphere, ps in (('r', right), ('l', left))
         }
@@ -7566,7 +7573,7 @@ class TestFitRegionResponses:
         donors = _donor_pool_for(
             _donorless_session(eid='donor-eid', subject='mouse2', seed=1))
 
-        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), donors)
 
         assert (rows['n_donors'] == 1).all()
@@ -7582,7 +7589,7 @@ class TestFitRegionResponses:
             _donorless_session(eid='short-eid', subject='mouse3', seed=2,
                                n_trials=80))
 
-        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), donors)
 
         assert (rows['n_donors'] == 1).all()
@@ -7595,7 +7602,7 @@ class TestFitRegionResponses:
             _donorless_session(eid='short-eid', subject='mouse2', seed=1,
                                n_trials=80))
 
-        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), donors)
 
         assert rows['delta_r2'].notna().all()
@@ -7622,7 +7629,7 @@ class TestFitRegionResponses:
             for donor in donors.values()]
 
         row = ps.fit_region_responses(
-            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            *_cell(), _dropped_terms(),
             donors).set_index('predictor').loc['contrast']
 
         assert row['null'] == pytest.approx(expected, rel=1e-4)
@@ -7637,7 +7644,7 @@ class TestFitRegionResponses:
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses(
-            'VTA-r', 'stimOnTrigger_times',
+            *_cell(),
             {'contrast': ('{response} ~ contrast + probabilityLeft',
                           ['contrast']),
              'contrast:side': (RESPONSE_MODEL_FORMULA, ['contrast:side'])},
@@ -7660,7 +7667,7 @@ class TestFitRegionResponses:
         reduced = fit_ols(mains.replace('contrast + ', ''), frame)
 
         row = ps.fit_region_responses(
-            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            *_cell(), _dropped_terms(),
             {}).set_index('predictor').loc['contrast']
 
         assert row['delta_r2'] == pytest.approx(
@@ -7686,7 +7693,7 @@ class TestFitRegionResponses:
         reduced = fit_ols(full.replace(' + contrast:reward', ''), frame)
 
         row = ps.fit_region_responses(
-            'VTA-r', 'stimOnTrigger_times', _dropped_terms(),
+            *_cell(), _dropped_terms(),
             {}).set_index('predictor').loc['contrast:reward']
 
         assert row['delta_r2'] == pytest.approx(
@@ -7703,7 +7710,7 @@ class TestFitRegionResponses:
         from iblnm.config import PERSESSION_REGRESSORS
         ps = _session_for_cell_fit()
 
-        rows = ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), {})
 
         mains = rows['predictor'].isin(PERSESSION_REGRESSORS)
@@ -7726,7 +7733,7 @@ class TestFitRegionResponses:
         }
 
         rows = ps.fit_region_responses(
-            'VTA-r', 'stimOnTrigger_times',
+            *_cell(),
             {label: (reference.replace('response', '{response}'), [label])
              for label, (reference, _) in pairs.items()},
             {}).set_index('predictor')
@@ -7747,16 +7754,54 @@ class TestFitRegionResponses:
         fitted = []
         real_fit = PhotometrySession.fit_response_model
 
-        def counting_fit(df, formula, response_col='response'):
+        def counting_fit(df, formula, *args):
             fitted.append(formula)
-            return real_fit(df, formula, response_col)
+            return real_fit(df, formula, *args)
 
         monkeypatch.setattr(PhotometrySession, 'fit_response_model',
                             staticmethod(counting_fit))
-        ps.fit_region_responses('VTA-r', 'stimOnTrigger_times',
+        ps.fit_region_responses(*_cell(),
                                 _dropped_terms(), {})
 
         assert len(fitted) == len(set(fitted)) == 14
+
+    def test_fit_region_responses_fits_any_dependent_with_the_named_engine(
+            self):
+        """A 0/1 behavioral outcome fitted by the Firth logistic engine, with
+        only ``baseline`` taken from two per-recording donors and the rows
+        tagged with the caller's identity in place of an event."""
+        from iblnm.analysis import SubstitutableLogit
+        from iblnm.config import OLS_PERSESSION_COLUMNS
+        from iblnm.data import DonorFrame
+        ps = _make_session_for_persession(eid='focal-eid', subject='mouse1')
+        rng = np.random.default_rng(7)
+        n_trials = len(ps.trials)
+        ps.add_trial_columns(pd.DataFrame(
+            {'accuracy': (ps.trials['feedbackType'] == 1).astype(float).values,
+             'baseline': rng.normal(size=n_trials)},
+            index=ps.trials['trial'].values))
+        ps.filter_trials(complete=['accuracy'])
+        donors = {
+            (eid, 'VTA-r'): DonorFrame(
+                eid, subject, ('VTA-DA',),
+                pd.DataFrame({'baseline': rng.normal(size=n_trials)}),
+                region='VTA-r')
+            for eid, subject in (('donor-a', 'mouse2'), ('donor-b', 'mouse3'))}
+        columns = [column for column in OLS_PERSESSION_COLUMNS
+                   if column != 'event'] + ['outcome', 'model']
+
+        rows = ps.fit_region_responses(
+            'VTA-r', 'accuracy', {'outcome': 'accuracy', 'model': 'baseline'},
+            {'baseline': ('{response} ~ C(contrast) + baseline',
+                          ['baseline'])},
+            donors, engine=SubstitutableLogit, swapped=['baseline'],
+            columns=columns)
+
+        assert list(rows.columns) == columns
+        row = rows.set_index('predictor').loc['baseline']
+        assert (row['outcome'], row['model']) == ('accuracy', 'baseline')
+        assert np.isfinite(row['likelihood_ratio'])
+        assert len(row['null']) == 2
 
 
 class TestFitResponses:
@@ -7818,7 +7863,7 @@ class TestModellingPass:
         a session the frames the fits and the permutation null see are the same
         objects — neither stage re-derives or re-reads what the preparation
         built."""
-        from iblnm import analysis
+        from iblnm.data import PhotometrySession
         from scripts.responses import prepare_donor
         group = _persession_group(
             tmp_path, [('eid-0', 'subj-0', 'VTA-r', 'r', 'VTA-DA'),
@@ -7826,22 +7871,23 @@ class TestModellingPass:
 
         opened, fitted, permuted = [], [], []
         real_h5_file = h5py.File
-        real_engine = analysis.SubstitutableOLS
+        real_fit = PhotometrySession.fit_response_model
 
         def open_spy(name, mode='r', *args, **kwargs):
             opened.append((str(name), mode))
             return real_h5_file(name, mode, *args, **kwargs)
 
-        def engine_spy(formula, df):
+        def fit_spy(df, *args):
             fitted.append(df)
-            return real_engine(formula, df)
+            return real_fit(df, *args)
 
         def null_spy(focal_df, donor_dfs, formulas, *args, **kwargs):
             permuted.append(focal_df)
             return {predictor: np.full(len(donor_dfs), 0.01)
                     for predictor in formulas}
 
-        monkeypatch.setattr('iblnm.analysis.SubstitutableOLS', engine_spy)
+        monkeypatch.setattr(PhotometrySession, 'fit_response_model',
+                            staticmethod(fit_spy))
         monkeypatch.setattr('iblnm.analysis.permutation_null_likelihood_ratio',
                             null_spy)
 
@@ -9009,7 +9055,7 @@ class TestFitResponsesPermutation:
         calls = []
 
         def fake_null(focal_df, donor_dfs, formulas,
-                      response_col='response', *, rng):
+                      response_col='response', *, rng, **_):
             calls.append((len(donor_dfs), tuple(formulas)))
             length = len(donor_dfs) if n_entries is None else n_entries
             return {predictor: np.full(length, delta)
@@ -9088,7 +9134,7 @@ class TestFitResponsesPermutation:
         draws = []
 
         def fake_null(focal_df, donor_dfs, formulas,
-                      response_col='response', *, rng):
+                      response_col='response', *, rng, **_):
             nulls = {predictor: rng.random(len(donor_dfs))
                      for predictor in formulas}
             draws.append(next(iter(nulls.values())))
