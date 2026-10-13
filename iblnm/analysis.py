@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import patsy
 from scipy.optimize import brentq
+from scipy.stats import rankdata, spearmanr
 from scipy.stats import sem as scipy_sem
 from tqdm import tqdm
 
@@ -905,6 +906,61 @@ def permutation_pvalue(observed: float, null, alternative: str = 'two-sided') ->
     if alternative == 'two-sided':
         return min(1.0, 2 * min(p_greater, p_less))
     raise ValueError(f"Unrecognized alternative: {alternative!r}")
+
+
+def grouped_permutation_spearman(
+    x, y, groups, n_permutations: int = 1000, seed: int = 0,
+) -> tuple[float, float]:
+    """Spearman correlation with a p-value from shuffling y within groups.
+
+    Points sharing a group are not independent (e.g. one mouse's DDM states),
+    so the null keeps each group's x values and permutes only which of that
+    group's y values they pair with.
+
+    Parameters
+    ----------
+    x, y : 1-D array-like
+        Paired values. Pairs where either is not finite are dropped, together
+        with their group label.
+    groups : 1-D array-like
+        Group label per pair; shuffles never move y across labels.
+    n_permutations : int
+        Number of within-group shuffles in the null.
+    seed : int
+        Seed for ``numpy.random.default_rng``, so the p-value is reproducible.
+
+    Returns
+    -------
+    rho, p : float
+        Spearman's rho and its two-sided add-one permutation p-value
+        (``permutation_pvalue``). Both NaN when fewer than 3 finite pairs
+        remain.
+    """
+    x, y, groups = np.asarray(x), np.asarray(y), np.asarray(groups)
+    finite = np.isfinite(x) & np.isfinite(y)
+    x, y, groups = x[finite], y[finite], groups[finite]
+    if len(x) < 3:
+        return np.nan, np.nan
+    rho = spearmanr(x, y).statistic
+    rng = np.random.default_rng(seed)
+    # Every row lists the positions sorted by group, ties broken at random, so
+    # each group occupies the same slots as in the fixed order: pairing slot
+    # for slot moves y only within its group.
+    fixed = np.argsort(groups, kind='stable')
+    shuffled = np.lexsort((
+        rng.random((n_permutations, len(groups))),
+        np.broadcast_to(groups, (n_permutations, len(groups))),
+    ))
+    x_ranks = rankdata(x)[fixed]
+    y_ranks = rankdata(y)[shuffled]
+    # Spearman's rho is Pearson's r on ranks; permuting y leaves its mean and
+    # norm unchanged, so only the cross product varies across draws.
+    x_centered = x_ranks - x_ranks.mean()
+    y_centered = y_ranks - y_ranks.mean()
+    null = (y_centered @ x_centered) / (
+        np.linalg.norm(x_centered) * np.linalg.norm(y_centered[0])
+    )
+    return rho, permutation_pvalue(rho, null, 'two-sided')
 
 
 def bootstrap_pooled_pvalue(

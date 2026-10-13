@@ -11,6 +11,7 @@ from iblnm.analysis import (
     compute_response_slope,
     first_component_scores,
     fit_lagged_kernels,
+    grouped_permutation_spearman,
     transition_delta_stats,
     get_responses,
     normalize_responses,
@@ -4564,3 +4565,58 @@ class TestFirstComponentScores:
         scores = first_component_scores(matrix)
 
         assert np.corrcoef(scores, matrix[:, 0])[0, 1] > 0
+
+
+class TestGroupedPermutationSpearman:
+
+    def test_planted_within_group_association_is_significant(self):
+        rng = np.random.default_rng(1)
+        groups = np.repeat(np.arange(10), 3)
+        x = rng.normal(size=30)
+        y = x + 0.1 * rng.normal(size=30)
+
+        rho, p = grouped_permutation_spearman(x, y, groups, n_permutations=1000, seed=0)
+
+        assert rho > 0.8
+        assert p < 0.05
+
+    def test_shuffles_never_cross_groups(self):
+        # x is constant within each group, so a within-group shuffle of y
+        # leaves every pair's x unchanged and every null rho equals rho.
+        rng = np.random.default_rng(2)
+        groups = np.repeat(np.arange(10), 3)
+        x = np.repeat(rng.normal(size=10), 3)
+        y = rng.normal(size=30)
+
+        _, p = grouped_permutation_spearman(x, y, groups, n_permutations=200, seed=0)
+
+        assert p == 1.0
+
+    def test_same_seed_gives_same_p(self):
+        rng = np.random.default_rng(3)
+        groups = np.repeat(np.arange(10), 3)
+        x, y = rng.normal(size=(2, 30))
+
+        first = grouped_permutation_spearman(x, y, groups, n_permutations=200, seed=7)
+        second = grouped_permutation_spearman(x, y, groups, n_permutations=200, seed=7)
+
+        assert first[1] == second[1]
+
+    def test_non_finite_pairs_dropped_with_their_group(self):
+        x = np.array([1.0, 2.0, 3.0, 4.0, np.nan])
+        y = np.array([1.0, 3.0, 2.0, np.inf, 5.0])
+        groups = np.array([0, 0, 1, 1, 1])
+
+        rho, _ = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
+
+        assert rho == pytest.approx(0.5)
+
+    def test_fewer_than_three_finite_pairs_returns_nan(self):
+        x = np.array([1.0, 2.0, np.nan, 4.0])
+        y = np.array([1.0, 2.0, 3.0, np.nan])
+        groups = np.array([0, 0, 1, 1])
+
+        rho, p = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
+
+        assert np.isnan(rho)
+        assert np.isnan(p)
