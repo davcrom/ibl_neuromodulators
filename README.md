@@ -964,8 +964,8 @@ The table feeds the drop-one figures in `figures/responses/{window}/persession/`
 two per target: `{target_NM}_main.svg` with the five main effects along x and
 `{target_NM}_interaction.svg` with the seven interactions, one column per
 event. Each label is a violin over the target's recordings, one dot per mouse
-at that mouse's mean in the violin's color, and a bar at the table's pooled
-`delta_r2` with a line spanning `delta_r2_low` to `delta_r2_high`. The bar and
+at that mouse's mean in the violin's color, and a short horizontal bar at the
+table's pooled `delta_r2` crossing a vertical line spanning `delta_r2_low` to `delta_r2_high`. The bar and
 line take the target's color where `q_value` is below
 `config.PERSESSION_SIGNIFICANCE_ALPHA` and are gray otherwise. Every mark is unadjusted ΔR². The y-range is set per
 figure from that target's recordings of that term class. Beside them,

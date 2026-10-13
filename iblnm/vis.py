@@ -2667,7 +2667,7 @@ def plot_lmm_reliability(reliability_df, full_r2, title):
 _SUBJECT_SPACING = 0.7       # x between consecutive subjects within a target-NM
 _TARGETNM_GAP = 1.0          # blank x between consecutive target-NM groups
 _SESSION_MARKER_SIZE = 27    # dot area for a single session or mouse
-_POOLED_BAR_WIDTH = 0.3      # x width of a pooled ΔR²'s bar, in slots
+_POOLED_BAR_WIDTH = 0.3      # x length of a pooled ΔR²'s bar, in slots
 _INTERVAL_LINEWIDTH = 3.0    # thickness of a pooled ΔR²'s interval bar
 
 
@@ -2786,8 +2786,9 @@ def _target_violin(ax, slot, vals, color):
 def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
 
-    The pooled value is a half-filled bar in ``color`` with a vertical line in
-    the same color spanning the hierarchical-bootstrap interval. The mouse
+    The pooled value is a short horizontal bar in ``color``, crossing a
+    vertical line in the same color spanning the hierarchical-bootstrap
+    interval. The mouse
     means are dots jittered along x, outlined in ``mouse_color`` and faintly
     filled with it. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
     ``'interval'``), which names it in the written SVG.
@@ -2808,9 +2809,9 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     mouse_color : color
         Dot color: the violin's target-NM color, whatever the significance.
     """
-    ax.bar(slot, summary['delta_r2'], width=_POOLED_BAR_WIDTH,
-           facecolor=colors.to_rgba(color, 0.5), edgecolor=color, zorder=2,
-           gid='pooled')
+    ax.hlines(summary['delta_r2'], slot - _POOLED_BAR_WIDTH / 2,
+              slot + _POOLED_BAR_WIDTH / 2, color=color,
+              linewidth=_INTERVAL_LINEWIDTH, zorder=5, gid='pooled')
     # Fixed seed, so a redrawn figure places every dot where it was.
     jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(mouse_means))
     ax.scatter(slot + jitter, mouse_means, marker='o',

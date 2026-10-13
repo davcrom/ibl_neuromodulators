@@ -1262,18 +1262,15 @@ class TestPlotOlsDroponeTargetViolin:
     @staticmethod
     def _marks(ax, gid):
         """The panel's artists of one kind, left to right by x."""
-        if gid == 'pooled':
-            return sorted((p for p in ax.patches if p.get_gid() == gid),
-                          key=lambda p: p.get_x())
         return sorted((c for c in ax.collections if c.get_gid() == gid),
                       key=lambda c: np.asarray(c.get_offsets())[:, 0].mean()
-                      if gid != 'interval'
-                      else c.get_segments()[0][0, 0])
+                      if gid == 'mice'
+                      else c.get_segments()[0][:, 0].mean())
 
     def test_bar_interval_and_mouse_dots_read_the_tables(self):
-        """Each label's bar rises to the table's pooled value, its interval
-        spans the two bounds, and it carries one dot per mouse at that
-        mouse's mean."""
+        """Each label's horizontal bar sits at the table's pooled value,
+        centred on its slot, its interval spans the two bounds, and it
+        carries one dot per mouse at that mouse's mean."""
         from iblnm.vis import (DROPONE_TERM_CLASSES,
                                plot_unique_contribution)
         terms = DROPONE_TERM_CLASSES['main']
@@ -1286,8 +1283,10 @@ class TestPlotOlsDroponeTargetViolin:
         assert len(bars) == len(intervals) == len(dots) == len(terms)
         for i, (bar, interval, dot) in enumerate(zip(bars, intervals, dots)):
             base = 0.1 * (i + 1)
-            assert (bar.get_y(), bar.get_height()) == pytest.approx(
-                (0, base + 0.02))
+            segment = bar.get_segments()[0]
+            assert segment[:, 1] == pytest.approx([base + 0.02] * 2)
+            assert segment[:, 0].mean() == pytest.approx(i)
+            assert np.ptp(segment[:, 0]) > 0
             assert sorted(interval.get_segments()[0][:, 1]) == pytest.approx(
                 [base + 0.005, base + 0.035])
             assert sorted(np.asarray(dot.get_offsets())[:, 1]) == pytest.approx(
@@ -1330,7 +1329,7 @@ class TestPlotOlsDroponeTargetViolin:
         expected = target if significant else colors.to_hex('gray')
         ax = fig.axes[0]
         hexes = lambda rgba: {colors.to_hex(c, keep_alpha=False) for c in rgba}
-        assert hexes(b.get_facecolor() for b in self._marks(ax, 'pooled')) \
+        assert hexes(b.get_color()[0] for b in self._marks(ax, 'pooled')) \
             == {expected}
         assert hexes(i.get_color()[0] for i in self._marks(ax, 'interval')) \
             == {expected}
@@ -1389,7 +1388,8 @@ class TestPlotOlsDroponeTargetViolin:
 
         assert [ax.get_title() for ax in fig.axes] == outcomes
         for k, ax in enumerate(fig.axes):
-            pooled = [bar.get_height() for bar in self._marks(ax, 'pooled')]
+            pooled = [bar.get_segments()[0][0, 1]
+                      for bar in self._marks(ax, 'pooled')]
             assert pooled == pytest.approx(
                 [0.1 * (i + 1) + 0.02 + k for i in range(len(terms))])
         plt.close(fig)
