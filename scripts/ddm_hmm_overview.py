@@ -111,7 +111,11 @@ POPULATION_QUANTITIES = {'magnitude': 'mean response',
                          'side': 'contra − ipsi stimulus (SD)',
                          'contrast': '100 % − 6.25 % contrast (SD)'}
 # The DDM parameters the population figure plots against, one block each.
-POPULATION_PARAMS = {'k': 'k', 'a0': 'a₀'}
+POPULATION_PARAMS = {'k': 'k', 'a0': 'a₀', 'abs_bias': '|a₀ − 0.5|'}
+# The DDM parameters the PCA runs on, with their names in the PC block labels.
+# Bias enters as its strength, |a0 − 0.5|: many mice hold states biased each
+# way, and the components should carry how biased a state is, not to which side.
+PCA_PARAMS = {'B': 'B', 'k': 'k', 'abs_bias': '|a₀ − 0.5|'}
 # Within-mouse shuffles behind each population panel's Spearman p-value, and
 # their seed, so the p-values are the same on every run.
 SPEARMAN_PERMUTATIONS = 1000
@@ -587,6 +591,43 @@ def state_colors(params: pd.DataFrame) -> dict[tuple[str, int], tuple]:
         plt.Normalize(scores.min(), scores.max())(scores))
     return {(mouse, int(state)): tuple(color) for mouse, state, color
             in zip(params['mouse'], params['state'], colors)}
+
+
+def param_components(params: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Place every mouse's states on the leading PCs of their DDM parameters.
+
+    Each :data:`PCA_PARAMS` column is centered within mouse, so a mouse's
+    states are compared with each other rather than with another mouse's. The
+    PCA then z-scores the pooled columns; the pooled mean is already 0, so that
+    divides each by its SD over every mouse's states. Neither rate is logged:
+    a few states have ``k`` near 0, and ``log10 k`` would let them define the
+    components. One PCA over all mice means a PC is the same axis in every
+    cohort's figure.
+
+    Parameters
+    ----------
+    params : pandas.DataFrame
+        Every mouse's per-state rows, ``['mouse', 'state', *PARAM_LABELS]``,
+        concatenated from :func:`state_params`.
+
+    Returns
+    -------
+    params : pandas.DataFrame
+        The input plus ``abs_bias`` (``|a0 − 0.5|``, bias strength whatever
+        its direction), ``PC1`` and ``PC2``.
+    pc_labels : dict of str to str
+        ``'PC1'``/``'PC2'`` -> block label listing the component's loadings.
+    """
+    params = params.assign(abs_bias=(params['a0'] - 0.5).abs())
+    centered = (params.groupby('mouse')[list(PCA_PARAMS)]
+                .transform(lambda column: column - column.mean()))
+    scores, loadings = principal_component_scores(centered.to_numpy(),
+                                                  n_components=2)
+    pcs = [f'PC{i}' for i in range(1, len(loadings) + 1)]
+    pc_labels = {pc: f"{pc} ({', '.join(f'{label} {weight:+.2f}' for label, weight
+                                        in zip(PCA_PARAMS.values(), weights))})"
+                 for pc, weights in zip(pcs, loadings)}
+    return params.assign(**dict(zip(pcs, scores.T))), pc_labels
 
 
 def _save(fig: plt.Figure, name: str, keep_open: bool = False) -> None:

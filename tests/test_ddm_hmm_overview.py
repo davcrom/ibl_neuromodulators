@@ -760,28 +760,47 @@ def test_main_saves_a_neural_figure_only_for_mice_in_the_neural_scope(monkeypatc
     assert set(table['k']) == {3.0, 4.0}
 
 
-def test_state_colors_place_every_mouse_on_one_shared_scale():
-    """Colors come from PC1 of the pooled parameters, one entry per state.
+def _offset_mice():
+    """Two mice whose states differ only by a per-mouse offset in ``B`` and ``k``.
 
-    Two mice, four states each: the mapping is keyed by (mouse, state), and a
-    state of one mouse scoring like a state of the other takes the same color,
-    which is what makes the recolored panels comparable across mice.
+    ``a0`` of M2 mirrors M1's about 0.5, so both mice hold the same bias
+    strength in opposite directions.
     """
-    params = pd.DataFrame({
+    return pd.DataFrame({
         'mouse': ['M1'] * 3 + ['M2'] * 3,
         'state': [1, 2, 3, 1, 2, 3],
-        'B': [1.0, 3.0, 9.0, 9.0, 3.0, 1.0],
-        'k': [9.0, 3.0, 1.0, 1.0, 3.0, 9.0],
-        'a0': [0.4, 0.5, 0.6, 0.6, 0.5, 0.4],
+        'B': [1.0, 3.0, 2.0, 6.0, 8.0, 7.0],
+        'k': [4.0, 1.0, 2.0, 14.0, 11.0, 12.0],
+        'a0': [0.2, 0.5, 0.6, 0.8, 0.5, 0.4],
     })
 
-    colors = ddm.state_colors(params)
 
-    assert set(colors) == {('M1', 1), ('M1', 2), ('M1', 3),
-                           ('M2', 1), ('M2', 2), ('M2', 3)}
-    # M1 state 1 and M2 state 3 carry the same parameters, so the same color.
-    assert colors[('M1', 1)] == colors[('M2', 3)]
-    assert colors[('M1', 1)] != colors[('M1', 3)]
+def test_param_components_remove_each_mouse_offset_before_the_pca():
+    """Centering within mouse leaves M1 and M2 on identical PC coordinates."""
+    params, _ = ddm.param_components(_offset_mice())
+
+    m1 = params[params['mouse'] == 'M1'][['PC1', 'PC2']].to_numpy()
+    m2 = params[params['mouse'] == 'M2'][['PC1', 'PC2']].to_numpy()
+    np.testing.assert_allclose(m1, m2, atol=1e-12)
+    assert np.ptp(m1[:, 0]) > 0
+
+
+def test_param_components_abs_bias_ignores_the_direction_of_the_bias():
+    """``a0`` of 0.2 and 0.8 are equally biased, one to each side."""
+    params, _ = ddm.param_components(_offset_mice())
+
+    np.testing.assert_allclose(params['abs_bias'],
+                               [0.3, 0.0, 0.1, 0.3, 0.0, 0.1])
+
+
+def test_param_components_label_each_pc_with_its_signed_loadings():
+    params, pc_labels = ddm.param_components(_offset_mice())
+
+    assert list(pc_labels) == ['PC1', 'PC2']
+    for pc, label in pc_labels.items():
+        assert label.startswith(f'{pc} (')
+        assert all(f'{name} +' in label or f'{name} -' in label
+                   for name in ddm.PCA_PARAMS.values())
 
 
 def test_show_keeps_the_parameter_scatter_open(monkeypatch):
