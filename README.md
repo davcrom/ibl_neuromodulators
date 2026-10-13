@@ -592,7 +592,7 @@ comparable between cohorts on that scale.
 The entry supplies the event, the measured window, whether the pre-event
 baseline is subtracted, the events past which samples are masked, and the
 ANOVA design. Its tables, its `anova_subject_means.csv`, the per-target
-drop-one test `ols_persession_target.csv` and a `config.json`
+drop-one test `ols_models_target.csv` and a `config.json`
 holding the entry itself go to `results/responses/{window}/`; its figures to
 `figures/responses/{window}/`. Nothing compares windows, so a run leaves every
 other window's outputs untouched.
@@ -707,7 +707,7 @@ reference, so they hold the main-effects model's R2 on a main-effect row and
 the 13-term model's on an interaction row; `coef` and `coef_se` are the label's
 weight in its reference.
 
-The table is `results/responses/{window}/ols_persession.parquet`, one row per
+The table is `results/responses/{window}/ols_models.parquet`, one row per
 recording x event x label, with the columns of `config.OLS_PERSESSION_COLUMNS`:
 
 | Column | Holds |
@@ -947,7 +947,7 @@ one mouse resamples its recordings alone.
 `q_value` is corrected within `config.PERSESSION_FDR_GROUP_COLS`: target x
 event x `term_class`, `'main'` for a `config.PERSESSION_REGRESSORS` label and
 `'interaction'` otherwise. The table, `data.RESPONSE_OLS_PVAL_COLUMNS`, is
-written to `results/responses/{window}/ols_persession_target.csv`:
+written to `results/responses/{window}/ols_models_target.csv`:
 
 | Column | Meaning |
 |---|---|
@@ -960,7 +960,7 @@ written to `results/responses/{window}/ols_persession_target.csv`:
 | `delta_r2_low`, `delta_r2_high` | 2.5th and 97.5th percentiles of its hierarchical bootstrap; not a test, not corrected |
 | `n_mice`, `n_recordings` | units pooled |
 
-The table feeds the drop-one figures in `figures/responses/{window}/persession/`,
+The table feeds the drop-one figures in `figures/responses/{window}/models/`,
 two per target: `{target_NM}_main.svg` with the five main effects along x and
 `{target_NM}_interaction.svg` with the seven interactions, one column per
 event. Each label is a violin over the target's recordings, one dot per mouse
@@ -969,7 +969,7 @@ at that mouse's mean in the violin's color, and a diamond at the table's pooled
 and line take the target's color where `q_value` is below
 `config.PERSESSION_SIGNIFICANCE_ALPHA` and are gray otherwise. Every mark is unadjusted ΔR². The y-range is set per
 figure from that target's recordings of that term class. Beside them,
-`response_ols_persession_total_r2.svg` draws the adjusted R² of the full
+`response_ols_models_total_r2.svg` draws the adjusted R² of the full
 `RESPONSE_MODEL_FORMULA` model as one violin per target.
 
 #### Biological interpretation of the interaction terms
@@ -1055,8 +1055,8 @@ Outputs go to `results/baseline/` and `figures/baseline/`:
 
 | File | Holds |
 |---|---|
-| `causal_persession_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
-| `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_persession_target.csv`, keyed by those four columns |
+| `causal_models_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
+| `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_models_target.csv`, keyed by those four columns |
 | `{target_NM}_{outcome}_{model}.svg` | the drop-one figure of one model, its labels along x |
 | `{target_NM}_{outcome}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
 | `{target_NM}_block_switch.svg` | baseline and the fractions of contra and ipsi choices from 10 trials before to 10 after a switch into a contra-likely or ipsi-likely block, averaged within mouse, then across mice |

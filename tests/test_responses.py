@@ -384,7 +384,7 @@ class TestLinkFunctions:
     reference to a group."""
 
     def test_fit_session_forwards_its_arguments_and_returns_three_frames(self):
-        from scripts.responses import PERSESSION_TRIAL_CRITERIA, fit_session
+        from scripts.responses import MODEL_TRIAL_CRITERIA, fit_session
         ps = _LinkSession()
         dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
         donors = {'eid-1': 'donor'}
@@ -394,8 +394,8 @@ class TestLinkFunctions:
 
         # The focal session's trials must carry the wheel-speed control too;
         # the shared criteria, which the donors read, do not require it.
-        criteria = {**PERSESSION_TRIAL_CRITERIA,
-                    'complete': [*PERSESSION_TRIAL_CRITERIA['complete'],
+        criteria = {**MODEL_TRIAL_CRITERIA,
+                    'complete': [*MODEL_TRIAL_CRITERIA['complete'],
                                  'wheel_speed']}
         assert ps.fitted == (dropped_terms, donors, criteria)
         assert fits is ps.fits
@@ -544,7 +544,7 @@ class TestPrepareDonor:
         than the same session's focal cells, which also drop the trials whose
         response is null."""
         from iblnm.data import response_column
-        from scripts.responses import (PERSESSION_TRIAL_CRITERIA,
+        from scripts.responses import (MODEL_TRIAL_CRITERIA,
                                        prepare_donor)
         from tests.test_data import (_add_second_recording, _donorless_session,
                                      _make_session_for_persession,
@@ -563,7 +563,7 @@ class TestPrepareDonor:
                     & trials[['contrast', 'stim_side',
                               'feedbackType']].notna().all(axis=1)).sum()
 
-        criteria = dict(PERSESSION_TRIAL_CRITERIA)
+        criteria = dict(MODEL_TRIAL_CRITERIA)
         ps.add_trial_columns(ps.cell_magnitudes('DR-l', STIM_ONSET_EVENT))
         ps.filter_trials(
             **{**criteria,
@@ -968,15 +968,15 @@ class TestPlotPersessionFigures:
         from scripts import responses
         results = self._two_target_frame()
 
-        fig_dir = tmp_path / 'persession'
+        fig_dir = tmp_path / 'models'
         fig_dir.mkdir()
-        responses.plot_persession_figures(results, self._target_table(results),
+        responses.plot_model_figures(results, self._target_table(results),
                                           fig_dir)
 
         names = {p.name for p in fig_dir.glob('*.svg')}
         assert names == {'VTA-DA_main.svg', 'VTA-DA_interaction.svg',
                          'DR-5HT_main.svg', 'DR-5HT_interaction.svg',
-                         'response_ols_persession_total_r2.svg'}
+                         'response_ols_models_total_r2.svg'}
         assert all(p.stat().st_size > 0 for p in fig_dir.glob('*.svg'))
 
     def test_ylim_per_target_and_term_class_from_its_own_rows(self, tmp_path):
@@ -986,13 +986,13 @@ class TestPlotPersessionFigures:
         from scripts import responses
         from iblnm.vis import DROPONE_TERM_CLASSES
 
-        fig_dir = tmp_path / 'persession'
+        fig_dir = tmp_path / 'models'
         fig_dir.mkdir()
         results = self._two_target_frame()
         table = self._target_table(results)
         target_mock = MagicMock(side_effect=lambda *a, **k: plt.figure())
         with patch.object(responses, 'plot_unique_contribution', target_mock):
-            responses.plot_persession_figures(results, table, fig_dir)
+            responses.plot_model_figures(results, table, fig_dir)
 
         calls = {(call.kwargs['target_nm'], tuple(call.kwargs['terms'])):
                  call.kwargs for call in target_mock.call_args_list}
@@ -1025,8 +1025,7 @@ class TestWindowOutputs:
         data_dir, fig_dirs = responses.output_dirs('baseline')
 
         assert data_dir == tmp_path / 'results/baseline'
-        assert fig_dirs['persession'] == (tmp_path
-                                          / 'figures/baseline/persession')
+        assert fig_dirs['models'] == tmp_path / 'figures/baseline/models'
         assert data_dir.is_dir()
         assert all(d.is_dir() for d in fig_dirs.values())
 
@@ -1226,7 +1225,7 @@ class TestTwoPassRun:
         refitting — parquet stores it as a list column. One entry per donor:
         the other session is this one's only admitted donor."""
         _, _, ols, _ = self._run(tmp_path)
-        path = tmp_path / 'ols_persession.parquet'
+        path = tmp_path / 'ols_models.parquet'
         ols.to_parquet(path, index=False)
         read = pd.read_parquet(path)
 
@@ -1265,7 +1264,7 @@ class TestReprocessWiring:
         _, default = _reprocess_and_default_branches()
         common = default.split('# Per-session OLS drop-one', 1)[1]
         assert '\n    target_pvalues = target_pvalue_table(ols)\n' in common
-        assert "data_dir / 'ols_persession_target.csv'" in common
+        assert "data_dir / 'ols_models_target.csv'" in common
         assert 'target_pvalues.to_csv(' in common
 
     def test_empty_magnitudes_exits_nonzero(self):

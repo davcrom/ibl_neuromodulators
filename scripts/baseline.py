@@ -10,7 +10,7 @@ label is scored against a cross-session swap null drawn from other mice
 recording the same target.
 
 Each outcome is one independent analysis, written to its own file,
-``results/baseline/causal_persession_{outcome}.parquet``, so outcomes run as
+``results/baseline/causal_models_{outcome}.parquet``, so outcomes run as
 separate processes in parallel without contending for one file. Its rows carry
 an ``outcome`` column, so the four files concatenate into one table.
 
@@ -96,7 +96,7 @@ ENGINES = {'ols': analysis.SubstitutableOLS,
 # The per-recording table: the response models' columns, with the outcome and
 # the model naming the cell within the recording where they name the event.
 _EVENT_POSITION = OLS_PERSESSION_COLUMNS.index('event')
-CAUSAL_PERSESSION_COLUMNS = (OLS_PERSESSION_COLUMNS[:_EVENT_POSITION]
+CAUSAL_MODEL_COLUMNS = (OLS_PERSESSION_COLUMNS[:_EVENT_POSITION]
                              + ['outcome', 'model']
                              + OLS_PERSESSION_COLUMNS[_EVENT_POSITION + 1:])
 
@@ -266,7 +266,7 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        ``CAUSAL_PERSESSION_COLUMNS``, one row per recording x model x label.
+        ``CAUSAL_MODEL_COLUMNS``, one row per recording x model x label.
     """
     dependent, engine, family = CAUSAL_OUTCOMES[outcome]
     activity = measure_activity(ps)
@@ -293,10 +293,10 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
             fits.append(ps.fit_region_responses(
                 region, column, {'outcome': outcome, 'model': model},
                 dropped_terms, pools.get(model, {}), engine=ENGINES[engine],
-                swapped=ACTIVITY_COLUMNS, columns=CAUSAL_PERSESSION_COLUMNS,
+                swapped=ACTIVITY_COLUMNS, columns=CAUSAL_MODEL_COLUMNS,
                 donor_scope='same_target', rng=rng))
     return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame(
-        columns=CAUSAL_PERSESSION_COLUMNS)
+        columns=CAUSAL_MODEL_COLUMNS)
 
 
 # One per-target cell: a target's recordings of one outcome under one model's
@@ -317,7 +317,7 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
     Parameters
     ----------
     fits : pandas.DataFrame
-        ``CAUSAL_PERSESSION_COLUMNS`` rows, any number of outcomes.
+        ``CAUSAL_MODEL_COLUMNS`` rows, any number of outcomes.
 
     Returns
     -------
@@ -469,7 +469,7 @@ def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
     Parameters
     ----------
     fits : pandas.DataFrame
-        ``CAUSAL_PERSESSION_COLUMNS`` rows; other outcomes' rows are ignored.
+        ``CAUSAL_MODEL_COLUMNS`` rows; other outcomes' rows are ignored.
     table : pandas.DataFrame
         The per-target table (:func:`target_table`).
     outcome : str
@@ -513,7 +513,7 @@ BASELINE_FIGURES_DIR = PROJECT_ROOT / 'figures/baseline'
 
 def fits_path(outcome: str) -> Path:
     """One outcome's per-recording table, written by its own --reprocess."""
-    return BASELINE_RESULTS_DIR / f'causal_persession_{outcome}.parquet'
+    return BASELINE_RESULTS_DIR / f'causal_models_{outcome}.parquet'
 
 
 # Lines of the tercile contrast curves: the bottom and top thirds of each
@@ -603,7 +603,7 @@ if __name__ == '__main__':
         print(f"Fitting {args.outcome} models...")
         fits = group.collect_fits(
             group.process(fit_session, outcome=args.outcome, donors=donors),
-            columns=CAUSAL_PERSESSION_COLUMNS)
+            columns=CAUSAL_MODEL_COLUMNS)
         BASELINE_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         fits.to_parquet(fits_path(args.outcome), index=False)
         print(f"Saved per-recording fits to {fits_path(args.outcome)}")

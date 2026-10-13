@@ -22,7 +22,7 @@ Output:
                                      repeated-measures ANOVA table as CSV, and
                                      config.json, the entry the run used
     figures/responses/{window}/    — contrast_curves/, event_triggered_averages/,
-                                     diagnostics/, persession/
+                                     diagnostics/, models/
 
 Usage:
     python scripts/responses.py stimulus              # plot from existing parquet files
@@ -392,7 +392,7 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
 # than as a blank — the completeness entry is the only place that can catch
 # those. The reaction-time bound is what a completeness entry cannot say in
 # turn: a reaction time at or below zero is present but has no log.
-PERSESSION_TRIAL_CRITERIA = {
+MODEL_TRIAL_CRITERIA = {
     'exclude_nogo': True,
     'min_response_time': MIN_RESPONSE_TIME,
     'complete': ['contrast', 'stim_side', 'feedbackType', 'choice'],
@@ -436,7 +436,7 @@ def prepare_donor(ps) -> DonorFrame:
     """
     ps.load_trials()
     ps.extract_trial_timings()
-    ps.filter_trials(**PERSESSION_TRIAL_CRITERIA)
+    ps.filter_trials(**MODEL_TRIAL_CRITERIA)
     hemisphere = next(iter(ps.hemisphere), None)
     frame = PhotometrySession.code_predictors(
         task.add_relative_contrast(ps.trials.assign(hemisphere=hemisphere)))
@@ -478,7 +478,7 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
     Sequences the loading and the measurement the fit reads — the trials with
     their timings, the ``wheel_speed`` control onto the trials table, and every
     fiber's magnitude at the entry's one event — then fits, then re-applies
-    ``PERSESSION_TRIAL_CRITERIA``, plus the control required present, with no
+    ``MODEL_TRIAL_CRITERIA``, plus the control required present, with no
     fiber or event named so the
     magnitudes read back span every recording the session holds rather than the
     last combination the loop happened to mask.
@@ -544,8 +544,8 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
     unfiltered = _join_trials(ps.masking_diagnostics(), ps.trials)
     # Required here rather than in the shared criteria, which the donors read:
     # a donor frame never carries the control.
-    criteria = {**PERSESSION_TRIAL_CRITERIA,
-                'complete': [*PERSESSION_TRIAL_CRITERIA['complete'],
+    criteria = {**MODEL_TRIAL_CRITERIA,
+                'complete': [*MODEL_TRIAL_CRITERIA['complete'],
                              'wheel_speed']}
     fits = ps.fit_responses(dropped_terms, donors, **criteria)
     ps.filter_trials(**criteria)
@@ -694,7 +694,7 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
     return low - pad, high + pad
 
 
-def plot_persession_figures(results: pd.DataFrame,
+def plot_model_figures(results: pd.DataFrame,
                             target_pvalues: pd.DataFrame,
                             figures_dir) -> None:
     """Save two drop-one ΔR² figures per target-NM, plus the full-model R².
@@ -732,7 +732,7 @@ def plot_persession_figures(results: pd.DataFrame,
             plt.close(fig)
 
     fig = plot_ols_total_r2_violin(results, title='Per-session full-model R²')
-    fig.savefig(figures_dir / 'response_ols_persession_total_r2.svg',
+    fig.savefig(figures_dir / 'response_ols_models_total_r2.svg',
                 dpi=FIGURE_DPI, bbox_inches='tight')
     plt.close(fig)
     print(f"  {len(DROPONE_TERM_CLASSES) * len(by_target)} per-target "
@@ -745,7 +745,7 @@ def plot_persession_figures(results: pd.DataFrame,
 # time.
 RESULT_FPATHS = {
     'magnitudes': 'response_magnitudes.parquet',
-    'ols': 'ols_persession.parquet',
+    'ols': 'ols_models.parquet',
     # Cached like the rest, because the frame it is reduced from is the
     # unfiltered one only the fitting pass holds.
     'masking_diagnostics': 'masking_diagnostics.parquet',
@@ -774,7 +774,7 @@ def output_dirs(window: str) -> tuple[Path, dict[str, Path]]:
     data_dir = RESPONSES_DIR / window
     fig_dirs = {name: RESPONSE_FIGURES_DIR / window / name
                 for name in ('contrast_curves', 'diagnostics',
-                             'event_triggered_averages', 'persession')}
+                             'event_triggered_averages', 'models')}
     for directory in (data_dir, *fig_dirs.values()):
         directory.mkdir(parents=True, exist_ok=True)
     return data_dir, fig_dirs
@@ -1021,10 +1021,10 @@ if __name__ == '__main__':
     # refit, so it runs here on every run instead of being cached with the fits.
     print("\nRunning the per-target drop-one swap test...")
     target_pvalues = target_pvalue_table(ols)
-    target_pvalues_path = data_dir / 'ols_persession_target.csv'
+    target_pvalues_path = data_dir / 'ols_models_target.csv'
     target_pvalues.to_csv(target_pvalues_path, index=False)
     print(f"  Per-target p-values saved to {target_pvalues_path}")
 
     print("\nGenerating per-session OLS drop-one figure...")
-    plot_persession_figures(ols, target_pvalues, fig_dirs['persession'])
-    print(f"Per-session OLS figures saved to {fig_dirs['persession']}")
+    plot_model_figures(ols, target_pvalues, fig_dirs['models'])
+    print(f"Per-session OLS figures saved to {fig_dirs['models']}")
