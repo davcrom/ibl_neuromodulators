@@ -1,6 +1,6 @@
 import re
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -4164,6 +4164,90 @@ def transition_delta_stats(
         n_valid = np.sum(~np.isnan(delta), axis=0)
         return {'mean': np.nanmean(delta, axis=0),
                 'sem': np.nanstd(delta, axis=0, ddof=1) / np.sqrt(n_valid)}
+
+
+def transition_traces(
+    frame: pd.DataFrame,
+    value_cols: list[str],
+    groups: dict[Hashable, Callable[[pd.DataFrame], np.ndarray]],
+    window: int,
+    baseline: int | None = None,
+    unit_col: str = 'eid',
+) -> dict[Hashable, dict[str, np.ndarray]]:
+    """Traces (mean + SEM) around each group's transitions, pooled over units.
+
+    Slices ``±window`` rows of ``value_cols`` around every transition each
+    group's indexer reports, pooling windows across the units of ``frame``,
+    then averages across transitions with the standard error of that mean
+    (:func:`transition_delta_stats`).
+
+    Detection is per unit, so no transition is ever found across a unit
+    boundary. Rows are used in the order they appear in ``frame``; the caller
+    restricts which rows are present before calling.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        Rows in order within each unit, carrying ``unit_col``, ``value_cols``
+        and whatever columns the indexers read.
+    value_cols : list of str
+        Columns sliced into windows; they become the trailing axis of the
+        result.
+    groups : dict of hashable to callable
+        Group label -> a function taking one unit's sub-frame and returning the
+        positional row indices of that group's transitions within it.
+    window : int
+        Half-window in rows around each transition.
+    baseline : int or None
+        Number of pre-transition rows averaged as each window's own zero, so
+        the traces are changes from it; ``None`` keeps the raw values.
+    unit_col : str
+        Column naming the sequences transitions are detected within.
+
+    Returns
+    -------
+    dict of hashable to dict of str to numpy.ndarray
+        ``{group_label: {'mean': arr, 'sem': arr}}`` with each ``arr`` of shape
+        ``(2*window+1, len(value_cols))``; group labels with no transition in
+        any unit are absent.
+    """
+    collected = {label: [] for label in groups}
+    for _, unit_df in frame.groupby(unit_col, sort=False):
+        values = unit_df[value_cols].to_numpy()
+        for label, find_transitions in groups.items():
+            idx = find_transitions(unit_df)
+            if len(idx):
+                collected[label].append(
+                    align_traces_at_transitions(values, idx, window))
+
+    return {
+        label: transition_delta_stats(
+            np.concatenate(windows, axis=0),  # (n_transitions, 2w+1, n_cols)
+            baseline)
+        for label, windows in collected.items() if windows
+    }
+
+
+def switch_indexers(
+    column: str, levels: Sequence[Hashable],
+) -> dict[Hashable, Callable[[pd.DataFrame], np.ndarray]]:
+    """Switch indexers, one per level entered, for :func:`transition_traces`.
+
+    Each indexer takes one unit's sub-frame and returns the positional row
+    indices on which ``column`` changes into that level. The first row of a
+    sub-frame is never one, so a unit boundary is never a switch, and the
+    origin level does not enter the key: every switch into a level is pooled
+    regardless of where it came from. A level not named is never switched
+    into, though a switch out of it counts.
+    """
+    def indexer(level: Hashable) -> Callable[[pd.DataFrame], np.ndarray]:
+        def find_switches(unit_df: pd.DataFrame) -> np.ndarray:
+            values = unit_df[column].to_numpy()
+            return np.flatnonzero(
+                (values[1:] != values[:-1]) & (values[1:] == level)) + 1
+        return find_switches
+
+    return {level: indexer(level) for level in levels}
 
 
 def fit_lagged_kernels(

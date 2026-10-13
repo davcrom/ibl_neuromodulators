@@ -17,7 +17,9 @@ from iblnm.analysis import (
     normalized_outcome_difference,
     resample_signal,
     state_dwell_times,
+    switch_indexers,
     tercile_split_curves,
+    transition_traces,
 )
 from iblnm.util import contrast_transform
 
@@ -4324,6 +4326,73 @@ class TestTransitionDeltaStats:
 
         np.testing.assert_allclose(stats['mean'][:, 0], [0.0, 0.0, 0.6, 0.6, 0.6])
         assert np.isnan(stats['sem']).all()
+
+
+def _one_transition_eid(eid, post=0.8):
+    """One eid with a single 0.8->0.2 switch; p_state_1 rises 0.2->``post``."""
+    return pd.DataFrame({
+        'eid': eid,
+        'probabilityLeft': [0.8, 0.8, 0.8, 0.2, 0.2, 0.2],
+        'p_state_1': [0.2, 0.2, 0.2, post, post, post],
+        'p_state_2': [0.8, 0.8, 0.8, 1 - post, 1 - post, 1 - post],
+    })
+
+
+def _block_indexers():
+    """Switches into either biased block; the fixture only steps 0.8 -> 0.2."""
+    return switch_indexers('probabilityLeft', [0.2, 0.8])
+
+
+class TestTransitionTraces:
+    def test_traces_are_baseline_deltas_with_sem(self):
+        """Traces are Δ from the pre-transition baseline, with a matching SEM.
+
+        Two eids each contribute one identical switch window (window=2,
+        baseline=2): p_state_1 sits at 0.2 before the switch and 0.8 after, so
+        the baseline-subtracted mean is 0 at the pre-transition lags and +0.6
+        at the transition. Identical windows give zero SEM. No switch into 0.8
+        occurs, so only 0.2 is returned.
+        """
+        frame = pd.concat([_one_transition_eid('e1'),
+                           _one_transition_eid('e2')], ignore_index=True)
+
+        aligned = transition_traces(frame, ['p_state_1', 'p_state_2'],
+                                    _block_indexers(), window=2, baseline=2)
+
+        assert set(aligned) == {0.2}
+        mean, sem = aligned[0.2]['mean'], aligned[0.2]['sem']
+        assert mean.shape == (5, 2) and sem.shape == (5, 2)
+        assert np.allclose(mean[:2, 0], 0.0)
+        assert np.isclose(mean[2, 0], 0.6)
+        assert np.allclose(sem, 0.0)
+
+    def test_detection_is_per_unit(self):
+        """The 0.2 -> 0.8 step at the boundary between the two concatenated eids
+        is not a switch: detection runs within each eid, so no group 0.8."""
+        frame = pd.concat([_one_transition_eid('e1'),
+                           _one_transition_eid('e2')], ignore_index=True)
+
+        aligned = transition_traces(frame, ['p_state_1', 'p_state_2'],
+                                    _block_indexers(), window=2, baseline=2)
+
+        assert 0.8 not in aligned
+
+    def test_pool_one_window_per_unit(self):
+        """Two eids pool two windows — their own, and nothing from the boundary.
+
+        The eids differ in how far p_state_1 rises at the switch (Δ 0.6 and
+        0.4), so the pooled mean at lag 0 is their average and the SEM finite.
+        """
+        frame = pd.concat([_one_transition_eid('e1', post=0.8),
+                           _one_transition_eid('e2', post=0.6)],
+                          ignore_index=True)
+
+        aligned = transition_traces(frame, ['p_state_1', 'p_state_2'],
+                                    _block_indexers(), window=2, baseline=2)
+
+        mean, sem = aligned[0.2]['mean'], aligned[0.2]['sem']
+        assert np.isclose(mean[2, 0], 0.5)  # (0.6 + 0.4) / 2
+        assert np.isclose(sem[2, 0], 0.1)   # std([0.6, 0.4], ddof=1) / sqrt(2)
 
 
 class TestNormalizedOutcomeDifference:

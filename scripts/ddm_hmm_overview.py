@@ -46,7 +46,7 @@ Usage:
     python scripts/ddm_hmm_overview.py --show   # rotate the 3D scatter by hand
 """
 import argparse
-from collections.abc import Callable, Hashable
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -57,9 +57,8 @@ from iblnm.config import (
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT,
 )
 from iblnm.analysis import (
-    align_traces_at_transitions, first_component_scores, fit_lagged_kernels,
-    normalized_outcome_difference, state_dwell_times,
-    transition_delta_stats,
+    first_component_scores, fit_lagged_kernels, normalized_outcome_difference,
+    state_dwell_times, switch_indexers, transition_traces,
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
@@ -360,92 +359,13 @@ def _block_transition_indexers() -> dict[str, Callable[[pd.DataFrame], np.ndarra
             for label, (prev, cur) in BLOCK_TRANSITIONS.items()}
 
 
-def _transition_traces(
-    frame: pd.DataFrame,
-    value_cols: list[str],
-    groups: dict[Hashable, Callable[[pd.DataFrame], np.ndarray]],
-    window: int,
-    baseline: int,
-) -> dict[Hashable, dict[str, np.ndarray]]:
-    """Δ traces (mean + SEM) around each group's transitions, for one mouse.
-
-    Slices ``±window`` rows of ``value_cols`` around every transition each group's
-    indexer reports, pooling windows across the mouse's eids. Each window is
-    expressed as a change from its own pre-transition baseline — the mean over the
-    ``baseline`` rows just before the transition (lags ``-baseline … -1``) — then
-    averaged across transitions, with the standard error of that mean.
-
-    Detection is per eid, so no transition is ever found across a session
-    boundary. Rows are used in the order they appear in ``frame``; the caller
-    restricts which rows are present (e.g. to fit trials) before calling.
-
-    Parameters
-    ----------
-    frame : pandas.DataFrame
-        One mouse's trials, in trial order within each eid, carrying ``eid``,
-        ``value_cols`` and whatever columns the indexers read.
-    value_cols : list of str
-        Columns sliced into windows; they become the trailing axis of the result.
-    groups : dict of hashable to callable
-        Group label -> a function taking one eid's sub-frame and returning the
-        positional row indices of that group's transitions within it.
-    window : int
-        Half-window in trials around each transition.
-    baseline : int
-        Number of pre-transition trials averaged as each window's own zero.
-
-    Returns
-    -------
-    dict of hashable to dict of str to numpy.ndarray
-        ``{group_label: {'mean': arr, 'sem': arr}}`` with each ``arr`` of shape
-        ``(2*window+1, len(value_cols))``; group labels with no transition in any
-        eid are absent.
-    """
-    collected = {label: [] for label in groups}
-    for _, eid_df in frame.groupby('eid'):
-        values = eid_df[value_cols].to_numpy()
-        for label, find_transitions in groups.items():
-            idx = find_transitions(eid_df)
-            if len(idx):
-                collected[label].append(
-                    align_traces_at_transitions(values, idx, window))
-
-    return {
-        label: transition_delta_stats(
-            np.concatenate(windows, axis=0),  # (n_transitions, 2w+1, n_cols)
-            baseline)
-        for label, windows in collected.items() if windows
-    }
-
-
-def _state_switch_indexers(
-    states: list[int],
-) -> dict[int, Callable[[pd.DataFrame], np.ndarray]]:
-    """State-switch indexers, one per entered state.
-
-    Each indexer takes one eid's sub-frame and returns the positional row indices
-    of the trials on which ``state`` changes into that state. The first row of
-    a sub-frame is never one, so a session boundary is never a switch, and the
-    origin state does not enter the key — every switch into a state is pooled
-    regardless of where it came from.
-    """
-    def indexer(state: int) -> Callable[[pd.DataFrame], np.ndarray]:
-        def find_switches(eid_df: pd.DataFrame) -> np.ndarray:
-            assigned = eid_df['state'].to_numpy()
-            return np.flatnonzero(
-                (assigned[1:] != assigned[:-1]) & (assigned[1:] == state)) + 1
-        return find_switches
-
-    return {state: indexer(state) for state in states}
-
-
 def _state_switch_traces(
     frame: pd.DataFrame, measures: list[str], window: int, baseline: int
 ) -> dict[str, dict[str, np.ndarray]]:
     """Δ traces of per-trial measures around entry into each state, for one mouse.
 
-    Runs :func:`_transition_traces` over ``measures`` with one group per state
-    present in ``frame``, then transposes its per-state result into a
+    Runs :func:`iblnm.analysis.transition_traces` over ``measures`` with one
+    group per state present in ``frame``, then transposes its per-state result into a
     per-measure layout: one panel per measure, one line per entered state.
 
     Parameters
@@ -469,8 +389,8 @@ def _state_switch_traces(
         column; a mouse with no switch at all returns an empty dict.
     """
     states = sorted(frame['state'].unique().astype(int))
-    traces = _transition_traces(frame, measures,
-                                _state_switch_indexers(states), window, baseline)
+    traces = transition_traces(frame, measures,
+                               switch_indexers('state', states), window, baseline)
     entered = [state for state in states if state in traces]
     if not entered:
         return {}
@@ -509,9 +429,9 @@ def behavior_panels(frame: pd.DataFrame) -> dict:
     # the fit's own `rt`.
     frame = frame.assign(rt=frame['response_times'] - frame[STIM_ONSET_EVENT])
     posterior_cols = [c for c in frame.columns if c.startswith('p_state_')]
-    traces = _transition_traces(frame, posterior_cols,
-                                _block_transition_indexers(),
-                                BLOCK_WINDOW, BLOCK_BASELINE)
+    traces = transition_traces(frame, posterior_cols,
+                               _block_transition_indexers(),
+                               BLOCK_WINDOW, BLOCK_BASELINE)
     return {
         'states': frame[['state', *posterior_cols]],
         'dwell': state_dwell_times(frame['state'].to_numpy(),
