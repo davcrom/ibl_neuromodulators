@@ -220,6 +220,7 @@ reaches `min_sessions` sessions. Grouping only labels the sessions —
 | Script | Purpose |
 |---|---|
 | `responses.py` | Trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run |
+| `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one `--outcome` per run (see "The causal models") |
 | `task_encoding.py` | Per-session GLM encoding decomposed via PCA/ICA, per-cohort CCA |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
@@ -627,7 +628,7 @@ values repeat across a session's recordings and events.
 | `response_time` | float | feedback - stimOn (seconds) |
 | `reaction_time` | float | firstMovement - stimOn (seconds) |
 | `probabilityLeft` | float | Block probability |
-| `peak_velocity` | float | Max abs wheel velocity per trial |
+| `wheel_speed` | float | Mean absolute wheel velocity over the response window |
 
 ### `results/responses/{window}/masking_diagnostics.parquet` — one row per (target_NM x event x contrast x feedbackType)
 
@@ -995,6 +996,130 @@ Read this term beside `masking_diagnostics.parquet`: masking removes more of
 the window on fast trials and fast trials are more common at high contrast, so
 any contrast-dependent term is partly a statement about which trials still had
 a window to average.
+
+### The causal models (`scripts/baseline.py`)
+
+The response models run photometry ~ task. The causal models run the other
+direction, behavior ~ photometry: does a recording's activity on a trial
+predict that trial's behavior? They reuse the response models' machinery
+unchanged where they can: the drop-one tables, the per-recording fit
+(`PhotometrySession.fit_region_responses`), the swap null, and the per-target
+pooling, interval and correction of "Significance grains".
+
+```bash
+python scripts/baseline.py --outcome choice --reprocess  # fit, save, plot
+python scripts/baseline.py --outcome choice              # re-plot from saved fits
+```
+
+Each run fits one `--outcome`, a `config.CAUSAL_OUTCOMES` key, so the four can
+run as separate processes. The group is built and filtered as in
+`scripts/responses.py`: biased and ephys sessions, deduplicated.
+
+| Outcome | Per trial | Model |
+|---|---|---|
+| `log_reaction_time` | log of first movement - stimulus onset | OLS (`analysis.SubstitutableOLS`) |
+| `log_response_time` | log of choice - stimulus onset | OLS |
+| `accuracy` | `feedbackType == 1` | Firth-penalized logistic (`analysis.SubstitutableLogit`) |
+| `choice` | chosen side contralateral to the fiber | Firth-penalized logistic |
+
+Two activity predictors are measured per recording off the stored
+stimulus-onset cut, neither baseline-corrected: `baseline`, the mean over
+`RESPONSES['baseline']['window']` (-350 to -100 ms), z-scored within the
+recording; and `stimulus_slope`, the least-squares slope over
+`config.CAUSAL_STIMULUS_WINDOW` (10 to 200 ms, `analysis.compute_response_slope`).
+
+Every model holds three controls: contrast as a categorical (unsigned for the
+timing and accuracy outcomes, hemisphere-relative signed for choice, with -0
+and +0 one level), the block side relative to the fiber (contra-likely,
+unbiased, ipsi-likely) and the z-scored quiescence period. Trials are go
+trials with positive reaction and response times; there is no minimum
+reaction time. Each recording x outcome x model needs
+`config.MIN_TRIALS_PERSESSION` trials and is capped at
+`config.MAX_TRIALS_PERSESSION`. `config.CAUSAL_DROPPED_TERMS` holds the two
+models per contrast family in the `RESPONSE_DROPPED_TERMS` shape:
+
+| Model | Trials | Label | Reference | Reduced |
+|---|---|---|---|---|
+| `baseline` | all selected | `baseline` | controls + baseline | controls |
+| `baseline` | all selected | `baseline:contrast` | controls + baseline + baseline x contrast | controls + baseline |
+| `joint` | `reaction_time` > 0.2 s | `baseline` | controls + baseline + stimulus_slope | controls + stimulus_slope |
+| `joint` | `reaction_time` > 0.2 s | `stimulus_slope` | controls + baseline + stimulus_slope | controls + baseline |
+
+The swap replaces only the activity columns, so `baseline:contrast` is nulled
+by a donor's baseline against the focal contrast with the focal `baseline`
+main effect kept, as the response models null an interaction. Donors are other
+mice recording the same target (`donor_scope='same_target'`), one frame per
+recording.
+
+Outputs go to `results/baseline/` and `figures/baseline/`:
+
+| File | Holds |
+|---|---|
+| `causal_persession_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
+| `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_persession_target.csv`, keyed by those four columns |
+| `{target_NM}_{outcome}.svg` | the drop-one figure, the four labels along x, each named by its model |
+| `{outcome}_tercile.svg`, `{outcome}_tercile_diff.svg` | the outcome per relative contrast in the bottom and top baseline thirds, and their difference, over every recording of each target |
+| `{target_NM}_block_switch.svg` | baseline and the fractions of contra and ipsi choices from 10 trials before to 10 after a switch into a contra-likely or ipsi-likely block, averaged within mouse, then across mice |
+| `{outcome}_schematic.svg` | the example session's baseline and outcome per trial |
+
+For the logistic outcomes the `delta_r2` column holds deviance explained, so
+the assembler and the figure read it unchanged.
+
+#### Statistical design decisions (causal models)
+
+- **The claim is co-variation within a session beyond what is common across
+  sessions.** A significant label says that on the trials of one session,
+  activity and behavior vary together more than activity from another mouse's
+  session would with the same behavior. Slower state, drifting over a session
+  or across days, is left to later analyses that extract it; nothing here
+  detrends the signal or adds a slow covariate.
+- **Two models per outcome.** `stimulus_slope` is read over the first 200 ms,
+  so it needs trials with no movement in that window, 77% of go trials. The
+  baseline test runs on every selected trial in its own model, so it does not
+  lose the fast trials the slope cannot use. The `joint` model then asks
+  whether each predictor carries information the other does not.
+- **The stimulus predictor ends at 0.2 s and is a slope.** A predictor must
+  precede the behavior it predicts, and the window ends where the joint
+  model's trials begin to move. A slope is less coupled to the baseline than
+  the baseline-subtracted mean: median correlation with baseline -0.03 to
+  -0.13 by target, against -0.06 to -0.29.
+- **Accuracy and choice are fitted by Firth-penalized logistic regression with
+  contrast categorical.** At high contrast a recording often has a level where
+  every trial is correct; ordinary maximum likelihood then sends that level's
+  coefficient to infinity (separation). Firth's penalty, half the log
+  determinant of the Fisher information added to the log-likelihood, keeps
+  every estimate finite, so contrast can stay categorical. Categorical
+  contrast matters because the slope depends on contrast: a parametric
+  contrast term would leave behind contrast effects that a contrast-dependent
+  activity predictor could absorb. The test statistic is twice the penalized
+  log-likelihood gain.
+  Firth D (1993). Bias reduction of maximum likelihood estimates.
+  *Biometrika* 80:27-38. doi:10.1093/biomet/80.1.27
+  Heinze G, Schemper M (2002). A solution to the problem of separation in
+  logistic regression. *Statistics in Medicine* 21:2409-2419.
+  doi:10.1002/sim.1047
+- **Deviance explained is the logistic effect size.** It is the
+  log-likelihood gain of the reference over the reduced model divided by
+  minus the log-likelihood of the intercept-only model: the difference of
+  McFadden's R² between the two fits, the logistic counterpart of ΔR². The
+  denominator is the same for every swapped refit, since a swap never touches
+  the outcome.
+- **Donors record the same target.** The slow structure of activity differs
+  between populations, so chance for a VTA-DA recording is set by other
+  VTA-DA recordings. Donors are still other mice only, as in the response
+  models.
+- **Block prior and quiescence period are controls; trial history and the
+  actual pre-stimulus wait are not.** The task sets the block and the
+  required quiescence, and both can move baseline and behavior together. The
+  previous outcome and choice, and the movement during the wait before
+  stimulus onset, are behavior; controlling them here would remove part of
+  what activity might explain. They are deferred to a trial-history analysis
+  and a baseline-versus-movement follow-up.
+- **The correction family is target x outcome.** The four labels of one
+  target and outcome are what one figure shows and one conclusion rests on,
+  so Benjamini-Hochberg runs over them. Targets and outcomes are not
+  corrected against each other, for the reasons given for the response
+  models.
 
 ### `data/qc_photometry.pqt` — one row per (session, brain region)
 
