@@ -32,7 +32,9 @@ Two across-mouse neural figures per target-NM cohort plot each (mouse, DDM
 state)'s session-averaged mean response, outcome difference, side difference
 and contrast difference, one row per window, one marker per mouse.
 ``figures/ddm-hmm/encoding/raw/{target_NM}.svg`` plots them against the
-state's ``k``, ``a0`` and bias strength ``|a0 − 0.5|``, one block each.
+state's ``k``, its bias toward the fiber's contralateral side (``a0``,
+flipped for right fibers; none for a fiber without a hemisphere) and bias
+strength ``|a0 − 0.5|``, one block each.
 ``figures/ddm-hmm/encoding/pca/{target_NM}.svg`` plots them against the state's PC1 and
 PC2 of ``B``, ``k`` and ``|a0 − 0.5|``, each centered within mouse, from one
 PCA over every fitted mouse; each block's label lists its loadings. Every
@@ -119,7 +121,8 @@ POPULATION_QUANTITIES = {'magnitude': 'mean response',
                          'side': 'contra − ipsi stimulus (SD)',
                          'contrast': '100 % − 6.25 % contrast (SD)'}
 # The DDM parameters the population figure plots against, one block each.
-POPULATION_PARAMS = {'k': 'k', 'a0': 'a₀', 'abs_bias': '|a₀ − 0.5|'}
+POPULATION_PARAMS = {'k': 'k', 'contra_bias': 'contralateral bias',
+                     'abs_bias': '|a₀ − 0.5|'}
 # The DDM parameters the PCA runs on and the parameter scatter plots raw, with
 # their names in the PC block labels and on the scatter's axes.
 # Bias enters as its strength, |a0 − 0.5|: many mice hold states biased each
@@ -573,6 +576,19 @@ def state_encoding(frame: pd.DataFrame, differences: dict,
     return table.merge(params, on='state')
 
 
+def contra_bias(params: pd.DataFrame, hemisphere: str) -> pd.DataFrame:
+    """Add ``contra_bias``: a state's bias toward the fiber's contralateral side.
+
+    ``a0`` above 0.5 is a rightward bias, so it is contralateral to a left
+    fiber and kept as is, and ipsilateral to a right fiber and flipped to
+    ``1 − a0``. This puts bias on the same fiber-relative footing as the
+    contra − ipsi differences it is plotted against. A fiber with no
+    hemisphere has no contralateral side and gets NaN.
+    """
+    sign = {'l': 1.0, 'r': -1.0}.get(hemisphere, np.nan)
+    return params.assign(contra_bias=0.5 + sign * (params['a0'] - 0.5))
+
+
 def param_components(params: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]]:
     """Place every mouse's states on the leading PCs of their DDM parameters.
 
@@ -728,7 +744,8 @@ def main(one=None, show: bool = False) -> None:
             label = f'{subject} {hemisphere}'.strip()
             encoding.append(
                 state_encoding(recording, panels['differences'],
-                               params[params['mouse'] == subject])
+                               contra_bias(params[params['mouse'] == subject],
+                                           hemisphere))
                 .assign(recording=label, hemisphere=hemisphere))
             n_recordings += 1
         print(f"  {subject}: {len(sessions)} measured sessions")

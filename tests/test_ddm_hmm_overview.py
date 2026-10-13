@@ -840,3 +840,15 @@ def test_show_keeps_the_parameter_scatter_open(monkeypatch):
     assert closed == []
     ddm._save(fig, 'ddm_param_scatter')
     assert closed == [fig]
+
+
+@pytest.mark.parametrize('hemisphere, expected', [
+    ('l', [0.3, 0.8]), ('r', [0.7, 0.2]), ('', [np.nan, np.nan])])
+def test_contra_bias_codes_bias_toward_the_fiber_s_contralateral_side(
+        hemisphere, expected):
+    """``a0`` above 0.5 is a rightward bias, contralateral to a left fiber."""
+    params = pd.DataFrame({'mouse': 'M1', 'state': [1, 2], 'a0': [0.3, 0.8]})
+
+    coded = ddm.contra_bias(params, hemisphere)
+
+    assert np.allclose(coded['contra_bias'], expected, equal_nan=True)
