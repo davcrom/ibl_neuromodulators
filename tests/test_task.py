@@ -38,6 +38,19 @@ class TestAddRelativeContrast:
         assert out['choice_side'].tolist() == [
             'contra', 'ipsi', 'contra', 'ipsi']
 
+    def test_block_side_relative_to_fiber(self):
+        # probabilityLeft 0.2 makes right likely: contra for an 'l' fiber,
+        # ipsi for an 'r' fiber. 0.5 is the unbiased block on either.
+        df = pd.DataFrame({
+            'hemisphere': ['l', 'l', 'l', 'r', 'r', 'r'],
+            'stim_side': ['left'] * 6,
+            'signed_contrast': [-25.0] * 6,
+            'probabilityLeft': [0.2, 0.5, 0.8, 0.2, 0.5, 0.8],
+        })
+        out = add_relative_contrast(df)
+        assert out['block_side'].tolist() == [
+            'contra', 'unbiased', 'ipsi', 'ipsi', 'unbiased', 'contra']
+
 
 # =============================================================================
 # Fixtures

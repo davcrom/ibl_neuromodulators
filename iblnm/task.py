@@ -312,6 +312,9 @@ def add_relative_contrast(df):
       side              : stimulus side, 'contra' or 'ipsi'
       choice_side       : chosen side, 'contra' or 'ipsi' (only when the frame
                           carries a ``choice`` column)
+      block_side        : side the block makes likely, 'contra', 'ipsi' or
+                          'unbiased' (``probabilityLeft`` 0.5); only when the
+                          frame carries a ``probabilityLeft`` column
     """
     df = df.copy()
     contra_side = df['hemisphere'].map({'l': 'right', 'r': 'left'}).fillna('right')
@@ -320,6 +323,11 @@ def add_relative_contrast(df):
         chosen_side = np.where(df['choice'] == -1, 'right', 'left')
         df['choice_side'] = np.where(
             chosen_side == contra_side.values, 'contra', 'ipsi')
+    if 'probabilityLeft' in df.columns:
+        likely_side = np.where(df['probabilityLeft'] < 0.5, 'right', 'left')
+        df['block_side'] = np.select(
+            [df['probabilityLeft'] == 0.5, likely_side == contra_side.values],
+            ['unbiased', 'contra'], 'ipsi')
     hemi_sign = df['hemisphere'].map({'l': 1, 'r': -1}).fillna(1)
     df['relative_contrast'] = df['signed_contrast'] * hemi_sign
     return df
