@@ -31,13 +31,17 @@ from iblnm.config import (CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
                           CAUSAL_STIMULUS_WINDOW, FIGURE_DPI,
                           MIN_TRIALS_PERSESSION,
                           OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
-                          PERSESSION_PVAL_SEED, RESPONSES, RESULTS_DIR,
+                          PERSESSION_PVAL_SEED, PROJECT_ROOT, RESPONSES,
+                          RESULTS_DIR,
                           SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT,
                           zscore)
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
                         assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
-from iblnm.vis import causal_label, plot_ols_dropone_target_violin
+from iblnm.vis import (causal_label, plot_baseline_schematic,
+                       plot_baseline_tercile_curves,
+                       plot_baseline_tercile_difference,
+                       plot_ols_dropone_target_violin)
 
 from iblphotometry import processing
 
@@ -336,6 +340,29 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
         group_cols=CAUSAL_FDR_GROUP_COLS)
 
 
+def baseline_trials(ps, outcome: str) -> dict[str, pd.DataFrame]:
+    """Every recording's baseline-model trials, as the figures read them.
+
+    Returns
+    -------
+    dict[str, pandas.DataFrame]
+        Region -> one row per trial under the ``baseline`` model's criteria:
+        ``baseline``, the hemisphere-relative ``relative_contrast`` and the
+        ``outcome`` (NaN where the trial has none), in ``ps.brain_region``
+        order.
+    """
+    dependent = CAUSAL_OUTCOMES[outcome][0]
+    activity = measure_activity(ps)
+    frames = {}
+    for region in activity.index.unique('brain_region'):
+        select_recording(ps, activity, region)
+        ps.filter_trials(**CAUSAL_TRIAL_CRITERIA['baseline'])
+        trials = _relative_trials(ps, region)
+        frames[region] = trials[['baseline', 'relative_contrast']].assign(
+            outcome=OUTCOME_VALUES[dependent](trials))
+    return frames
+
+
 def tercile_curves(ps, outcome: str) -> list[tuple[str, pd.DataFrame]]:
     """Every recording's low- vs high-baseline curve of one outcome.
 
@@ -351,19 +378,11 @@ def tercile_curves(ps, outcome: str) -> list[tuple[str, pd.DataFrame]]:
     list of (str, pandas.DataFrame)
         ``(target_NM, curve)`` per recording, in ``ps.brain_region`` order.
     """
-    dependent = CAUSAL_OUTCOMES[outcome][0]
-    activity = measure_activity(ps)
     targets = dict(zip(ps.brain_region, ps.target_NM))
-    curves = []
-    for region in activity.index.unique('brain_region'):
-        select_recording(ps, activity, region)
-        ps.filter_trials(**CAUSAL_TRIAL_CRITERIA['baseline'])
-        trials = _relative_trials(ps, region)
-        curves.append((targets[region], analysis.tercile_split_curves(
-            trials['baseline'].to_numpy(),
-            trials['relative_contrast'].to_numpy(),
-            OUTCOME_VALUES[dependent](trials).to_numpy())))
-    return curves
+    return [(targets[region], analysis.tercile_split_curves(
+                trials['baseline'], trials['relative_contrast'],
+                trials['outcome']))
+            for region, trials in baseline_trials(ps, outcome).items()]
 
 
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
@@ -431,10 +450,35 @@ def parse_args(argv=None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+BASELINE_RESULTS_DIR = RESULTS_DIR / 'baseline'
+BASELINE_FIGURES_DIR = PROJECT_ROOT / 'figures/baseline'
+
+
+def fits_path(outcome: str) -> Path:
+    """One outcome's per-recording table, written by its own --reprocess."""
+    return BASELINE_RESULTS_DIR / f'causal_persession_{outcome}.parquet'
+
+
+def plot_tercile_figures(group, outcome: str, figures_dir: Path) -> None:
+    """Save the outcome's tercile curves and differences over every recording.
+
+    ``{outcome}_tercile.svg`` and ``{outcome}_tercile_diff.svg``, one axes per
+    target, from :func:`tercile_curves` run over the whole group.
+    """
+    curves_by_target = {}
+    for curves in group.process(tercile_curves, outcome=outcome):
+        for target_nm, curve in curves or []:
+            curves_by_target.setdefault(target_nm, []).append(curve)
+    for name, plotter in (('tercile', plot_baseline_tercile_curves),
+                          ('tercile_diff', plot_baseline_tercile_difference)):
+        fig = plotter(curves_by_target, outcome)
+        fig.savefig(figures_dir / f'{outcome}_{name}.svg', dpi=FIGURE_DPI,
+                    bbox_inches='tight')
+        plt.close(fig)
+
+
 if __name__ == '__main__':
     args = parse_args()
-    fits_path = (RESULTS_DIR / 'baseline'
-                 / f'causal_persession_{args.outcome}.parquet')
 
     one = _get_default_connection()
     group = PhotometrySessionGroup.from_catalog(
@@ -459,15 +503,40 @@ if __name__ == '__main__':
         fits = group.collect_fits(
             group.process(fit_session, outcome=args.outcome, donors=donors),
             columns=CAUSAL_PERSESSION_COLUMNS)
-        fits_path.parent.mkdir(parents=True, exist_ok=True)
-        fits.to_parquet(fits_path, index=False)
-        print(f"Saved per-recording fits to {fits_path}")
-    else:
-        if not fits_path.exists():
-            print(f"Error: {fits_path} not found. Run `python scripts/"
-                  f"baseline.py --outcome {args.outcome} --reprocess` first.")
-            raise SystemExit(1)
-        fits = group.filter_to_recordings(pd.read_parquet(fits_path))
+        BASELINE_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        fits.to_parquet(fits_path(args.outcome), index=False)
+        print(f"Saved per-recording fits to {fits_path(args.outcome)}")
+    elif not fits_path(args.outcome).exists():
+        print(f"Error: {fits_path(args.outcome)} not found. Run `python "
+              f"scripts/baseline.py --outcome {args.outcome} --reprocess` "
+              "first.")
+        raise SystemExit(1)
 
-    print(fits.groupby(['target_NM', 'model', 'predictor'])['delta_r2']
-          .describe()[['count', 'mean', '50%']].to_string())
+    # The target table covers every outcome fitted so far; its correction
+    # families are per outcome, so one outcome's q-values do not depend on
+    # which others have been fitted.
+    fits = group.filter_to_recordings(pd.concat(
+        [pd.read_parquet(fits_path(outcome)) for outcome in CAUSAL_OUTCOMES
+         if fits_path(outcome).exists()], ignore_index=True))
+    table = target_table(fits)
+    table.to_csv(BASELINE_RESULTS_DIR / 'causal_target.csv', index=False)
+    print(table[table['outcome'] == args.outcome].to_string(index=False))
+
+    BASELINE_FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    plot_target_figures(fits, table, args.outcome, BASELINE_FIGURES_DIR)
+    print("Measuring tercile curves...")
+    plot_tercile_figures(group, args.outcome, BASELINE_FIGURES_DIR)
+
+    example = group.sessions[group.sessions['eid'] == EXAMPLE_EID]
+    if len(example):
+        # The example session's first recording.
+        trials = next(iter(baseline_trials(
+            PhotometrySession(example.iloc[0], one=one), args.outcome)
+            .values()))
+        fig = plot_baseline_schematic(trials['baseline'].to_numpy(),
+                                      trials['outcome'].to_numpy(),
+                                      args.outcome)
+        fig.savefig(BASELINE_FIGURES_DIR / f'{args.outcome}_schematic.svg',
+                    dpi=FIGURE_DPI, bbox_inches='tight')
+        plt.close(fig)
+    print(f"Figures saved to {BASELINE_FIGURES_DIR}")
