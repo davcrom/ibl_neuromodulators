@@ -1226,7 +1226,7 @@ class TestPlotOlsTotalR2Violin:
 class TestPlotOlsDroponeTargetViolin:
     """``plot_unique_contribution`` — one target-NM, one slot per
     drop-one label: a violin over recordings, one dot per mouse, and the
-    per-target table's pooled bar and interval."""
+    per-target table's pooled diamond and interval."""
 
     # Per-mouse recording offsets added to a label's base ΔR². VTA-DA has three
     # mice; DR-5HT sits far above, so a mark reaching 0.5 read the wrong target.
@@ -1264,29 +1264,28 @@ class TestPlotOlsDroponeTargetViolin:
         """The panel's artists of one kind, left to right by x."""
         return sorted((c for c in ax.collections if c.get_gid() == gid),
                       key=lambda c: np.asarray(c.get_offsets())[:, 0].mean()
-                      if gid == 'mice'
-                      else c.get_segments()[0][:, 0].mean())
+                      if gid != 'interval'
+                      else c.get_segments()[0][0, 0])
 
-    def test_bar_interval_and_mouse_dots_read_the_tables(self):
-        """Each label's horizontal bar sits at the table's pooled value,
-        centred on its slot, its interval spans the two bounds, and it
-        carries one dot per mouse at that mouse's mean."""
+    def test_diamond_interval_and_mouse_dots_read_the_tables(self):
+        """Each label's diamond sits at the table's pooled value on its slot,
+        its interval spans the two bounds, and it carries one dot per mouse
+        at that mouse's mean."""
         from iblnm.vis import (DROPONE_TERM_CLASSES,
                                plot_unique_contribution)
         terms = DROPONE_TERM_CLASSES['main']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]
-        bars = self._marks(ax, 'pooled')
+        diamonds = self._marks(ax, 'pooled')
         intervals = self._marks(ax, 'interval')
         dots = self._marks(ax, 'mice')
-        assert len(bars) == len(intervals) == len(dots) == len(terms)
-        for i, (bar, interval, dot) in enumerate(zip(bars, intervals, dots)):
+        assert len(diamonds) == len(intervals) == len(dots) == len(terms)
+        for i, (diamond, interval, dot) in enumerate(
+                zip(diamonds, intervals, dots)):
             base = 0.1 * (i + 1)
-            segment = bar.get_segments()[0]
-            assert segment[:, 1] == pytest.approx([base + 0.02] * 2)
-            assert segment[:, 0].mean() == pytest.approx(i)
-            assert np.ptp(segment[:, 0]) > 0
+            assert np.asarray(diamond.get_offsets())[0] == pytest.approx(
+                [i, base + 0.02])
             assert sorted(interval.get_segments()[0][:, 1]) == pytest.approx(
                 [base + 0.005, base + 0.035])
             assert sorted(np.asarray(dot.get_offsets())[:, 1]) == pytest.approx(
@@ -1311,9 +1310,9 @@ class TestPlotOlsDroponeTargetViolin:
     @pytest.mark.parametrize('q_value, significant', [(0.001, True),
                                                       (0.05, False),
                                                       (0.5, False)])
-    def test_bar_and_interval_gray_unless_qvalue_below_alpha(self, q_value,
-                                                             significant):
-        """The pooled bar and its interval keep the target color below
+    def test_diamond_and_interval_gray_unless_qvalue_below_alpha(
+            self, q_value, significant):
+        """The pooled diamond and its interval keep the target color below
         ``PERSESSION_SIGNIFICANCE_ALPHA`` and are gray at or above it; the
         mouse dots keep the target color, outlined solid and faintly
         filled."""
@@ -1329,7 +1328,7 @@ class TestPlotOlsDroponeTargetViolin:
         expected = target if significant else colors.to_hex('gray')
         ax = fig.axes[0]
         hexes = lambda rgba: {colors.to_hex(c, keep_alpha=False) for c in rgba}
-        assert hexes(b.get_color()[0] for b in self._marks(ax, 'pooled')) \
+        assert hexes(d.get_facecolor()[0] for d in self._marks(ax, 'pooled')) \
             == {expected}
         assert hexes(i.get_color()[0] for i in self._marks(ax, 'interval')) \
             == {expected}
@@ -1371,7 +1370,7 @@ class TestPlotOlsDroponeTargetViolin:
     def test_columns_from_caller_named_field(self):
         """Columns taken from ``outcome`` on a frame with no ``event``: one
         panel column per outcome present, in the caller's order, each reading
-        its own outcome's table rows for the pooled bar."""
+        its own outcome's table rows for the pooled diamond."""
         from iblnm.vis import plot_unique_contribution
         terms = ['baseline', 'stimulus_slope']
         outcomes = ['choice', 'accuracy']
@@ -1388,8 +1387,8 @@ class TestPlotOlsDroponeTargetViolin:
 
         assert [ax.get_title() for ax in fig.axes] == outcomes
         for k, ax in enumerate(fig.axes):
-            pooled = [bar.get_segments()[0][0, 1]
-                      for bar in self._marks(ax, 'pooled')]
+            pooled = [np.asarray(diamond.get_offsets())[0, 1]
+                      for diamond in self._marks(ax, 'pooled')]
             assert pooled == pytest.approx(
                 [0.1 * (i + 1) + 0.02 + k for i in range(len(terms))])
         plt.close(fig)

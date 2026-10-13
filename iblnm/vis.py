@@ -2667,7 +2667,7 @@ def plot_lmm_reliability(reliability_df, full_r2, title):
 _SUBJECT_SPACING = 0.7       # x between consecutive subjects within a target-NM
 _TARGETNM_GAP = 1.0          # blank x between consecutive target-NM groups
 _SESSION_MARKER_SIZE = 27    # dot area for a single session or mouse
-_POOLED_BAR_WIDTH = 0.3      # x length of a pooled ΔR²'s bar, in slots
+_POOLED_MARKER_SIZE = 60     # diamond area for a pooled ΔR²
 _INTERVAL_LINEWIDTH = 3.0    # thickness of a pooled ΔR²'s interval bar
 
 
@@ -2786,9 +2786,8 @@ def _target_violin(ax, slot, vals, color):
 def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
 
-    The pooled value is a short horizontal bar in ``color``, crossing a
-    vertical line in the same color spanning the hierarchical-bootstrap
-    interval. The mouse
+    The pooled value is a diamond in ``color`` over a vertical line in the
+    same color spanning the hierarchical-bootstrap interval. The mouse
     means are dots jittered along x, outlined in ``mouse_color`` and faintly
     filled with it. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
     ``'interval'``), which names it in the written SVG.
@@ -2804,14 +2803,11 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
         The cell's per-target table row (``data.RESPONSE_OLS_PVAL_COLUMNS``):
         ``delta_r2``, ``delta_r2_low`` and ``delta_r2_high`` are read.
     color : color
-        Bar and interval color: the target-NM color, or gray where the cell's
+        Diamond and interval color: the target-NM color, or gray where the cell's
         ``q_value`` is not significant (``_qvalue_color``).
     mouse_color : color
         Dot color: the violin's target-NM color, whatever the significance.
     """
-    ax.hlines(summary['delta_r2'], slot - _POOLED_BAR_WIDTH / 2,
-              slot + _POOLED_BAR_WIDTH / 2, color=color,
-              linewidth=_INTERVAL_LINEWIDTH, zorder=5, gid='pooled')
     # Fixed seed, so a redrawn figure places every dot where it was.
     jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(mouse_means))
     ax.scatter(slot + jitter, mouse_means, marker='o',
@@ -2821,6 +2817,8 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color, mouse_color):
     ax.vlines(slot, summary['delta_r2_low'], summary['delta_r2_high'],
               color=color, linewidth=_INTERVAL_LINEWIDTH, zorder=4,
               gid='interval')
+    ax.scatter(slot, summary['delta_r2'], marker='D', color=color,
+               edgecolors='k', s=_POOLED_MARKER_SIZE, zorder=5, gid='pooled')
 
 
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
@@ -2878,7 +2876,7 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         Takes the ``column_col`` values present and returns them in plot
         order.
     alpha : float
-        False-discovery-rate threshold; a pooled bar keeps its color when
+        False-discovery-rate threshold; a pooled diamond keeps its color when
         its row's ``q_value < alpha``.
 
     Returns
@@ -2961,8 +2959,8 @@ def plot_unique_contribution(df, target_nm, terms, target_pvalues,
 
     Each label is a violin of the target's per-recording ``delta_r2`` in the
     target's color, one dot per mouse at that mouse's mean in the same color,
-    and the per-target table's pooled ΔR² as a bar with its bootstrap
-    interval. The bar and interval take the target's color where the label's
+    and the per-target table's pooled ΔR² as a diamond over its bootstrap
+    interval. The diamond and interval take the target's color where the label's
     ``q_value`` is below ``alpha`` and gray otherwise. See
     ``_persession_target_grid``.
 
