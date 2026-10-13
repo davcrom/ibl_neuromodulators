@@ -2938,19 +2938,20 @@ def _target_violin(ax, slot, vals, color):
     vals : np.ndarray
         Pooled per-recording values across the group's subjects in one cell.
     color : color
-        Violin face/edge color (the target-NM color).
+        Violin face/edge color (the target-NM color). The face is faint so
+        the pooled interval bar, drawn in the same color, stays visible.
     """
     parts = ax.violinplot([vals], positions=[slot], showextrema=False)
     for body in parts['bodies']:
-        body.set_facecolor(color)
+        body.set_facecolor(colors.to_rgba(color, 0.2))
         body.set_edgecolor(color)
-        body.set_alpha(0.7)
+        body.set_alpha(None)
 
 
 def _pooled_estimate(ax, slot, mouse_means, summary, color):
     """Draw one cell's mouse means and its pooled ΔR² with interval at ``slot``.
 
-    The mouse means are plain black dots; the pooled value is a larger marker
+    The mouse means are plain black dots, jittered along x; the pooled value is a larger marker
     in ``color`` over a vertical bar spanning the hierarchical-bootstrap
     interval. Each artist carries a ``gid`` (``'mice'``, ``'pooled'``,
     ``'interval'``), which names it in the written SVG.
@@ -2969,7 +2970,9 @@ def _pooled_estimate(ax, slot, mouse_means, summary, color):
         Marker and bar color: the target-NM color, or gray where the cell's
         ``q_value`` is not significant (``_qvalue_color``).
     """
-    ax.scatter(np.full(len(mouse_means), slot), mouse_means, marker='o',
+    # Fixed seed, so a redrawn figure places every dot where it was.
+    jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(mouse_means))
+    ax.scatter(slot + jitter, mouse_means, marker='o',
                color='k', s=_SESSION_MARKER_SIZE, alpha=0.6, zorder=3,
                gid='mice')
     ax.vlines(slot, summary['delta_r2_low'], summary['delta_r2_high'],

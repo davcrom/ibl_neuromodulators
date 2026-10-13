@@ -1289,6 +1289,21 @@ class TestPlotOlsDroponeTargetViolin:
                 [base + 0.005, base + 0.02, base + 0.035])
         plt.close(fig)
 
+    def test_mouse_dots_jittered_about_their_slot(self):
+        """Each label's mouse dots sit at distinct x positions within a
+        quarter-slot of the label's slot, so mice with equal means stay
+        separable."""
+        from iblnm.vis import (DROPONE_TERM_CLASSES,
+                               plot_ols_dropone_target_violin)
+        terms = DROPONE_TERM_CLASSES['main']
+        fig = plot_ols_dropone_target_violin(
+            self._df(terms), 't', 'VTA-DA', terms, self._table(terms))
+        for slot, dot in enumerate(self._marks(fig.axes[0], 'mice')):
+            xs = np.asarray(dot.get_offsets())[:, 0]
+            assert len(set(xs)) == len(xs)
+            assert np.all(np.abs(xs - slot) <= 0.25)
+        plt.close(fig)
+
     @pytest.mark.parametrize('q_value, significant', [(0.001, True),
                                                       (0.05, False),
                                                       (0.5, False)])
