@@ -2568,6 +2568,29 @@ def _target_violin(ax, slot, vals, color):
         body.set_alpha(None)
 
 
+def _target_box(ax, slot, vals, color):
+    """Draw one group's pooled per-recording values as a box at ``slot``.
+
+    The alternative to :func:`_target_violin` for small panels, where a
+    right-skewed spread draws as a spike whose tail sets the y-range: median
+    and quartiles, whiskers reaching the most extreme recordings inside the
+    5th–95th percentile range, no outlier points. Same signature, so either can be passed as a grid's ``spread``.
+    Whiskers and median carry ``gid`` ``'whisker'`` and ``'median'``.
+    """
+    parts = ax.boxplot([vals], positions=[slot], whis=(5, 95), widths=0.5,
+                       showfliers=False, patch_artist=True)
+    for box in parts['boxes']:
+        box.set_facecolor(colors.to_rgba(color, 0.2))
+        box.set_edgecolor(color)
+    for name in ('whiskers', 'caps', 'medians'):
+        for line in parts[name]:
+            line.set_color(color)
+    for line in parts['whiskers']:
+        line.set_gid('whisker')
+    for line in parts['medians']:
+        line.set_gid('median')
+
+
 def _pooled_estimate(ax, slot, top, mouse_means, summary, color, mouse_color,
                      annotate=True):
     """Draw one cell's mouse means and its pooled ΔR² above null with interval
@@ -2640,7 +2663,7 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                             select=None, pvalues=None, column_col='event',
                             column_order=_sort_events,
                             alpha=PERSESSION_SIGNIFICANCE_ALPHA, axes=None,
-                            annotate=True):
+                            annotate=True, spread=_target_violin):
     """Pooled-violin grid: ``rows`` by ``column_col`` columns, one y-axis.
 
     Shared layout for the per-session figures that pool subjects into one
@@ -2700,6 +2723,9 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         figure.
     annotate : bool
         Print each pooled estimate's p-value over its violin.
+    spread : callable
+        Draws one slot's per-recording values, ``(ax, slot, vals, color)``:
+        :func:`_target_violin` (default) or :func:`_target_box`.
 
     Returns
     -------
@@ -2746,8 +2772,10 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                     continue
                 target_nm = group_rows['target_NM'].iloc[0]
                 base_color = TARGETNM_COLORS.get(target_nm, 'gray')
-                _target_violin(ax, slot, group_rows[value_col].values,
-                               base_color)
+                # A recording the swap test could not score is NaN; one of
+                # them would blank the whole spread.
+                spread(ax, slot, group_rows[value_col].dropna().values,
+                       base_color)
                 if pvalues is None:
                     continue
                 summary = _rows_matching(

@@ -1506,6 +1506,40 @@ class TestPersessionTargetGridAxes:
         assert fig.get_supylabel() == ''
         plt.close(host)
 
+    def test_box_spread_whiskers_at_5th_and_95th_percentiles(self):
+        """``spread=_target_box``: a box per slot over the recordings, its
+        whiskers at the most extreme recordings inside their 5th–95th
+        percentile range, no outlier points."""
+        from iblnm.vis import _target_box
+        host, axes = plt.subplots(1, 1, squeeze=False)
+        df = self._df(['contrast'])
+        self._grid(['contrast'], axes, spread=_target_box)
+        vta = df.loc[df['target_NM'] == 'VTA-DA', 'delta_r2_above_null']
+        whisker_ends = sorted(
+            line.get_ydata()[1] for line in axes[0, 0].lines
+            if line.get_gid() == 'whisker')
+        low, high = np.percentile(vta, [5, 95])
+        assert whisker_ends[:2] == pytest.approx(
+            [vta[vta >= low].min(), vta[vta <= high].max()])
+        assert not [line for line in axes[0, 0].lines
+                    if line.get_gid() == 'flier' and len(line.get_xdata())]
+        plt.close(host)
+
+    def test_spread_drawn_from_finite_recordings_when_some_are_nan(self):
+        """A recording the swap test could not score (NaN) is left out of the
+        box rather than blanking it."""
+        from iblnm.vis import _persession_target_grid, _target_box
+        df = self._df(['contrast'])
+        df.loc[df.index[0], 'delta_r2_above_null'] = np.nan
+        host, axes = plt.subplots(1, 1, squeeze=False)
+        _persession_target_grid(
+            df, None, [('contrast', 'delta_r2_above_null', 'contrast')], '',
+            group_col='target_NM', axes=axes, spread=_target_box)
+        medians = [line.get_ydata()[0] for line in axes[0, 0].lines
+                   if line.get_gid() == 'median']
+        assert len(medians) == 2 and np.all(np.isfinite(medians))
+        plt.close(host)
+
     def test_annotate_false_draws_marks_without_pvalue_text(self):
         host, axes = plt.subplots(1, 1, squeeze=False)
         self._grid(['contrast'], axes, annotate=False)
