@@ -42,7 +42,8 @@ strength ``|a0 − 0.5|``, one block each.
 PC2 of ``B``, ``k`` and ``|a0 − 0.5|``, each centered within mouse, from one
 PCA over every fitted mouse; each block's label lists its loadings. Every
 panel carries a within-recording Spearman rho (values centered on their
-recording's mean), its p-value from shuffling within recording, and its
+recording's mean), its repeated-measures p-value (t test on points −
+recordings − 1 degrees of freedom), and its
 Benjamini–Hochberg q-value over the figure's panels; a panel with q < 0.05 is
 bold, starred and framed.
 
@@ -84,7 +85,7 @@ from iblnm.config import (
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
-    add_fdr_qvalues, fit_lagged_kernels, grouped_permutation_spearman,
+    add_fdr_qvalues, fit_lagged_kernels, repeated_measures_spearman,
     normalized_outcome_difference, principal_component_scores,
     state_dwell_times, switch_indexers, transition_traces,
 )
@@ -142,11 +143,6 @@ POPULATION_PARAMS = {'k': 'k', 'contra_bias': 'contralateral bias',
 # way, and the components should carry how biased a state is, not to which side.
 # k comes first, so it is the x-axis of the scatter's 3D axes and first two pairs.
 PCA_PARAMS = {'k': 'k', 'B': 'B', 'abs_bias': '|a₀ − 0.5|'}
-# Within-recording shuffles behind each population panel's Spearman p-value,
-# and their seed, so the p-values are the same on every run. Enough that the
-# smallest reachable p clears a Benjamini–Hochberg cut over a figure's panels.
-SPEARMAN_PERMUTATIONS = 10000
-SPEARMAN_SEED = 0
 # Half-window in trials of the posterior kernels, and their ridge penalty.
 # Narrower than SWITCH_WINDOW: the median state run is ~2 trials, so the
 # outer lags of a wider kernel sit in neighbouring states.
@@ -654,9 +650,9 @@ def encoding_stats(cohort: pd.DataFrame, param_labels: dict) -> pd.DataFrame:
 
     Each panel — one ``param_labels`` parameter against one
     (measure, quantity) value — is tested with
-    :func:`iblnm.analysis.grouped_permutation_spearman` grouped by
-    ``recording``: rho on values centered within recording, p from
-    :data:`SPEARMAN_PERMUTATIONS` within-recording shuffles. The figure's
+    :func:`iblnm.analysis.repeated_measures_spearman` grouped by
+    ``recording``: rho on values centered within recording, p from the t test
+    on the repeated-measures degrees of freedom. The figure's
     panels are then corrected together (Benjamini–Hochberg), one family per
     figure, since each figure is read on its own.
 
@@ -677,9 +673,8 @@ def encoding_stats(cohort: pd.DataFrame, param_labels: dict) -> pd.DataFrame:
     rows = []
     for (measure, quantity), cell in cohort.groupby(['measure', 'quantity']):
         for param in param_labels:
-            rho, p = grouped_permutation_spearman(
-                cell[param], cell['value'], cell['recording'],
-                SPEARMAN_PERMUTATIONS, SPEARMAN_SEED)
+            rho, p = repeated_measures_spearman(
+                cell[param], cell['value'], cell['recording'])
             rows.append({'param': param, 'measure': measure,
                          'quantity': quantity, 'rho': rho, 'p_value': p})
     return add_fdr_qvalues(pd.DataFrame(rows))

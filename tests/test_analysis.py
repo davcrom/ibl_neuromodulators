@@ -4,6 +4,7 @@ import pandas as pd
 import patsy
 import pytest
 from scipy.stats import sem as scipy_sem
+from scipy.stats import t as student_t
 
 from iblnm.analysis import (
     add_fdr_qvalues,
@@ -11,7 +12,7 @@ from iblnm.analysis import (
     compute_response_slope,
     principal_component_scores,
     fit_lagged_kernels,
-    grouped_permutation_spearman,
+    repeated_measures_spearman,
     transition_delta_stats,
     get_responses,
     normalize_responses,
@@ -4587,7 +4588,20 @@ class TestPrincipalComponentScores:
         assert (largest > 0).all()
 
 
-class TestGroupedPermutationSpearman:
+class TestRepeatedMeasuresSpearman:
+
+    def test_p_value_uses_the_repeated_measures_degrees_of_freedom(self):
+        # 10 groups of 3: 30 points lose one mean per group, and one more
+        # for the slope, leaving 30 - 10 - 1 = 19 degrees of freedom.
+        rng = np.random.default_rng(2)
+        groups = np.repeat(np.arange(10), 3)
+        x = rng.normal(size=30)
+        y = 0.5 * x + rng.normal(size=30)
+
+        rho, p = repeated_measures_spearman(x, y, groups)
+
+        t = rho * np.sqrt(19 / (1 - rho ** 2))
+        assert p == pytest.approx(2 * student_t.sf(abs(t), 19))
 
     def test_planted_within_group_association_is_significant(self):
         rng = np.random.default_rng(1)
@@ -4595,7 +4609,7 @@ class TestGroupedPermutationSpearman:
         x = rng.normal(size=30)
         y = x + 0.1 * rng.normal(size=30)
 
-        rho, p = grouped_permutation_spearman(x, y, groups, n_permutations=1000, seed=0)
+        rho, p = repeated_measures_spearman(x, y, groups)
 
         assert rho > 0.8
         assert p < 0.05
@@ -4607,31 +4621,9 @@ class TestGroupedPermutationSpearman:
         x = np.array([1.0, 2.0, 3.0, 11.0, 12.0, 13.0])
         y = np.array([10.0, 11.0, 12.0, 0.0, 1.0, 2.0])
 
-        rho, _ = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
+        rho, _ = repeated_measures_spearman(x, y, groups)
 
         assert rho == pytest.approx(1.0)
-
-    def test_shuffles_never_cross_groups(self):
-        # Two groups of two, both concordant. Within-group shuffles reach only
-        # 4 pairings, 1 as concordant as the data: two-sided p near 0.5.
-        # Shuffling across groups would reach 24, putting p near 0.08.
-        groups = np.array([0, 0, 1, 1])
-        x = np.array([1.0, 2.0, 3.0, 4.0])
-        y = np.array([1.0, 2.0, 3.0, 4.0])
-
-        _, p = grouped_permutation_spearman(x, y, groups, n_permutations=2000, seed=0)
-
-        assert p > 0.3
-
-    def test_same_seed_gives_same_p(self):
-        rng = np.random.default_rng(3)
-        groups = np.repeat(np.arange(10), 3)
-        x, y = rng.normal(size=(2, 30))
-
-        first = grouped_permutation_spearman(x, y, groups, n_permutations=200, seed=7)
-        second = grouped_permutation_spearman(x, y, groups, n_permutations=200, seed=7)
-
-        assert first[1] == second[1]
 
     def test_non_finite_pairs_dropped_with_their_group(self):
         # Groups 0 and 2 concordant, group 1 discordant: centered rho is 1/3.
@@ -4640,7 +4632,7 @@ class TestGroupedPermutationSpearman:
         y = np.array([1.0, 2.0, 2.0, 1.0, np.inf, 1.0, 2.0, 9.0, 9.0])
         groups = np.array([0, 0, 1, 1, 1, 2, 2, 3, 3])
 
-        rho, _ = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
+        rho, _ = repeated_measures_spearman(x, y, groups)
 
         assert rho == pytest.approx(1 / 3)
 
@@ -4649,7 +4641,7 @@ class TestGroupedPermutationSpearman:
         y = np.array([1.0, 2.0, 3.0, np.nan])
         groups = np.array([0, 0, 1, 1])
 
-        rho, p = grouped_permutation_spearman(x, y, groups, n_permutations=50, seed=0)
+        rho, p = repeated_measures_spearman(x, y, groups)
 
         assert np.isnan(rho)
         assert np.isnan(p)

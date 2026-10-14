@@ -7,7 +7,8 @@ import numpy as np
 import pandas as pd
 import patsy
 from scipy.optimize import brentq
-from scipy.stats import rankdata, spearmanr
+from scipy.stats import spearmanr
+from scipy.stats import t as student_t
 from scipy.stats import sem as scipy_sem
 from tqdm import tqdm
 
@@ -908,18 +909,16 @@ def permutation_pvalue(observed: float, null, alternative: str = 'two-sided') ->
     raise ValueError(f"Unrecognized alternative: {alternative!r}")
 
 
-def grouped_permutation_spearman(
-    x, y, groups, n_permutations: int = 1000, seed: int = 0,
-) -> tuple[float, float]:
-    """Within-group Spearman correlation, tested by shuffling y within groups.
+def repeated_measures_spearman(x, y, groups) -> tuple[float, float]:
+    """Within-group Spearman correlation with a repeated-measures p-value.
 
     Points sharing a group are not independent (e.g. one recording's DDM
     states), and groups can differ in level. Both x and y are therefore
     centered on their group's mean before the correlation, so rho measures
-    whether, within a group, larger x goes with larger y, pooled over groups
-    — the rank analogue of a repeated-measures correlation. The null keeps
-    each group's x values and permutes only which of that group's y values
-    they pair with, which asks the same question.
+    whether, within a group, larger x goes with larger y, pooled over groups.
+    Centering spends one degree of freedom per group, so the p-value is the
+    two-sided t test of rho on ``n_points - n_groups - 1`` degrees of freedom:
+    the repeated-measures correlation of Bakdash & Marusich (2017), on ranks.
 
     Parameters
     ----------
@@ -928,18 +927,13 @@ def grouped_permutation_spearman(
         with their group label; a group left with one pair carries no
         within-group information and is dropped too.
     groups : 1-D array-like
-        Group label per pair; shuffles never move y across labels.
-    n_permutations : int
-        Number of within-group shuffles in the null.
-    seed : int
-        Seed for ``numpy.random.default_rng``, so the p-value is reproducible.
+        Group label per pair.
 
     Returns
     -------
     rho, p : float
-        Spearman's rho and its two-sided add-one permutation p-value
-        (``permutation_pvalue``). Both NaN when fewer than 3 pairs remain,
-        or when x or y does not vary within any group.
+        Spearman's rho and its two-sided p-value. Both NaN when fewer than 3
+        pairs remain, or when x or y does not vary within any group.
     """
     pairs = pd.DataFrame({'x': x, 'y': y, 'group': groups})
     pairs = pairs[np.isfinite(pairs['x']) & np.isfinite(pairs['y'])]
@@ -947,30 +941,13 @@ def grouped_permutation_spearman(
     if len(pairs) < 3:
         return np.nan, np.nan
     centered = pairs[['x', 'y']] - pairs.groupby('group')[['x', 'y']].transform('mean')
-    x, y, groups = (centered['x'].to_numpy(), centered['y'].to_numpy(),
-                    pairs['group'].to_numpy())
-    if np.ptp(x) == 0 or np.ptp(y) == 0:
+    if np.ptp(centered['x']) == 0 or np.ptp(centered['y']) == 0:
         return np.nan, np.nan
-    rho = spearmanr(x, y).statistic
-    rng = np.random.default_rng(seed)
-    # Every row lists the positions sorted by group, ties broken at random, so
-    # each group occupies the same slots as in the fixed order: pairing slot
-    # for slot moves y only within its group.
-    fixed = np.argsort(groups, kind='stable')
-    shuffled = np.lexsort((
-        rng.random((n_permutations, len(groups))),
-        np.broadcast_to(groups, (n_permutations, len(groups))),
-    ))
-    x_ranks = rankdata(x)[fixed]
-    y_ranks = rankdata(y)[shuffled]
-    # Spearman's rho is Pearson's r on ranks; permuting y leaves its mean and
-    # norm unchanged, so only the cross product varies across draws.
-    x_centered = x_ranks - x_ranks.mean()
-    y_centered = y_ranks - y_ranks.mean()
-    null = (y_centered @ x_centered) / (
-        np.linalg.norm(x_centered) * np.linalg.norm(y_centered[0])
-    )
-    return rho, permutation_pvalue(rho, null, 'two-sided')
+    rho = spearmanr(centered['x'], centered['y']).statistic
+    df = len(pairs) - pairs['group'].nunique() - 1
+    with np.errstate(divide='ignore'):  # |rho| = 1: t is infinite, p is 0
+        t = rho * np.sqrt(df / (1 - rho ** 2))
+    return rho, 2 * student_t.sf(abs(t), df)
 
 
 def bootstrap_pooled_pvalue(
