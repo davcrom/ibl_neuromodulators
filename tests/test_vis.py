@@ -3182,10 +3182,10 @@ class TestStateEncodingPopulation:
                                      'value': 10 * offset + k + shift})
         return pd.DataFrame(rows)
 
-    def _stats(self, q_value=0.5, rho=0.5):
+    def _stats(self, q_value=0.5, rho=0.5, p_value=0.2):
         return pd.DataFrame([
             {'param': param, 'measure': measure, 'quantity': quantity,
-             'rho': rho, 'p_value': 0.2, 'q_value': q_value}
+             'rho': rho, 'p_value': p_value, 'q_value': q_value}
             for param in self.PARAM_LABELS for measure in self.MEASURE_LABELS
             for quantity in self.QUANTITY_LABELS])
 
@@ -3201,7 +3201,7 @@ class TestStateEncodingPopulation:
 
         ax = fig.subfigs[0].axes[0]
         text = ax.texts[0]
-        assert text.get_text() == 'ρ=0.50 p=0.200 q=0.500'
+        assert text.get_text() == 'ρ=0.50 p=0.2 q=0.5'
         assert text.get_fontweight() == 'normal'
         plt.close(fig)
 
@@ -3210,12 +3210,20 @@ class TestStateEncodingPopulation:
         plain = self._figure()
 
         ax = fig.subfigs[0].axes[0]
-        assert ax.texts[0].get_text() == 'ρ=0.50 p=0.200 q=0.010 *'
+        assert ax.texts[0].get_text() == 'ρ=0.50 p=0.2 q=0.01 *'
         assert ax.texts[0].get_fontweight() == 'bold'
         assert (ax.spines['left'].get_linewidth()
                 > plain.subfigs[0].axes[0].spines['left'].get_linewidth())
         plt.close(fig)
         plt.close(plain)
+
+    def test_values_below_shuffle_resolution_print_as_a_bound(self):
+        """10000 shuffles resolve p to 1e-4; three decimals would print 0."""
+        fig = self._figure(self._stats(p_value=1e-4, q_value=5e-4))
+
+        assert (fig.subfigs[0].axes[0].texts[0].get_text()
+                == 'ρ=0.50 p<0.001 q<0.001 *')
+        plt.close(fig)
 
     def test_untestable_panel_reads_na(self):
         fig = self._figure(self._stats(q_value=np.nan, rho=np.nan))

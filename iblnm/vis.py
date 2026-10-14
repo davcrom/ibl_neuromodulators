@@ -2610,13 +2610,15 @@ def _pooled_estimate(ax, slot, top, mouse_means, summary, color, mouse_color):
                 va='bottom', fontsize=TICKFONTSIZE - 2, gid='pvalue')
 
 
-def _format_pvalue(p_value: float) -> str:
-    """``p=`` to two significant figures, or ``p<0.001`` below that.
+def _format_pvalue(p_value: float, name: str = 'p') -> str:
+    """``{name}=`` to two significant figures, or ``{name}<0.001`` below that.
 
-    The swap test's floor is 1 / (n_resamples + 1), so a p below 0.001 at
-    1000 resamples says only that no null draw reached the observed value.
+    A permutation p cannot fall below 1 / (n_resamples + 1), so at 1000
+    resamples a p below 0.001 says only that no null draw reached the observed
+    value; one bound reads the same at any resample count. ``name`` labels a
+    corrected value, e.g. ``'q'``.
     """
-    return 'p<0.001' if p_value < 0.001 else f'p={p_value:.2g}'
+    return f'{name}<0.001' if p_value < 0.001 else f'{name}={p_value:.2g}'
 
 
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
@@ -4320,8 +4322,9 @@ def _annotate_panel_stats(ax: plt.Axes, panel: pd.Series, alpha: float) -> None:
                     ha='left', va='top', fontsize=6)
         return
     significant = panel['q_value'] < alpha
-    text = (f"ρ={panel['rho']:.2f} p={panel['p_value']:.3f} "
-            f"q={panel['q_value']:.3f}" + (' *' if significant else ''))
+    text = (f"ρ={panel['rho']:.2f} {_format_pvalue(panel['p_value'])} "
+            f"{_format_pvalue(panel['q_value'], 'q')}"
+            + (' *' if significant else ''))
     ax.annotate(text, (0.05, 0.95), xycoords='axes fraction', ha='left',
                 va='top', fontsize=6,
                 fontweight='bold' if significant else 'normal')
