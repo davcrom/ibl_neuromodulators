@@ -1409,6 +1409,25 @@ class TestPlotOlsDroponeTargetViolin:
                 (0.1 * (i + 1), 0.1 * (i + 1) + 0.04))
         plt.close(fig)
 
+    def test_nan_recording_leaves_violin_over_the_rest(self):
+        """A recording with no swap null (NaN above null) drops out of its
+        violin; the violin still spans the other recordings."""
+        from matplotlib.collections import PolyCollection
+        from iblnm.vis import plot_unique_contribution
+        terms = _FEEDBACK_CLASSES['main']
+        df = self._df(terms)
+        df.loc[(df['subject'] == 'v_b') & (df['predictor'] == terms[0]),
+               'delta_r2_above_null'] = np.nan
+        fig = plot_unique_contribution(df, 'VTA-DA', terms, self._table(terms))
+        bodies = [c for c in fig.axes[0].collections
+                  if isinstance(c, PolyCollection)
+                  and c.get_paths()
+                  and c.get_paths()[0].vertices[:, 0].mean() < 0.5]
+        assert len(bodies) == 1
+        ys = bodies[0].get_paths()[0].vertices[:, 1]
+        assert (ys.min(), ys.max()) == pytest.approx((0.1, 0.12))
+        plt.close(fig)
+
     def test_columns_from_caller_named_field(self):
         """Columns taken from ``outcome`` on a frame with no ``event``: one
         panel column per outcome present, in the caller's order, each reading

@@ -2554,11 +2554,14 @@ def _target_violin(ax, slot, vals, color):
         The group's x position (its index in the group order).
     vals : np.ndarray
         Pooled per-recording values across the group's subjects in one cell.
+        NaN values (a recording with no swap null) are dropped, since
+        ``violinplot`` draws nothing for an array holding any NaN.
     color : color
         Violin face/edge color (the target-NM color). The face is faint so
         the pooled interval bar, drawn in the same color, stays visible.
     """
-    parts = ax.violinplot([vals], positions=[slot], showextrema=False)
+    parts = ax.violinplot([vals[~np.isnan(vals)]], positions=[slot],
+                          showextrema=False)
     for body in parts['bodies']:
         body.set_facecolor(colors.to_rgba(color, 0.2))
         body.set_edgecolor(color)
