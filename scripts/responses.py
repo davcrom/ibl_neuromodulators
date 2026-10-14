@@ -54,7 +54,7 @@ from iblnm.data import (assemble_pvalue_table, DonorFrame, PhotometrySession,
                         PhotometrySessionGroup)
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    DROPONE_TERM_CLASSES,
+    dropone_term_classes,
     plot_masking_diagnostics,
     plot_mean_response_traces,
     plot_ols_total_r2_violin,
@@ -680,7 +680,7 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
         its interval lie within the range of the recordings they pool, so
         this range covers them too.
     terms : list of str
-        The class's drop-one labels — a ``vis.DROPONE_TERM_CLASSES`` entry.
+        The class's drop-one labels — a ``vis.dropone_term_classes`` entry.
     margin : float
         Padding at each end, as a fraction of the span.
 
@@ -698,13 +698,15 @@ def dropone_ylim(results: pd.DataFrame, terms: list[str],
 
 
 def plot_model_figures(results: pd.DataFrame,
-                            target_pvalues: pd.DataFrame,
-                            figures_dir) -> None:
+                       target_pvalues: pd.DataFrame,
+                       figures_dir,
+                       dropped_terms: dict[str, tuple[str, list[str]]]
+                       ) -> None:
     """Save two drop-one ΔR²-above-null figures per target-NM, plus the
     full-model R².
 
     Each target-NM in ``results`` gets one figure per
-    ``vis.DROPONE_TERM_CLASSES`` entry, ``{target_NM}_main.svg`` and
+    ``vis.dropone_term_classes`` entry, ``{target_NM}_main.svg`` and
     ``{target_NM}_interaction.svg``, the class's labels along the x-axis so
     that target's terms read against each other. Each figure's y-limits come
     from that target's rows of that class alone: main-effect ΔR² runs an order
@@ -723,10 +725,14 @@ def plot_model_figures(results: pd.DataFrame,
         interval and ``q_value`` each label's marker draws.
     figures_dir : Path
         Output directory for the SVG figures.
+    dropped_terms : dict[str, tuple[str, list[str]]]
+        The label table ``results`` was fitted with, a
+        ``config.RESPONSE_DROPPED_TERMS`` entry.
     """
+    term_classes = dropone_term_classes(dropped_terms)
     by_target = results.groupby('target_NM')
     for target_nm, target_rows in by_target:
-        for term_class, terms in DROPONE_TERM_CLASSES.items():
+        for term_class, terms in term_classes.items():
             fig = plot_unique_contribution(
                 results, target_nm=target_nm, terms=terms,
                 target_pvalues=target_pvalues,
@@ -735,11 +741,12 @@ def plot_model_figures(results: pd.DataFrame,
                         dpi=FIGURE_DPI, bbox_inches='tight')
             plt.close(fig)
 
-    fig = plot_ols_total_r2_violin(results, title='Per-session full-model R²')
+    fig = plot_ols_total_r2_violin(results, 'Per-session full-model R²',
+                                   term_classes['interaction'][0])
     fig.savefig(figures_dir / 'response_ols_models_total_r2.svg',
                 dpi=FIGURE_DPI, bbox_inches='tight')
     plt.close(fig)
-    print(f"  {len(DROPONE_TERM_CLASSES) * len(by_target)} per-target "
+    print(f"  {len(term_classes) * len(by_target)} per-target "
           "drop-one figures and the full-model R² figure saved")
 
 
@@ -862,6 +869,7 @@ if __name__ == '__main__':
     # Nothing compares windows, so this run touches one window's outputs and
     # no other's; the entry is written beside them.
     entry = RESPONSES[args.window]
+    dropped_terms = RESPONSE_DROPPED_TERMS[entry['event']]
     data_dir, fig_dirs = output_dirs(args.window)
     paths = result_paths(data_dir)
     print(f"Response window {args.window!r}: {entry}")
@@ -905,7 +913,7 @@ if __name__ == '__main__':
         print("Fitting per-session drop-one OLS models...")
         returns = [frames for frames in
                    group.process(fit_session, entry=entry,
-                                 dropped_terms=RESPONSE_DROPPED_TERMS,
+                                 dropped_terms=dropped_terms,
                                  donors=donors)
                    if frames is not None]
 
@@ -1030,5 +1038,6 @@ if __name__ == '__main__':
     print(f"  Per-target p-values saved to {target_pvalues_path}")
 
     print("\nGenerating per-session OLS drop-one figure...")
-    plot_model_figures(ols, target_pvalues, fig_dirs['models'])
+    plot_model_figures(ols, target_pvalues, fig_dirs['models'],
+                       dropped_terms)
     print(f"Per-session OLS figures saved to {fig_dirs['models']}")

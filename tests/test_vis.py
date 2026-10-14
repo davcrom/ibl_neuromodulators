@@ -8,9 +8,14 @@ from matplotlib import colors
 from matplotlib import pyplot as plt
 from unittest.mock import MagicMock
 
-from iblnm.config import PERSESSION_REGRESSORS, SESSION_GROUPS
+from iblnm.config import (PERSESSION_REGRESSORS, RESPONSE_DROPPED_TERMS,
+                          SESSION_GROUPS)
 from iblnm.util import label_session_groups
-from iblnm.vis import plot_relative_contrast
+from iblnm.vis import dropone_term_classes, plot_relative_contrast
+
+# The feedback table's y-scale classes: five mains and seven interactions.
+_FEEDBACK_CLASSES = dropone_term_classes(
+    RESPONSE_DROPPED_TERMS['feedback_times'])
 
 
 @pytest.fixture
@@ -1158,17 +1163,18 @@ class TestPlotLmmReliability:
 
 class TestDroponeTermClasses:
 
-    def test_term_classes_partition_the_dropone_labels(self):
-        """The two y-scale classes cover every ``RESPONSE_DROPPED_TERMS`` label
+    @pytest.mark.parametrize('event, mains', [
+        ('stimOnTrigger_times', ['contrast', 'side', 'log_reaction_time']),
+        ('feedback_times', PERSESSION_REGRESSORS)])
+    def test_term_classes_partition_the_dropone_labels(self, event, mains):
+        """The two y-scale classes cover every label of an event's table
         exactly once: the mains in ``PERSESSION_REGRESSORS`` order, then the
         two-way interactions. A label landing in neither would go unplotted."""
-        from iblnm.config import RESPONSE_DROPPED_TERMS
-        from iblnm.vis import DROPONE_TERM_CLASSES
-        mains = DROPONE_TERM_CLASSES['main']
-        interactions = DROPONE_TERM_CLASSES['interaction']
-        assert mains == list(PERSESSION_REGRESSORS)
-        assert all(':' in term for term in interactions)
-        assert mains + interactions == list(RESPONSE_DROPPED_TERMS)
+        table = RESPONSE_DROPPED_TERMS[event]
+        classes = dropone_term_classes(table)
+        assert classes['main'] == mains
+        assert all(':' in term for term in classes['interaction'])
+        assert classes['main'] + classes['interaction'] == list(table)
 
 
 
@@ -1180,8 +1186,7 @@ class TestPlotOlsTotalR2Violin:
         """Full-model R² for VTA-DA (two mice) and DR-5HT, read off an
         interaction label; a main-effect label carries a lower reference R²
         that must not be drawn."""
-        from iblnm.vis import DROPONE_TERM_CLASSES
-        interaction = DROPONE_TERM_CLASSES['interaction'][0]
+        interaction = _FEEDBACK_CLASSES['interaction'][0]
         return pd.DataFrame([
             {'target_NM': tnm, 'event': 'stimOnTrigger_times', 'subject': subj,
              'predictor': pred, 'r2_reference_adj': r2 - shortfall}
@@ -1198,7 +1203,8 @@ class TestPlotOlsTotalR2Violin:
         from matplotlib.collections import PolyCollection
         from iblnm.config import TARGETNM_COLORS
         from iblnm.vis import plot_ols_total_r2_violin
-        fig = plot_ols_total_r2_violin(self._two_target_rows(), 't')
+        fig = plot_ols_total_r2_violin(self._two_target_rows(), 't',
+                                       _FEEDBACK_CLASSES['interaction'][0])
         ax = fig.axes[0]
         assert ax.get_ylabel() == 'full model R²'
         assert [t.get_text() for t in ax.get_xticklabels()] == [
@@ -1218,7 +1224,8 @@ class TestPlotOlsTotalR2Violin:
     def test_empty_frame_returns_titled_figure(self):
         from iblnm.vis import plot_ols_total_r2_violin
         fig = plot_ols_total_r2_violin(self._two_target_rows().iloc[0:0],
-                                       'Empty')
+                                       'Empty',
+                                       _FEEDBACK_CLASSES['interaction'][0])
         assert fig._suptitle.get_text() == 'Empty'
         plt.close(fig)
 
@@ -1273,9 +1280,8 @@ class TestPlotOlsDroponeTargetViolin:
         """Each label's diamond sits at the table's pooled value on its slot,
         its interval spans the two bounds, and it carries one dot per mouse
         at that mouse's mean."""
-        from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_unique_contribution)
-        terms = DROPONE_TERM_CLASSES['main']
+        from iblnm.vis import plot_unique_contribution
+        terms = _FEEDBACK_CLASSES['main']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]
@@ -1318,8 +1324,8 @@ class TestPlotOlsDroponeTargetViolin:
     def test_headroom_above_the_shared_ylim_for_the_pvalues(self):
         """Given a y-range, the axis keeps its bottom and extends its top, so
         the p-value over the tallest violin stays inside the axes."""
-        from iblnm.vis import DROPONE_TERM_CLASSES, plot_unique_contribution
-        terms = DROPONE_TERM_CLASSES['main']
+        from iblnm.vis import plot_unique_contribution
+        terms = _FEEDBACK_CLASSES['main']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms),
             ylim=(0.0, 0.6))
@@ -1332,9 +1338,8 @@ class TestPlotOlsDroponeTargetViolin:
         """Each label's mouse dots sit at distinct x positions within a
         quarter-slot of the label's slot, so mice with equal means stay
         separable."""
-        from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_unique_contribution)
-        terms = DROPONE_TERM_CLASSES['main']
+        from iblnm.vis import plot_unique_contribution
+        terms = _FEEDBACK_CLASSES['main']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
         for slot, dot in enumerate(self._marks(fig.axes[0], 'mice')):
@@ -1353,10 +1358,9 @@ class TestPlotOlsDroponeTargetViolin:
         mouse dots keep the target color, outlined solid and faintly
         filled."""
         from iblnm.config import PERSESSION_SIGNIFICANCE_ALPHA, TARGETNM_COLORS
-        from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_unique_contribution)
+        from iblnm.vis import plot_unique_contribution
         assert PERSESSION_SIGNIFICANCE_ALPHA == 0.05
-        terms = DROPONE_TERM_CLASSES['main']
+        terms = _FEEDBACK_CLASSES['main']
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms,
             self._table(terms, q_value=q_value))
@@ -1387,9 +1391,8 @@ class TestPlotOlsDroponeTargetViolin:
         violin spanning the target's ``delta_r2_above_null`` rather than the
         raw or adjusted value."""
         from matplotlib.collections import PolyCollection
-        from iblnm.vis import (DROPONE_TERM_CLASSES,
-                               plot_unique_contribution)
-        terms = DROPONE_TERM_CLASSES[term_class]
+        from iblnm.vis import plot_unique_contribution
+        terms = _FEEDBACK_CLASSES[term_class]
         fig = plot_unique_contribution(
             self._df(terms), 'VTA-DA', terms, self._table(terms))
         ax = fig.axes[0]

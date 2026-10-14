@@ -826,64 +826,96 @@ ENCODING_TERMS = {
 }
 
 
-# Per-recording OLS drop-one regressors: the five main effects the response model
-# below is written over, and the figure row order the main-effect drops take.
+# Per-recording OLS drop-one regressors: the five main effects the feedback model
+# below is written over, and the figure row order the main-effect drops take. A
+# label in this list is scored as a main effect wherever its event's table names
+# it.
 PERSESSION_REGRESSORS = ['contrast', 'side', 'reward', 'choice_side',
                          'log_reaction_time']
 
 
-# The per-session OLS response model: one Wilkinson formula with `{response}` as
-# the only placeholder, filled with the response column at fit time. It carries
-# the five PERSESSION_REGRESSORS mains and every two-way except side:reward,
-# choice_side:side and choice_side:reward — choice_side enters explicitly so its
-# own interactions are visible, but it is collinear with the side and reward
-# mains (choice_side ≈ 2·side·reward), and side:reward itself encodes choice.
-# `wheel_speed`, the mean absolute wheel velocity over the response window, is
-# a control: a main effect in this formula and the main-effects one, with no
+# The per-session OLS response models, one pair per response event: Wilkinson
+# formulas with `{response}` as the only placeholder, filled with the response
+# column at fit time. `wheel_speed`, the mean absolute wheel velocity over the
+# response window, is a control in every one: a main effect with no
 # interaction, so it stands in every reference and every reduced model. It is
-# never a RESPONSE_DROPPED_TERMS label nor in PERSESSION_REGRESSORS, so it is
-# never swapped, scored, pooled or plotted.
-RESPONSE_MODEL_FORMULA = (
+# never a drop-one label nor in PERSESSION_REGRESSORS, so it is never swapped,
+# scored, pooled or plotted.
+#
+# The feedback model carries the five PERSESSION_REGRESSORS mains and every
+# two-way except side:reward, choice_side:side and choice_side:reward —
+# choice_side enters explicitly so its own interactions are visible, but it is
+# collinear with the side and reward mains (choice_side ≈ 2·side·reward), and
+# side:reward itself encodes choice.
+FEEDBACK_MODEL_FORMULA = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
     ' + wheel_speed + contrast:side + contrast:reward + contrast:choice_side'
     ' + contrast:log_reaction_time + side:log_reaction_time'
     ' + reward:log_reaction_time + choice_side:log_reaction_time')
 
-# The reference a main effect is scored against: the five PERSESSION_REGRESSORS
-# and the wheel-speed control, none of their interactions, so a main effect is
-# assessed in models that carry no term it is marginal to (Nelder 1977).
-RESPONSE_MAIN_EFFECTS_FORMULA = (
+# The reference a main effect is scored against: the mains and the controls,
+# none of their interactions, so a main effect is assessed in models that carry
+# no term it is marginal to (Nelder 1977).
+FEEDBACK_MAIN_EFFECTS_FORMULA = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
     ' + wheel_speed')
 
-# Drop-one labels: each names a pair of models, a reference and the reference
-# less the listed terms, whose ΔR² is the label's unique contribution. The
-# entry is `(reference formula, [dropped terms])`. The label is the unit of
-# identity downstream — the `predictor` value in the output tables, the figure
-# filename and the plot label — and nothing derives it from its term list, so a
-# label may name any reference and any set of its terms. Written out rather
-# than generated for that reason. A main-effect label drops itself from the
-# main-effects model; an interaction label drops one term from the model
-# holding all twelve terms, leaving its constituent mains standing.
+# The stimulus-onset model tests only what precedes its window, plus reaction
+# time. Reward is decided after the window and is left out. The choice is made
+# within it for fast trials, so choice_side is a second control beside
+# wheel_speed: the speed is unsigned, and without it activity tied to the
+# direction of the turn could load onto side. Reaction time is tested, read as
+# activity related to upcoming movement timing (README).
+STIMULUS_MODEL_FORMULA = (
+    '{response} ~ contrast + side + choice_side + log_reaction_time'
+    ' + wheel_speed + contrast:side + contrast:log_reaction_time'
+    ' + side:log_reaction_time')
+
+STIMULUS_MAIN_EFFECTS_FORMULA = (
+    '{response} ~ contrast + side + choice_side + log_reaction_time'
+    ' + wheel_speed')
+
+# Drop-one labels per response event: each names a pair of models, a reference
+# and the reference less the listed terms, whose ΔR² is the label's unique
+# contribution. The entry is `(reference formula, [dropped terms])`. The label
+# is the unit of identity downstream — the `predictor` value in the output
+# tables, the figure filename and the plot label — and nothing derives it from
+# its term list, so a label may name any reference and any set of its terms.
+# Written out rather than generated for that reason. A main-effect label drops
+# itself from its event's main-effects model; an interaction label drops one
+# term from its event's full model, leaving its constituent mains standing.
 RESPONSE_DROPPED_TERMS = {
-    'contrast': (RESPONSE_MAIN_EFFECTS_FORMULA, ['contrast']),
-    'side': (RESPONSE_MAIN_EFFECTS_FORMULA, ['side']),
-    'reward': (RESPONSE_MAIN_EFFECTS_FORMULA, ['reward']),
-    'choice_side': (RESPONSE_MAIN_EFFECTS_FORMULA, ['choice_side']),
-    'log_reaction_time': (RESPONSE_MAIN_EFFECTS_FORMULA,
-                          ['log_reaction_time']),
-    'contrast:side': (RESPONSE_MODEL_FORMULA, ['contrast:side']),
-    'contrast:reward': (RESPONSE_MODEL_FORMULA, ['contrast:reward']),
-    'contrast:choice_side': (RESPONSE_MODEL_FORMULA,
-                             ['contrast:choice_side']),
-    'contrast:log_reaction_time': (RESPONSE_MODEL_FORMULA,
-                                   ['contrast:log_reaction_time']),
-    'side:log_reaction_time': (RESPONSE_MODEL_FORMULA,
-                               ['side:log_reaction_time']),
-    'reward:log_reaction_time': (RESPONSE_MODEL_FORMULA,
-                                 ['reward:log_reaction_time']),
-    'choice_side:log_reaction_time': (RESPONSE_MODEL_FORMULA,
-                                      ['choice_side:log_reaction_time']),
+    STIM_ONSET_EVENT: {
+        'contrast': (STIMULUS_MAIN_EFFECTS_FORMULA, ['contrast']),
+        'side': (STIMULUS_MAIN_EFFECTS_FORMULA, ['side']),
+        'log_reaction_time': (STIMULUS_MAIN_EFFECTS_FORMULA,
+                              ['log_reaction_time']),
+        'contrast:side': (STIMULUS_MODEL_FORMULA, ['contrast:side']),
+        'contrast:log_reaction_time': (STIMULUS_MODEL_FORMULA,
+                                       ['contrast:log_reaction_time']),
+        'side:log_reaction_time': (STIMULUS_MODEL_FORMULA,
+                                   ['side:log_reaction_time']),
+    },
+    'feedback_times': {
+        'contrast': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['contrast']),
+        'side': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['side']),
+        'reward': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['reward']),
+        'choice_side': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['choice_side']),
+        'log_reaction_time': (FEEDBACK_MAIN_EFFECTS_FORMULA,
+                              ['log_reaction_time']),
+        'contrast:side': (FEEDBACK_MODEL_FORMULA, ['contrast:side']),
+        'contrast:reward': (FEEDBACK_MODEL_FORMULA, ['contrast:reward']),
+        'contrast:choice_side': (FEEDBACK_MODEL_FORMULA,
+                                 ['contrast:choice_side']),
+        'contrast:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
+                                       ['contrast:log_reaction_time']),
+        'side:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
+                                   ['side:log_reaction_time']),
+        'reward:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
+                                     ['reward:log_reaction_time']),
+        'choice_side:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
+                                          ['choice_side:log_reaction_time']),
+    },
 }
 
 
@@ -908,7 +940,7 @@ def validate_dropped_terms(
     Parameters
     ----------
     dropped_terms : dict[str, tuple[str, list[str]]]
-        A RESPONSE_DROPPED_TERMS-shaped table, label → (reference formula,
+        One RESPONSE_DROPPED_TERMS entry's shape, label → (reference formula,
         terms dropped from it).
 
     Raises
@@ -926,7 +958,8 @@ def validate_dropped_terms(
                     'not a term of its reference model formula')
 
 
-validate_dropped_terms(RESPONSE_DROPPED_TERMS)
+for _table in RESPONSE_DROPPED_TERMS.values():
+    validate_dropped_terms(_table)
 
 
 # Causal models (scripts/baseline.py): behavior ~ photometry. Each outcome is
@@ -970,8 +1003,9 @@ def _causal_dropped_terms(contrast: str) -> dict[str, dict]:
     }
 
 
-# Contrast family -> model -> RESPONSE_DROPPED_TERMS-shaped table. Timing and
-# accuracy control for unsigned contrast; choice for the hemisphere-relative
+# Contrast family -> model -> table shaped as a RESPONSE_DROPPED_TERMS entry.
+# Timing and accuracy control for unsigned contrast; choice for the
+# hemisphere-relative
 # signed contrast (task.add_relative_contrast). As a categorical, the signed
 # contrast's -0 and +0 deliberately fall into one zero-contrast level (patsy
 # levels compare by equality), unlike the signed-zero convention elsewhere: the

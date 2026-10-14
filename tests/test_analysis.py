@@ -3136,7 +3136,9 @@ class TestSubstitutableOLS:
         """Every model the response analysis fits, on a frame shaped like a
         real recording's. The reference models' coefficients and standard
         errors reach the results table, and every model's R² reaches the
-        drop-one difference, so all fourteen have to agree."""
+        drop-one difference, so all twenty-one have to agree: fourteen for
+        feedback, eight for stimulus onset, whose main-effects model is
+        feedback's model without reward."""
         from iblnm.analysis import SubstitutableOLS, dropone_formulas, fit_ols
         from iblnm.config import RESPONSE_DROPPED_TERMS
         rng = np.random.default_rng(7)
@@ -3153,9 +3155,10 @@ class TestSubstitutableOLS:
                           + 0.3 * df['contrast'] * df['side']
                           + rng.normal(0, 0.5, n))
 
-        family = dropone_formulas(RESPONSE_DROPPED_TERMS)
-        templates = {template for pair in family.values() for template in pair}
-        assert len(templates) == 14
+        templates = {template for table in RESPONSE_DROPPED_TERMS.values()
+                     for pair in dropone_formulas(table).values()
+                     for template in pair}
+        assert len(templates) == 21
         for name in templates:
             formula = name.format(response='response')
             got, want = SubstitutableOLS(formula, df).fit(), fit_ols(formula, df)

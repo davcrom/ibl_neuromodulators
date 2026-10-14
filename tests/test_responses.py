@@ -11,6 +11,9 @@ from iblnm.config import (RESPONSE_DROPPED_TERMS, RESPONSE_MAGNITUDE_COLUMNS,
                           RESPONSES, STIM_ONSET_EVENT)
 from iblnm.data import PhotometrySession
 
+# The fullest label table: five mains and seven interactions.
+_FEEDBACK_TERMS = RESPONSE_DROPPED_TERMS['feedback_times']
+
 
 def _make_group(magnitudes, regressors):
     """Build a group over ``magnitudes``, beside the merged frame it covers.
@@ -894,7 +897,7 @@ class TestTargetPvalueTable:
              'likelihood_ratio': rng.chisquare(1),
              'null': rng.chisquare(1, size=20), 'n_donors': 20}
             for target in ('VTA-DA', 'DR-5HT') for i in range(4)
-            for predictor in RESPONSE_DROPPED_TERMS])
+            for predictor in _FEEDBACK_TERMS])
 
         table = target_pvalue_table(ols)
 
@@ -919,7 +922,7 @@ class TestPlotPersessionFigures:
         """
         rows = []
         for s in range(3):
-            for p in RESPONSE_DROPPED_TERMS:
+            for p in _FEEDBACK_TERMS:
                 delta = (0.001 if ':' in p else 0.1) * (1 + s / 2)
                 rows.append({
                     'eid': f'e{s}', 'subject': f's{s}', 'target_NM': 'VTA-DA',
@@ -959,10 +962,11 @@ class TestPlotPersessionFigures:
         5% pad, and has no range to give when the values are absent or all
         equal."""
         from scripts.responses import dropone_ylim
-        from iblnm.vis import DROPONE_TERM_CLASSES
+        from iblnm.vis import dropone_term_classes
         frame = self._stub_frame()
 
-        low, high = dropone_ylim(frame, DROPONE_TERM_CLASSES['main'])
+        low, high = dropone_ylim(
+            frame, dropone_term_classes(_FEEDBACK_TERMS)['main'])
         assert (low, high) == pytest.approx((0.12 - 0.005, 0.22 + 0.005))
         flat = frame.assign(delta_r2_above_null=0.03)
         assert dropone_ylim(flat, ['contrast']) is None  # one value repeated
@@ -980,7 +984,7 @@ class TestPlotPersessionFigures:
         fig_dir = tmp_path / 'models'
         fig_dir.mkdir()
         responses.plot_model_figures(results, self._target_table(results),
-                                          fig_dir)
+                                     fig_dir, _FEEDBACK_TERMS)
 
         names = {p.name for p in fig_dir.glob('*.svg')}
         assert names == {'VTA-DA_main.svg', 'VTA-DA_interaction.svg',
@@ -990,10 +994,11 @@ class TestPlotPersessionFigures:
 
     def test_ylim_per_target_and_term_class_from_its_own_rows(self, tmp_path):
         """Each figure spans its own target's ΔR² over its own term class, and
-        is handed that class's labels and the per-target table."""
+        is handed that class's labels, from the label table given, and the
+        per-target table."""
         import matplotlib.pyplot as plt
         from scripts import responses
-        from iblnm.vis import DROPONE_TERM_CLASSES
+        from iblnm.vis import dropone_term_classes
 
         fig_dir = tmp_path / 'models'
         fig_dir.mkdir()
@@ -1001,12 +1006,14 @@ class TestPlotPersessionFigures:
         table = self._target_table(results)
         target_mock = MagicMock(side_effect=lambda *a, **k: plt.figure())
         with patch.object(responses, 'plot_unique_contribution', target_mock):
-            responses.plot_model_figures(results, table, fig_dir)
+            responses.plot_model_figures(results, table, fig_dir,
+                                         _FEEDBACK_TERMS)
 
         calls = {(call.kwargs['target_nm'], tuple(call.kwargs['terms'])):
                  call.kwargs for call in target_mock.call_args_list}
-        mains = tuple(DROPONE_TERM_CLASSES['main'])
-        interactions = tuple(DROPONE_TERM_CLASSES['interaction'])
+        classes = dropone_term_classes(_FEEDBACK_TERMS)
+        mains = tuple(classes['main'])
+        interactions = tuple(classes['interaction'])
         assert set(calls) == {(t, terms) for t in ('VTA-DA', 'DR-5HT')
                               for terms in (mains, interactions)}
         # VTA-DA's mains span 0.12-0.22, its interactions 0.021-0.022;
@@ -1168,7 +1175,8 @@ class TestTwoPassRun:
         donors = group.collect_donor_frames(group.process(prepare_donor))
         returns = [frames for frames in
                    group.process(fit_session, entry=RESPONSES['stimulus'],
-                                 dropped_terms=RESPONSE_DROPPED_TERMS,
+                                 dropped_terms=RESPONSE_DROPPED_TERMS[
+                                     STIM_ONSET_EVENT],
                                  donors=donors)
                    if frames is not None]
         magnitudes = pd.concat([frames[0] for frames in returns],
@@ -1189,7 +1197,8 @@ class TestTwoPassRun:
         magnitudes carry the control every model held, on every row."""
         _, magnitudes, ols, _ = self._run(tmp_path)
 
-        assert set(ols['predictor']) == set(RESPONSE_DROPPED_TERMS)
+        assert set(ols['predictor']) == set(
+            RESPONSE_DROPPED_TERMS[STIM_ONSET_EVENT])
         assert magnitudes['wheel_speed'].notna().all()
 
     def test_written_magnitudes_are_the_fitted_trials(self, tmp_path):
@@ -1261,6 +1270,17 @@ class TestReprocessWiring:
         src, _ = _responses_source()
         assert 'workers=' not in src.replace('`workers=1`', '')
         assert '--workers' not in src
+
+    def test_fits_and_figures_take_the_windows_event_table(self):
+        """The window's event picks its label table, which the fitting pass
+        and the figures both take."""
+        _, main_block = _responses_source()
+        reprocess, default = _reprocess_and_default_branches()
+        assert ("dropped_terms = RESPONSE_DROPPED_TERMS[entry['event']]"
+                in main_block)
+        assert 'dropped_terms=dropped_terms' in reprocess
+        assert ("plot_model_figures(ols, target_pvalues, fig_dirs['models'],"
+                "\n                       dropped_terms)") in default
 
     def test_the_files_are_written_from_the_collected_frames(self):
         reprocess, _ = _reprocess_and_default_branches()

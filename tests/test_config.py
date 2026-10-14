@@ -142,8 +142,8 @@ def _format(family):
 
 
 def _dropped_terms(**overrides):
-    """The shipped drop-one table with labels replaced or added."""
-    return {**config.RESPONSE_DROPPED_TERMS, **overrides}
+    """The shipped feedback drop-one table with labels replaced or added."""
+    return {**config.RESPONSE_DROPPED_TERMS['feedback_times'], **overrides}
 
 
 # Input trials column -> the column the model reads it under. reaction_time
@@ -188,24 +188,54 @@ def _termsets(formula):
     return [frozenset(t.strip().split(':')) for t in rhs.split('+')]
 
 
-# The per-recording response model, pinned as literal data: the five mains, the
+# The feedback response model, pinned as literal data: the five mains, the
 # wheel-speed control, and every two-way except side:reward, choice_side:side
 # and choice_side:reward.
-_EXPECTED_RESPONSE_MODEL = (
+_EXPECTED_FEEDBACK_MODEL = (
     '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
     ' + wheel_speed + contrast:side + contrast:reward + contrast:choice_side'
     ' + contrast:log_reaction_time + side:log_reaction_time'
     ' + reward:log_reaction_time + choice_side:log_reaction_time')
 
+# The stimulus-onset model: no reward, which is decided after the window, and
+# choice_side as a control beside wheel_speed, with no interaction.
+_EXPECTED_STIMULUS_MODEL = (
+    '{response} ~ contrast + side + choice_side + log_reaction_time'
+    ' + wheel_speed + contrast:side + contrast:log_reaction_time'
+    ' + side:log_reaction_time')
 
-def test_response_model_formula():
-    assert config.RESPONSE_MODEL_FORMULA == _EXPECTED_RESPONSE_MODEL
+
+def test_feedback_model_formula():
+    assert config.FEEDBACK_MODEL_FORMULA == _EXPECTED_FEEDBACK_MODEL
+
+
+def test_stimulus_model_formula():
+    assert config.STIMULUS_MODEL_FORMULA == _EXPECTED_STIMULUS_MODEL
+
+
+def test_one_label_table_per_response_event():
+    assert list(config.RESPONSE_DROPPED_TERMS) == config.RESPONSE_EVENTS
+
+
+def test_stimulus_labels_test_no_reward_and_no_choice_side():
+    """Stimulus onset scores three mains and their three two-ways; choice_side
+    stands in every model of the table, as a control, and reward in none."""
+    from iblnm.analysis import dropone_formulas
+    table = config.RESPONSE_DROPPED_TERMS[config.STIM_ONSET_EVENT]
+    assert set(table) == {
+        'contrast', 'side', 'log_reaction_time', 'contrast:side',
+        'contrast:log_reaction_time', 'side:log_reaction_time'}
+    for pair in dropone_formulas(table).values():
+        for formula in pair:
+            terms = config.formula_terms(formula)
+            assert 'choice_side' in terms
+            assert not any('reward' in term for term in terms)
 
 
 def test_main_effects_formula_holds_the_five_regressors_and_no_interaction():
     assert config.PERSESSION_REGRESSORS == [
         'contrast', 'side', 'reward', 'choice_side', 'log_reaction_time']
-    assert (config.formula_terms(config.RESPONSE_MAIN_EFFECTS_FORMULA)
+    assert (config.formula_terms(config.FEEDBACK_MAIN_EFFECTS_FORMULA)
             == [*config.PERSESSION_REGRESSORS, 'wheel_speed'])
 
 
@@ -213,17 +243,17 @@ def test_wheel_speed_is_a_control_in_every_model_and_never_scored():
     """Every reference and every reduced model holds `wheel_speed`, and no
     drop-one label names it."""
     from iblnm.analysis import dropone_formulas
-    assert 'wheel_speed' not in config.RESPONSE_DROPPED_TERMS
     assert 'wheel_speed' not in config.PERSESSION_REGRESSORS
     assert 'wheel_speed' in config.RESPONSE_MAGNITUDE_COLUMNS
-    for reference, reduced in dropone_formulas(
-            config.RESPONSE_DROPPED_TERMS).values():
-        assert 'wheel_speed' in config.formula_terms(reference)
-        assert 'wheel_speed' in config.formula_terms(reduced)
+    for table in config.RESPONSE_DROPPED_TERMS.values():
+        assert 'wheel_speed' not in table
+        for reference, reduced in dropone_formulas(table).values():
+            assert 'wheel_speed' in config.formula_terms(reference)
+            assert 'wheel_speed' in config.formula_terms(reduced)
 
 
 def test_response_model_structure():
-    full = _termsets(config.RESPONSE_MODEL_FORMULA.format(response='response'))
+    full = _termsets(config.FEEDBACK_MODEL_FORMULA.format(response='response'))
     assert len(full) == 13
     for regressor in config.PERSESSION_REGRESSORS:   # all five mains present
         assert frozenset({regressor}) in full
@@ -236,22 +266,28 @@ def test_response_model_structure():
 
 
 def test_dropped_terms_label_set():
-    """Twelve labels: the five mains, plus one per two-way term."""
-    terms = config.formula_terms(config.RESPONSE_MODEL_FORMULA)
+    """Twelve feedback labels: the five mains, plus one per two-way term."""
+    terms = config.formula_terms(config.FEEDBACK_MODEL_FORMULA)
     interactions = [term for term in terms if ':' in term]
     assert len(interactions) == 7
-    assert set(config.RESPONSE_DROPPED_TERMS) == {
+    assert set(config.RESPONSE_DROPPED_TERMS['feedback_times']) == {
         *config.PERSESSION_REGRESSORS, *interactions}
 
 
-def test_dropped_terms_per_label():
-    """Every label drops itself alone: a main effect from the main-effects
-    model, an interaction from the model holding all twelve terms."""
-    for label, (reference, terms) in config.RESPONSE_DROPPED_TERMS.items():
+@pytest.mark.parametrize('event, mains, full', [
+    ('stimOnTrigger_times', 'STIMULUS_MAIN_EFFECTS_FORMULA',
+     'STIMULUS_MODEL_FORMULA'),
+    ('feedback_times', 'FEEDBACK_MAIN_EFFECTS_FORMULA',
+     'FEEDBACK_MODEL_FORMULA')])
+def test_dropped_terms_per_label(event, mains, full):
+    """Every label drops itself alone: a main effect from its event's
+    main-effects model, an interaction from its event's full model."""
+    for label, (reference, terms) in config.RESPONSE_DROPPED_TERMS[
+            event].items():
         assert terms == [label]
-        assert reference == (config.RESPONSE_MAIN_EFFECTS_FORMULA
-                             if label in config.PERSESSION_REGRESSORS
-                             else config.RESPONSE_MODEL_FORMULA), label
+        assert reference == getattr(
+            config, mains if label in config.PERSESSION_REGRESSORS
+            else full), label
 
 
 def test_a_main_effect_label_is_scored_between_interaction_free_models():
@@ -259,8 +295,8 @@ def test_a_main_effect_label_is_scored_between_interaction_free_models():
     model of the pair carries an interaction."""
     from iblnm.analysis import dropone_formulas
     reference, reduced = dropone_formulas(
-        config.RESPONSE_DROPPED_TERMS)['contrast']
-    assert reference == config.RESPONSE_MAIN_EFFECTS_FORMULA
+        config.RESPONSE_DROPPED_TERMS['feedback_times'])['contrast']
+    assert reference == config.FEEDBACK_MAIN_EFFECTS_FORMULA
     assert reduced == ('{response} ~ side + reward + choice_side'
                        ' + log_reaction_time + wheel_speed')
 
@@ -271,15 +307,16 @@ def test_an_interaction_label_leaves_its_constituent_mains_standing():
     a model that already has the additive effects."""
     from iblnm.analysis import dropone_formulas
     reference, reduced = dropone_formulas(
-        config.RESPONSE_DROPPED_TERMS)['contrast:side']
+        config.RESPONSE_DROPPED_TERMS['feedback_times'])['contrast:side']
     terms = config.formula_terms(reduced)
-    assert reference == config.RESPONSE_MODEL_FORMULA
+    assert reference == config.FEEDBACK_MODEL_FORMULA
     assert 'contrast:side' not in terms
     assert {'contrast', 'side', 'contrast:reward'} <= set(terms)
 
 
-def test_validate_dropped_terms_accepts_the_shipped_table():
-    config.validate_dropped_terms(config.RESPONSE_DROPPED_TERMS)
+def test_validate_dropped_terms_accepts_the_shipped_tables():
+    for table in config.RESPONSE_DROPPED_TERMS.values():
+        config.validate_dropped_terms(table)
 
 
 def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
@@ -287,7 +324,7 @@ def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
     this label names."""
     with pytest.raises(ValueError, match="'side'.*'contrast:side'"):
         config.validate_dropped_terms(_dropped_terms(
-            side=(config.RESPONSE_MAIN_EFFECTS_FORMULA,
+            side=(config.FEEDBACK_MAIN_EFFECTS_FORMULA,
                   ['side', 'contrast:side'])))
 
 

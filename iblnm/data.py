@@ -4022,8 +4022,8 @@ class PhotometrySession(PhotometrySessionLoader):
             models.
         dropped_terms : dict[str, tuple[str, list[str]]]
             Drop-one label → (reference formula, `{response}` unfilled, and
-            the terms reduced out of it) (`config.RESPONSE_DROPPED_TERMS`).
-            One row of the result per label;
+            the terms reduced out of it) (a `config.RESPONSE_DROPPED_TERMS`
+            entry). One row of the result per label;
             :func:`iblnm.analysis.dropone_formulas` renders each label's pair.
         donors : dict[str or tuple[str, str], DonorFrame]
             Every prepared donor of the pass, keyed by eid or by (eid, region)
@@ -4149,8 +4149,8 @@ class PhotometrySession(PhotometrySessionLoader):
         ----------
         dropped_terms : dict[str, tuple[str, list[str]]]
             Drop-one label → (reference formula, `{response}` unfilled, and
-            the terms reduced out of it) (`config.RESPONSE_DROPPED_TERMS`);
-            shared by every event.
+            the terms reduced out of it) (a `config.RESPONSE_DROPPED_TERMS`
+            entry); shared by every event.
         donors : dict[str, DonorFrame]
             Every prepared donor of the pass, keyed by eid, this session's own
             included; ``donor_scope`` excludes it (:meth:`select_donors`). An
@@ -5324,7 +5324,7 @@ class PhotometrySessionGroup:
             fit sees those rows as given.
         formula : str
             Wilkinson formula template with a ``{response}`` placeholder, e.g.
-            `config.RESPONSE_MODEL_FORMULA`. Its coefficient names become
+            `config.FEEDBACK_MODEL_FORMULA`. Its coefficient names become
             the output columns.
         event_name : str
             Event to model (default ``config.STIM_ONSET_EVENT``).

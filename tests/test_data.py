@@ -7010,7 +7010,7 @@ def _make_group_for_response_lmm():
     group, magnitudes = _make_group_with_events()
     magnitudes['contrast'] *= 100
     magnitudes['signed_contrast'] *= 100
-    # The movement control `RESPONSE_MODEL_FORMULA` holds.
+    # The movement control `FEEDBACK_MODEL_FORMULA` holds.
     magnitudes['wheel_speed'] = np.random.default_rng(0).uniform(
         0, 3, len(magnitudes))
     return group, magnitudes
@@ -7438,10 +7438,10 @@ def _measurement(key: str = 'stimulus') -> dict:
 
 
 def _dropped_terms():
-    """`config.RESPONSE_DROPPED_TERMS`, the label table every drop-one fit
-    takes."""
+    """`config.RESPONSE_DROPPED_TERMS`'s feedback table, the fullest label
+    table a drop-one fit takes."""
     from iblnm.config import RESPONSE_DROPPED_TERMS
-    return RESPONSE_DROPPED_TERMS
+    return RESPONSE_DROPPED_TERMS['feedback_times']
 
 
 def _drop_labels():
@@ -7530,10 +7530,10 @@ class TestFitRegionResponses:
         `config.MAX_TRIALS_PERSESSION` trials: the row matches models fitted
         independently on those rows alone."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
+        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(n_trials=1200)
         frame = _coded_cell_frame(ps).iloc[:1000]
-        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
 
         row = ps.fit_region_responses(
             *_cell(), _dropped_terms(),
@@ -7630,13 +7630,13 @@ class TestFitRegionResponses:
         statsmodels fits per donor: the main-effects model with the donor's
         contrast, over the focal model without contrast."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
+        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
         donors = _donor_pool_for(*[
             _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
                                seed=i + 1) for i in range(3)])
         frame = _coded_cell_frame(ps)
-        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
         rss_reduced = fit_ols(mains.replace('contrast + ', ''), frame).ssr
         expected = [
             len(frame) * np.log(rss_reduced / fit_ols(mains, frame.assign(
@@ -7654,13 +7654,13 @@ class TestFitRegionResponses:
         swapped fit: the main-effects R² with the donor's contrast, less the
         focal model's R² without contrast."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
+        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
         donors = _donor_pool_for(*[
             _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
                                seed=i + 1) for i in range(3)])
         frame = _coded_cell_frame(ps)
-        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
         r2_reduced = fit_ols(mains.replace('contrast + ', ''), frame).rsquared
         expected = [
             fit_ols(mains, frame.assign(
@@ -7699,14 +7699,14 @@ class TestFitRegionResponses:
         `probabilityLeft` is constant here and so collinear with the
         intercept."""
         from iblnm.config import (OLS_PERSESSION_COLUMNS,
-                                  RESPONSE_MODEL_FORMULA)
+                                  FEEDBACK_MODEL_FORMULA)
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses(
             *_cell(),
             {'contrast': ('{response} ~ contrast + probabilityLeft',
                           ['contrast']),
-             'contrast:side': (RESPONSE_MODEL_FORMULA, ['contrast:side'])},
+             'contrast:side': (FEEDBACK_MODEL_FORMULA, ['contrast:side'])},
             {})
 
         assert rows.empty
@@ -7718,10 +7718,10 @@ class TestFitRegionResponses:
         ΔR², the reference R² and the weight all come from that pair, none from
         the full model."""
         from iblnm.analysis import adjusted_r2, fit_ols
-        from iblnm.config import RESPONSE_MAIN_EFFECTS_FORMULA
+        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit()
         frame = _coded_cell_frame(ps)
-        mains = RESPONSE_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
         reference = fit_ols(mains, frame)
         reduced = fit_ols(mains.replace('contrast + ', ''), frame)
 
@@ -7744,10 +7744,10 @@ class TestFitRegionResponses:
     def test_interaction_row_is_scored_against_the_full_model(self):
         """`contrast:reward` is the 12-term model against the 11 without it."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import RESPONSE_MODEL_FORMULA
+        from iblnm.config import FEEDBACK_MODEL_FORMULA
         ps = _session_for_cell_fit()
         frame = _coded_cell_frame(ps)
-        full = RESPONSE_MODEL_FORMULA.format(response='response')
+        full = FEEDBACK_MODEL_FORMULA.format(response='response')
         reference = fit_ols(full, frame)
         reduced = fit_ols(full.replace(' + contrast:reward', ''), frame)
 
@@ -8402,8 +8402,8 @@ class TestGetGLMResponseFeatures:
 
     @staticmethod
     def _formula():
-        from iblnm.config import RESPONSE_MODEL_FORMULA
-        return RESPONSE_MODEL_FORMULA
+        from iblnm.config import FEEDBACK_MODEL_FORMULA
+        return FEEDBACK_MODEL_FORMULA
 
     def test_returns_persession_coefficient_columns(self):
         """Columns are the persession model's coefficient names."""
@@ -8461,10 +8461,10 @@ class TestGLMFeaturesCCA:
     def test_cca_with_glm_features(self):
         """fit_cca works with persession_ols_features as X input."""
         import tempfile
-        from iblnm.config import RESPONSE_MODEL_FORMULA
+        from iblnm.config import FEEDBACK_MODEL_FORMULA
         group, magnitudes = _make_group_for_response_lmm()
         group.get_persession_ols_features(magnitudes, 
-            RESPONSE_MODEL_FORMULA, event_name='stimOnTrigger_times')
+            FEEDBACK_MODEL_FORMULA, event_name='stimOnTrigger_times')
         group.response_features = group.persession_ols_features
         perf = _make_mock_performance(group)
         with tempfile.NamedTemporaryFile(suffix='.pqt', delete=False) as f:

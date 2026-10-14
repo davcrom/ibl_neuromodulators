@@ -14,7 +14,7 @@ from sklearn.preprocessing import quantile_transform
 from iblnm.config import (
     ANALYSIS_CONTRASTS, AXES_SIZES, NM_CMAPS, QCCMAP,
     PERSESSION_SIGNIFICANCE_ALPHA, PERSESSION_REGRESSORS,
-    RESPONSE_DROPPED_TERMS, RESPONSE_EVENTS, RESPONSE_MAGNITUDE_WINDOW,
+    RESPONSE_EVENTS, RESPONSE_MAGNITUDE_WINDOW,
     STIM_ONSET_EVENT,
     SESSION_GROUPS, SESSIONTYPE2COLOR, TARGETNM2POSITION,
     TARGETNM_COLORS, TARGETNMS_TO_ANALYZE,
@@ -2500,33 +2500,38 @@ def _rows_matching(df, keys):
     return df[match]
 
 
-# The drop-one labels grouped into the two classes whose ΔR² figures share a
-# y-scale: the five main effects (`PERSESSION_REGRESSORS` order) and the seven
-# two-way interactions, in the order they are written in the config. Main-effect
-# contributions run an order of magnitude above the interactions, so one scale
-# across all twelve flattens the interactions to a line.
-DROPONE_TERM_CLASSES = {
-    'main': [term for term in RESPONSE_DROPPED_TERMS
-             if term in PERSESSION_REGRESSORS],
-    'interaction': [term for term in RESPONSE_DROPPED_TERMS
-                    if term not in PERSESSION_REGRESSORS],
-}
+def dropone_term_classes(
+        dropped_terms: dict[str, tuple[str, list[str]]]) -> dict[str, list]:
+    """One label table's drop-one labels, split into the two classes whose ΔR²
+    figures share a y-scale.
+
+    The main effects (labels in `PERSESSION_REGRESSORS`) and the two-way
+    interactions, each in the order the table writes them. Main-effect
+    contributions run an order of magnitude above the interactions, so one
+    scale across both flattens the interactions to a line.
+    """
+    return {
+        'main': [term for term in dropped_terms
+                 if term in PERSESSION_REGRESSORS],
+        'interaction': [term for term in dropped_terms
+                        if term not in PERSESSION_REGRESSORS],
+    }
 
 
-def _total_r2_rows():
+def _total_r2_rows(predictor):
     """Grid rows + shared y-label for the per-session full-model R² figure.
 
     Returns
     -------
     rows : list[tuple[str, str, str]]
         A single ``(row_label, value_column, predictor)`` reading
-        ``r2_reference_adj`` off one interaction label, whose reference is the
-        full 18-term model (it repeats across the interaction labels per
-        session). A main-effect label's reference is the main-effects model.
+        ``r2_reference_adj`` off ``predictor``, an interaction label, whose
+        reference is the full model (it repeats across the interaction labels
+        per session). A main-effect label's reference is the main-effects
+        model.
     supylabel : str
     """
-    return ([('full model R²', 'r2_reference_adj',
-              DROPONE_TERM_CLASSES['interaction'][0])],
+    return ([('full model R²', 'r2_reference_adj', predictor)],
             'adjusted R² (per-session, in-sample)')
 
 
@@ -2781,7 +2786,7 @@ def plot_unique_contribution(df, target_nm, terms, target_pvalues,
         The target-NM this figure covers.
     terms : sequence of str
         Drop-one labels, one x slot each, in plot order — a
-        ``DROPONE_TERM_CLASSES`` entry.
+        ``dropone_term_classes`` entry.
     target_pvalues : pd.DataFrame
         The per-target table (``data.assemble_pvalue_table``), keyed on
         ``target_NM``, ``column_col`` and ``predictor``. A label with no row
@@ -2812,12 +2817,14 @@ def plot_unique_contribution(df, target_nm, terms, target_pvalues,
         column_order=column_order, alpha=alpha)
 
 
-def plot_ols_total_r2_violin(df, title):
-    """Per-session full-model R² — one violin per target-NM of pooled sessions.
+def plot_ols_total_r2_violin(df, title, predictor):
+    """Per-session full-model R² — one violin per target-NM of pooled sessions,
+    read off ``predictor``, an interaction label whose reference is the full
+    model.
 
     See ``_persession_target_grid``.
     """
-    rows, supylabel = _total_r2_rows()
+    rows, supylabel = _total_r2_rows(predictor)
     return _persession_target_grid(df, title, rows, supylabel)
 
 
