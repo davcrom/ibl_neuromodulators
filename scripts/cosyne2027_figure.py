@@ -103,13 +103,16 @@ RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 
 # Panel G rows: (measure, quantity, param, label), as encoding_stats.csv keys
 # them; PC1 is the disengagement axis.
-STATE_ROWS = [('baseline', 'magnitude', 'PC1', 'baseline ~ PC1'),
-              ('stimulus', 'magnitude', 'PC1', 'stimulus ~ PC1'),
-              ('feedback', 'magnitude', 'PC1', 'feedback ~ PC1'),
-              ('stimulus', 'outcome', 'PC1', 'stim. outcome ~ PC1'),
-              ('stimulus', 'contrast', 'PC1', 'stim. contrast ~ PC1'),
-              ('stimulus', 'magnitude', 'k', 'stimulus ~ k'),
-              ('feedback', 'side', 'contra_bias', 'fb. side ~ contra bias')]
+STATE_ROWS = [('baseline', 'magnitude', 'PC1'),
+              ('stimulus', 'magnitude', 'PC1'),
+              ('feedback', 'magnitude', 'PC1'),
+              ('stimulus', 'outcome', 'PC1'),
+              ('stimulus', 'contrast', 'PC1'),
+              ('stimulus', 'magnitude', 'k'),
+              ('feedback', 'side', 'contra_bias')]
+FACTOR_LABELS = {'magnitude': 'mean', 'outcome': 'outcome',
+                 'contrast': 'contrast', 'side': 'side'}
+PARAM_LABELS = {'PC1': 'PC1', 'k': 'k', 'contra_bias': 'contra bias'}
 STATE_ALPHA = 0.05
 
 TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
@@ -148,15 +151,15 @@ def state_rho_matrix(stats: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     Returns
     -------
     rho, q : pandas.DataFrame
-        Rows ``STATE_ROWS`` labels, columns ``TARGETS``.
+        Rows ``STATE_ROWS``, indexed by (measure, quantity, param); columns
+        ``TARGETS``.
     """
     keys = ['measure', 'quantity', 'param']
-    labels = pd.DataFrame(STATE_ROWS, columns=[*keys, 'label'])
-    cells = labels.merge(stats, on=keys)
-    grids = [cells.pivot(index='label', columns='target_NM', values=value)
-             .reindex(index=labels['label'], columns=TARGETS)
-             for value in ('rho', 'q_value')]
-    return grids[0], grids[1]
+    rows = pd.MultiIndex.from_tuples(STATE_ROWS, names=keys)
+    rho, q = (stats.pivot_table(index=keys, columns='target_NM', values=value)
+              .reindex(index=rows, columns=TARGETS)
+              for value in ('rho', 'q_value'))
+    return rho, q
 
 
 def masked_recordings(recordings: Iterable, masking_events: list[str]) -> Iterator:
@@ -413,7 +416,9 @@ def layout() -> tuple[plt.Figure, dict]:
         **dict(zip(DDM_CROPS, ddm.subplots(
             len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
         'F': f.subplots(1, 1, squeeze=False),
-        'G': g.subplots(1, 1, squeeze=False),
+        'G': g.subplots(2, 1, squeeze=False, gridspec_kw={'height_ratios': [
+            sum(param == 'PC1' for *_, param in STATE_ROWS),
+            sum(param != 'PC1' for *_, param in STATE_ROWS)]}),
         'H': h.subplots(2, 1, sharex=True, squeeze=False),
         'I': i.subplots(1, 1, squeeze=False),
     }
@@ -478,21 +483,40 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     ax.set_ylabel('bound B')
 
 
-def draw_state_heatmap(ax: plt.Axes, rho: pd.DataFrame, q: pd.DataFrame) -> None:
-    """ρ heatmap, cells with q < ``STATE_ALPHA`` outlined."""
-    image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
-                      aspect='auto')
-    for row, col in zip(*np.nonzero((q < STATE_ALPHA).to_numpy())):
-        ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
-                               edgecolor='k', linewidth=1))
-    ax.set_yticks(range(len(rho)), rho.index)
+def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
+                       q: pd.DataFrame) -> None:
+    """ρ heatmaps, PC1 rows above the single-parameter rows, cells with
+    q < ``STATE_ALPHA`` outlined. Each row is labelled ``factor\\n@event`` on
+    the left and by its parameter on the right."""
+    is_pc1 = rho.index.get_level_values('param') == 'PC1'
+    for ax, rows in zip(axes[:, 0], (is_pc1, ~is_pc1)):
+        image = ax.imshow(rho[rows].to_numpy(), cmap='RdBu_r', vmin=-1,
+                          vmax=1, aspect='auto')
+        for row, col in zip(*np.nonzero((q[rows] < STATE_ALPHA).to_numpy())):
+            ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
+                                   edgecolor='k', linewidth=1))
+        keys = rho[rows].index
+        ax.set_yticks(range(len(keys)), [
+            f'{FACTOR_LABELS[quantity]}\n@{measure}'
+            for measure, quantity, _ in keys])
+        # One parameter for the whole grid is its y-label; several, one per row.
+        params = ax.secondary_yaxis('right')
+        labels = [PARAM_LABELS[param] for *_, param in keys]
+        if len(set(labels)) == 1:
+            params.set_yticks([])
+            params.set_ylabel(labels[0])
+        else:
+            params.set_yticks(range(len(keys)), labels)
+            params.tick_params(length=0)
+        ax.set_xticks([])
     # Region names only; the population is the tick color.
-    ax.set_xticks(range(len(TARGETS)), [t.split('-')[0] for t in TARGETS],
-                  rotation=90)
-    for tick, target_nm in zip(ax.get_xticklabels(), TARGETS):
+    axes[-1, 0].set_xticks(range(len(TARGETS)),
+                           [t.split('-')[0] for t in TARGETS], rotation=90)
+    for tick, target_nm in zip(axes[-1, 0].get_xticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
-    ax.figure.colorbar(image, ax=ax, label='ρ', shrink=0.8, aspect=30,
-                       ticks=[-1, 0, 1])
+    colorbar = axes[0, 0].figure.colorbar(
+        image, ax=axes[:, 0], shrink=0.8, aspect=30, ticks=[-1, 0, 1])
+    colorbar.ax.set_title('ρ')
 
 
 def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
@@ -698,7 +722,7 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
     draw_state_space(panels['F'][0, 0], values)
-    draw_state_heatmap(panels['G'][0, 0],
+    draw_state_heatmap(panels['G'],
                        *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
     draw_state_traces(panels['H'], store['traces'])
     draw_contrast_coding(panels['I'][0, 0], values, ranks)

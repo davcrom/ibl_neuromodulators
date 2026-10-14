@@ -79,7 +79,7 @@ def test_state_rho_matrix_rows_by_property_columns_by_target():
     # so a misplaced cell reads wrong; one extra row the figure does not show.
     targets = fig1.TARGETS
     rows = [(param, measure, quantity)
-            for measure, quantity, param, _ in fig1.STATE_ROWS]
+            for measure, quantity, param in fig1.STATE_ROWS]
     stats = pd.DataFrame(
         [{'target_NM': t, 'param': p, 'measure': m, 'quantity': q,
           'rho': 0.1 * i + 0.01 * j, 'q_value': 0.01 if (i, j) == (0, 1) else 0.5}
