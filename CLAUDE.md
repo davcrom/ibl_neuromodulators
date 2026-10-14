@@ -62,6 +62,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | DDM-HMM across-mouse parameter figure (`figures/ddm-hmm/ddm_param_scatter.svg`) | `scripts/ddm_hmm_overview.py → state_params, PARAM_LABELS, main`; drawer `vis.py → plot_state_param_scatter` |
 | Standalone H5 reader, no `iblnm`/IBL dependency | `iblnm/h5_loaders.py → load_trials, load_responses, load_photometry, ...`; reimplements the read side of `data.py`'s H5 handlers, so keep it in step with any layout change |
 | Export of a filtered store subset (`exports/{stem}.zip`) | `scripts/export_archive.py → read_config, copy_h5_paths, drop_incomplete_sessions, build_archive, write_template, main` |
+| COSYNE 2027 Figure 1 (`abstracts/COSYNE2027/fig/figure1.{svg,pdf}`), run as `python -m scripts.cosyne2027_figure` | `scripts/cosyne2027_figure.py → load_store_data` (the store reads: counts, example-mouse curves, state traces) and `render` (everything else, from result tables), `layout`, `draw_panel_*`; states colored by within-mouse PC1 rank (`engagement_ranks`); drawers it hosts `vis.py → _persession_target_grid(axes=, annotate=)`, `draw_state_psychometric/chronometric(state_colors=)`, `draw_state_encoding_panel`; spec `specs/cosyne2027-figure.md` |
 | PhotometrySession class | `data.py` |
 | Signal processing | `analysis.py → get_responses, resample_signal, compute_bleaching_tau` |
 | Psychometric fitting | `task.py → fit_psychometric, fit_psychometric_by_block, compute_fraction_correct` |
@@ -722,6 +723,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_import_ddm_hmm.py` | DDM-HMM fit reading, trial alignment, the per-session `hmm` write |
 | `test_ddm_hmm_overview.py` | Stored-fit join, no-response-state stripping, state curves and transition traces, per-state parameter table, response-measure join, per-mouse behavioral and neural figure loops |
 | `test_export_archive.py` | Standalone reader, export config template and reader, H5 path copy, the archive build |
+| `test_cosyne2027_figure.py` | COSYNE figure computations: engagement ranks, dataset counts, coefficient signs, ρ grid, masked-unsubtracted traces, engagement labels |
 
 Key fixtures in test files:
 - `mock_session_series()` — synthetic session metadata row
