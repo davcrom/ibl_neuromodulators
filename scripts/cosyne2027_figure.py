@@ -13,8 +13,11 @@ Output:
 Usage (from the repository root):
     python -m scripts.cosyne2027_figure
 """
+import re
 import subprocess
+import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator
+from typing import NamedTuple
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -34,8 +37,12 @@ from scripts.responses import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
 )
 
+SVG_NS = 'http://www.w3.org/2000/svg'
+ET.register_namespace('', SVG_NS)
+ET.register_namespace('xlink', 'http://www.w3.org/1999/xlink')
+
 OUT_DIR = PROJECT_ROOT / 'abstracts/COSYNE2027/fig'
-ICON_DIR = OUT_DIR / 'icons'
+VECTOR_DIR = OUT_DIR / 'vectors'  # SVG sources exported once
 ICONS_SRC = PROJECT_ROOT / 'figures/icons'
 DDM_HMM_VALUES_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_values.parquet'
 
@@ -47,20 +54,21 @@ TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
 CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
              'LC-NE': 'DbH/TH-Cre', 'NBM-ACh': 'ChAT-Cre'}
 
-# Brain crop -> targets.svg group holding that population's sagittal section.
+# Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
                 'DR-5HT': 'g162365-9', 'LC-NE': 'g31163-9',
                 'NBM-ACh': 'g31257-8'}
-CROP_DPI = 600
 
-# DDM-HMM panels cropped from the published figure, as (x, y, width, height)
+# DDM-HMM panels shown from the published figure, as (x, y, width, height)
 # in points from the page's top left, and the (width, height) in points of its
 # own panel letter, blanked so the composite's letters are the only ones.
+# Inkscape's SVG of the PDF is in px, 96 per inch.
 DDM_HMM_PDF = PROJECT_ROOT / 'figures/ddm-hmm-k3.pdf'
+PDF_SVG_SCALE = 96 / 72
 DDM_CROPS = {
     'C': ((219.8, 0.0, 298.6, 103.2), (11, 12)),    # its B: DDM traces per state
     'D': ((275.0, 119.0, 243.4, 125.8), (0, 0)),    # its D: posterior time course
-    'E': ((0.0, 243.8, 273.6, 122.4), (11, 12)),    # its E: accuracy, RT by state
+    'E': ((0.0, 243.8, 273.6, 117.0), (11, 12)),    # its E: accuracy, RT by state
 }
 
 # Population grid columns: (panel, column, value, predictors, title). Panel A
@@ -196,6 +204,83 @@ def label_engagement(trials: pd.DataFrame, ranks: pd.DataFrame) -> pd.DataFrame:
                         on=['subject', 'state'])
 
 
+class Placement(NamedTuple):
+    """One vector source to splice into the figure's SVG.
+
+    ``box`` is ``(x, y, width, height)`` in the figure's SVG units (points,
+    from the top left); ``view_box`` the region of the source shown there, in
+    the source's units, or ``None`` for the source's own viewBox; ``prefix``
+    keeps the source's ids from colliding with the figure's or another
+    source's; ``blank`` the ``(width, height)`` at the view's top left covered
+    in white, to hide the source's own panel letter.
+    """
+    source: str
+    box: tuple
+    view_box: tuple | None = None
+    prefix: str = 'src'
+    blank: tuple | None = None
+
+
+def _prefix_ids(svg: str, prefix: str) -> str:
+    """Prefix every id in ``svg`` and every reference to one."""
+    svg = re.sub(r'\bid="([^"]+)"', rf'id="{prefix}-\1"', svg)
+    svg = re.sub(r'url\(#([^)]+)\)', rf'url(#{prefix}-\1)', svg)
+    return re.sub(r'href="#([^"]+)"', rf'href="#{prefix}-\1"', svg)
+
+
+def _numbers(values: tuple) -> str:
+    return ' '.join(f'{v:g}' for v in values)
+
+
+def _box_attrs(box: tuple) -> dict[str, str]:
+    """``(x, y, width, height)`` as SVG attributes."""
+    return dict(zip(('x', 'y', 'width', 'height'), _numbers(box).split()))
+
+
+def embed_svg(host: str, placements: list[Placement]) -> str:
+    """Splice each placement's source into ``host`` as a nested ``<svg>``.
+
+    The nested element's viewBox maps the source region onto ``box``, keeping
+    its aspect ratio and clipping to the box, so vector stays vector.
+
+    Returns
+    -------
+    str
+        The host SVG with one nested ``<svg>`` per placement, drawn on top.
+    """
+    root = ET.fromstring(host)
+    for placement in placements:
+        source = ET.fromstring(_prefix_ids(placement.source, placement.prefix))
+        view_box = (_numbers(placement.view_box) if placement.view_box
+                    else source.get('viewBox'))
+        nested = ET.SubElement(root, f'{{{SVG_NS}}}svg', _box_attrs(
+            placement.box) | {'viewBox': view_box})
+        # An explicit clip to the view: Inkscape draws a nested <svg>'s
+        # content outside its viewport.
+        view = tuple(float(v) for v in view_box.split())
+        clip_id = f'{placement.prefix}-view'
+        ET.SubElement(ET.SubElement(nested, f'{{{SVG_NS}}}clipPath',
+                                    {'id': clip_id}),
+                      f'{{{SVG_NS}}}rect', _box_attrs(view))
+        ET.SubElement(nested, f'{{{SVG_NS}}}g',
+                      {'clip-path': f'url(#{clip_id})'}).extend(source)
+        if placement.blank:
+            ET.SubElement(nested, f'{{{SVG_NS}}}rect', _box_attrs(
+                (*view[:2], *placement.blank)) | {'fill': 'white'})
+    return ET.tostring(root, encoding='unicode')
+
+
+def svg_box(ax: plt.Axes) -> tuple[float, float, float, float]:
+    """``ax``'s extent as ``(x, y, width, height)`` in the points matplotlib
+    writes its SVG in, from the figure's top left. Read after the figure has
+    been laid out (drawn or saved)."""
+    fig = ax.get_figure(root=True)
+    extent = ax.get_window_extent()
+    to_points = 72 / fig.dpi
+    return (extent.x0 * to_points, (fig.bbox.height - extent.y1) * to_points,
+            extent.width * to_points, extent.height * to_points)
+
+
 def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
     """Mice and sessions per target-NM in a model's per-recording rows.
 
@@ -233,46 +318,65 @@ def coefficient_signs(fits: pd.DataFrame) -> pd.DataFrame:
 # I/O and layout
 # =========================================================================
 
-def export_crops() -> dict[str, np.ndarray]:
-    """Crop the brains and the DDM-HMM panels once, then read them all.
+def export_vectors() -> dict[str, str]:
+    """Export the vector sources once with Inkscape, then read them.
 
-    Brains come out of ``targets.svg`` by group (Inkscape); DDM-HMM panels out
-    of ``ddm-hmm-k3.pdf`` by page region (pdftoppm), their own panel letter
-    blanked to white.
+    Each brain is its ``targets.svg`` group alone (unused definitions, among
+    them the other brains' bitmaps, dropped); the DDM-HMM figure is its PDF
+    page as SVG, cropped later by viewBox.
 
     Returns
     -------
-    dict of str to numpy.ndarray
-        Target-NM or panel letter -> RGB(A) image.
+    dict of str to str
+        Target-NM, or ``'ddm_hmm'``, -> SVG text.
     """
-    ICON_DIR.mkdir(parents=True, exist_ok=True)
-    for target_nm, group_id in BRAIN_GROUPS.items():
-        png = ICON_DIR / f'{target_nm}.png'
-        if not png.exists():
-            subprocess.run(['inkscape', str(ICONS_SRC / 'targets.svg'),
-                            f'--export-id={group_id}', '--export-id-only',
-                            f'--export-dpi={CROP_DPI}', '-o', str(png)],
-                           check=True, capture_output=True)
+    VECTOR_DIR.mkdir(parents=True, exist_ok=True)
+    exports = {target_nm: [str(ICONS_SRC / 'targets.svg'),
+                           f'--export-id={group_id}', '--export-id-only',
+                           '--vacuum-defs']
+               for target_nm, group_id in BRAIN_GROUPS.items()}
+    exports['ddm_hmm'] = [str(DDM_HMM_PDF)]
+    for name, args in exports.items():
+        svg = VECTOR_DIR / f'{name}.svg'
+        if not svg.exists():
+            subprocess.run(['inkscape', *args, '--export-plain-svg', '-o',
+                            str(svg)], check=True, capture_output=True)
+    return {name: (VECTOR_DIR / f'{name}.svg').read_text() for name in exports}
+
+
+def _view_box(svg: str) -> tuple[float, ...]:
+    return tuple(float(v) for v in ET.fromstring(svg).get('viewBox').split())
+
+
+def vector_slots(panels: dict, vectors: dict[str, str]) -> list[tuple]:
+    """Reserve each vector source's axes, shaped to its aspect ratio.
+
+    Returns
+    -------
+    list of tuple
+        ``(axes, Placement without its box)``, the box filled in by
+        :func:`place_vectors` once the figure is laid out.
+    """
+    slots = []
+    for ax, target_nm in zip(panels['grid'][:, 0], TARGETS):
+        slots.append((ax, Placement(vectors[target_nm], (), prefix=target_nm)))
     for letter, (region, letter_box) in DDM_CROPS.items():
-        png = ICON_DIR / f'ddm_hmm_{letter}.png'
-        if not png.exists():
-            _crop_pdf(region, letter_box, png)
-    return ({t: plt.imread(ICON_DIR / f'{t}.png') for t in BRAIN_GROUPS}
-            | {k: plt.imread(ICON_DIR / f'ddm_hmm_{k}.png') for k in DDM_CROPS})
+        slots.append((panels[letter], Placement(
+            vectors['ddm_hmm'], (),
+            view_box=tuple(v * PDF_SVG_SCALE for v in region),
+            prefix=f'ddm{letter}',
+            blank=tuple(v * PDF_SVG_SCALE for v in letter_box))))
+    for ax, placement in slots:
+        width, height = (placement.view_box or _view_box(placement.source))[2:]
+        ax.set_box_aspect(height / width)
+        ax.set_axis_off()
+    return slots
 
 
-def _crop_pdf(region: tuple, letter_box: tuple, png) -> None:
-    """Rasterize one region of ``DDM_HMM_PDF`` (points) at ``CROP_DPI`` and
-    blank the source's panel letter in its top-left ``letter_box`` (points)."""
-    x, y, width, height = (round(v * CROP_DPI / 72) for v in region)
-    subprocess.run(['pdftoppm', '-png', '-r', str(CROP_DPI), '-x', str(x),
-                    '-y', str(y), '-W', str(width), '-H', str(height),
-                    '-singlefile', str(DDM_HMM_PDF), str(png.with_suffix(''))],
-                   check=True, capture_output=True)
-    image = plt.imread(png)
-    box_w, box_h = (round(v * CROP_DPI / 72) for v in letter_box)
-    image[:box_h, :box_w] = 1.0
-    plt.imsave(png, image)
+def place_vectors(svg: str, slots: list[tuple]) -> str:
+    """Splice every slot's source into the saved figure SVG at its axes."""
+    return embed_svg(svg, [placement._replace(box=svg_box(ax))
+                           for ax, placement in slots])
 
 
 def layout() -> tuple[plt.Figure, dict]:
@@ -312,13 +416,11 @@ def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1) -> None:
             fontsize=FONT_SIZE + 2, ha='right', va='bottom')
 
 
-def draw_brains(axes: np.ndarray, crops: dict, counts: pd.DataFrame) -> None:
-    """One brain per population row, labelled vertically on its left with its
+def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
+    """Label each population row's brain slot vertically on its left with its
     Cre line and its mice and sessions in the population's color."""
     counts = counts.set_index('target_NM')
     for ax, target_nm in zip(axes, TARGETS):
-        ax.imshow(crops[target_nm])
-        ax.set_axis_off()
         row = counts.loc[target_nm]
         ax.text(0.0, 0.5, f"{target_nm}\n{CRE_LINES[target_nm]}\n"
                 f"{row['mice']} mice\n{row['sessions']} sess.",
@@ -546,8 +648,12 @@ def load_store_data(one) -> dict:
     return {'counts': counts, 'traces': state_traces(group, ranks)}
 
 
-def render(store: dict) -> plt.Figure:
-    """Draw every panel; ``store`` is :func:`load_store_data`'s output."""
+def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
+    """Draw every panel; ``store`` is :func:`load_store_data`'s output.
+
+    Returns the figure and its vector slots (:func:`vector_slots`), the axes
+    left empty for :func:`place_vectors` to fill after saving.
+    """
     plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
                          'axes.labelsize': FONT_SIZE,
                          'xtick.labelsize': FONT_SIZE - 1,
@@ -555,9 +661,9 @@ def render(store: dict) -> plt.Figure:
                          'legend.fontsize': FONT_SIZE - 1,
                          'svg.fonttype': 'none', 'pdf.fonttype': 42})
     fig, panels = layout()
-    crops = export_crops()
+    slots = vector_slots(panels, export_vectors())
     grid = panels['grid']
-    draw_brains(grid[:, 0], crops, store['counts'])
+    label_brains(grid[:, 0], store['counts'])
     models = {'A': response_tables(), 'B': causal_tables()}
     for c, column in enumerate(GRID_COLUMNS, start=1):
         draw_grid_column(grid[:, c], models[column[0]], column)
@@ -567,8 +673,6 @@ def render(store: dict) -> plt.Figure:
     panel_letter(grid[0, 3], 'B', x=-0.25)
     grid[2, 1].set_ylabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
     for letter in DDM_CROPS:
-        panels[letter].imshow(crops[letter])
-        panels[letter].set_axis_off()
         panel_letter(panels[letter], letter, x=0.0)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
@@ -577,13 +681,23 @@ def render(store: dict) -> plt.Figure:
     draw_state_heatmap(panels['H'][0, 0],
                        *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
     draw_contrast_coding(panels['I'][0, 0], values, ranks)
-    return fig
+    return fig, slots
+
+
+def save(fig: plt.Figure, slots: list[tuple], stem) -> None:
+    """Write ``{stem}.svg`` with the vector sources spliced in, and
+    ``{stem}.pdf`` converted from it by Inkscape, so both carry them."""
+    svg = stem.with_suffix('.svg')
+    fig.savefig(svg)
+    svg.write_text(place_vectors(svg.read_text(), slots))
+    subprocess.run(['inkscape', str(svg), '--export-type=pdf', '-o',
+                    str(stem.with_suffix('.pdf'))],
+                   check=True, capture_output=True)
 
 
 def main() -> None:
-    fig = render(load_store_data(_get_default_connection()))
-    for ext in ('svg', 'pdf'):
-        fig.savefig(OUT_DIR / f'figure1.{ext}')
+    save(*render(load_store_data(_get_default_connection())),
+         OUT_DIR / 'figure1')
     print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')
 
 

@@ -1,4 +1,7 @@
 """Tests for scripts/cosyne2027_figure.py's own computation."""
+import xml.etree.ElementTree as ET
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -120,6 +123,52 @@ def test_masked_recordings_blank_after_feedback_without_baseline_subtraction():
         values = cut.sel(trial=trial).values
         assert np.all(np.isnan(values[time > feedback + 1e-9]))
         assert np.all(values[time <= feedback - 1e-9] == 2.0)
+
+
+# =========================================================================
+# embed_svg
+# =========================================================================
+
+_SVG_NS = {'svg': 'http://www.w3.org/2000/svg'}
+_HOST = ('<svg xmlns="http://www.w3.org/2000/svg" width="200pt" height="100pt" '
+         'viewBox="0 0 200 100"><g id="figure_1"/></svg>')
+_SOURCE = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 20">'
+           '<defs><clipPath id="clip1"><rect width="5" height="5"/></clipPath>'
+           '</defs><path id="p1" clip-path="url(#clip1)" d="M0 0L1 1"/></svg>')
+
+
+def test_embed_svg_nests_source_at_box_with_prefixed_ids():
+    placement = fig1.Placement(source=_SOURCE, box=(10, 20, 40, 16),
+                               view_box=(5, 0, 25, 10), prefix='brain',
+                               blank=(3, 2))
+    out = ET.fromstring(fig1.embed_svg(_HOST, [placement]))
+    [nested] = out.findall('svg:svg', _SVG_NS)
+    assert [nested.get(k) for k in ('x', 'y', 'width', 'height')] == [
+        '10', '20', '40', '16']
+    assert nested.get('viewBox') == '5 0 25 10'
+    path = nested.find('.//svg:path[@id="brain-p1"]', _SVG_NS)
+    assert path.get('clip-path') == 'url(#brain-clip1)'
+    assert nested.find('.//svg:clipPath[@id="brain-clip1"]', _SVG_NS) is not None
+    # The source's own panel letter is covered by a white box at the view's
+    # top left, in the source's units.
+    blank = nested.findall('svg:rect', _SVG_NS)[-1]
+    assert [blank.get(k) for k in ('x', 'y', 'width', 'height', 'fill')] == [
+        '5', '0', '3', '2', 'white']
+    # Everything is clipped to the view, which not every renderer does for a
+    # nested <svg> on its own.
+    view_clip = nested.find('.//svg:clipPath[@id="brain-view"]/svg:rect',
+                            _SVG_NS)
+    assert [view_clip.get(k) for k in ('x', 'y', 'width', 'height')] == [
+        '5', '0', '25', '10']
+    clipped = nested.find('svg:g[@clip-path="url(#brain-view)"]', _SVG_NS)
+    assert clipped.find('.//svg:path[@id="brain-p1"]', _SVG_NS) is not None
+
+
+def test_svg_box_is_axes_extent_in_points_from_top_left():
+    fig = plt.figure(figsize=(10, 5))
+    ax = fig.add_axes((0.1, 0.2, 0.3, 0.4))
+    assert fig1.svg_box(ax) == pytest.approx((72, 144, 216, 144))
+    plt.close(fig)
 
 
 # =========================================================================
