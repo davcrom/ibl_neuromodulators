@@ -61,7 +61,11 @@ joined to its stored fit through ``group.process``; a session with no fit for
 ``DDM_HMM_K`` raises there and drops out. The fit's no-response state and
 trials are removed here, never in the store.
 
-No tables are persisted — every quantity recomputes at runtime.
+The population figures' tables are saved to ``results/ddm-hmm/``:
+``encoding_values.parquet``, one row per (recording, state, measure, quantity)
+plotted, and ``encoding_stats.csv``, one row per panel (``target_NM``,
+``block`` raw/pca, ``param``, ``measure``, ``quantity``, ``rho``,
+``p_value``, ``q_value``).
 
 Usage:
     python scripts/ddm_hmm_overview.py
@@ -75,7 +79,8 @@ import pandas as pd
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
-    BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, NM_COLORS, RESPONSES,
+    BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR,
+    NM_COLORS, RESPONSES,
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
@@ -680,6 +685,43 @@ def encoding_stats(cohort: pd.DataFrame, param_labels: dict) -> pd.DataFrame:
     return add_fdr_qvalues(pd.DataFrame(rows))
 
 
+def write_population(values: pd.DataFrame, pc_labels: dict[str, str]) -> int:
+    """Save each cohort's two population figures and the tables behind them.
+
+    Per target-NM, one figure against :data:`POPULATION_PARAMS` (``raw``) and
+    one against the PCs (``pca``), each tested by :func:`encoding_stats`. The
+    plotted values go to ``encoding_values.parquet`` and every panel's
+    statistics to ``encoding_stats.csv``, both in ``DDM_HMM_RESULTS_DIR``.
+
+    Parameters
+    ----------
+    values : pandas.DataFrame
+        Every recording's :func:`state_encoding` rows, with ``recording``.
+    pc_labels : dict of str to str
+        ``'PC1'``/``'PC2'`` -> block label, from :func:`param_components`.
+
+    Returns
+    -------
+    int
+        Number of figures written.
+    """
+    blocks = {'raw': POPULATION_PARAMS, 'pca': pc_labels}
+    stats = []
+    for target_nm, cohort in values.groupby('target_NM'):
+        for folder, param_labels in blocks.items():
+            panel_stats = encoding_stats(cohort, param_labels)
+            _save(plot_state_encoding_population(
+                      cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
+                      param_labels, TARGETNM_COLORS[target_nm], panel_stats),
+                  f'encoding/{folder}/{target_nm}')
+            stats.append(panel_stats.assign(target_NM=target_nm, block=folder))
+    DDM_HMM_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    values.to_parquet(DDM_HMM_RESULTS_DIR / 'encoding_values.parquet', index=False)
+    pd.concat(stats, ignore_index=True).to_csv(
+        DDM_HMM_RESULTS_DIR / 'encoding_stats.csv', index=False)
+    return len(stats)
+
+
 def _save(fig: plt.Figure, name: str, keep_open: bool = False) -> None:
     """Save ``fig`` to ``DDM_HMM_FIGURES_DIR/{name}.svg``, then close it.
 
@@ -805,19 +847,10 @@ def main(one=None, show: bool = False) -> None:
             n_recordings += 1
         print(f"  {subject}: {len(sessions)} measured sessions")
 
-    cohorts = (pd.concat(encoding, ignore_index=True).groupby('target_NM')
-               if encoding else [])
-    blocks = {'raw': POPULATION_PARAMS, 'pca': pc_labels}
-    for target_nm, cohort in cohorts:
-        for folder, param_labels in blocks.items():
-            _save(plot_state_encoding_population(
-                      cohort, target_nm, MEASURE_LABELS, POPULATION_QUANTITIES,
-                      param_labels, TARGETNM_COLORS[target_nm],
-                      encoding_stats(cohort, param_labels)),
-                  f'encoding/{folder}/{target_nm}')
+    n_population = (write_population(pd.concat(encoding, ignore_index=True),
+                                     pc_labels) if encoding else 0)
 
-    n_figures = (len(by_subject) + n_recordings
-                 + len(blocks) * len(cohorts) + 1)
+    n_figures = len(by_subject) + n_recordings + n_population + 1
     print(f"Wrote {n_figures} figures to {DDM_HMM_FIGURES_DIR}")
     if show:
         print("Close the parameter-scatter window to finish.")

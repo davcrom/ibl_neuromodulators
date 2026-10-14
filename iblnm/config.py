@@ -89,6 +89,7 @@ DISPERSION_FIGURES_DIR = PROJECT_ROOT / 'figures/task_encoding/dispersion'
 SESSIONS_H5_DIR = PROJECT_ROOT / 'data' / 'sessions'
 DDM_HMM_DIR = PROJECT_ROOT / 'data' / 'ddm-hmm'
 DDM_HMM_FIGURES_DIR = PROJECT_ROOT / 'figures' / 'ddm-hmm'
+DDM_HMM_RESULTS_DIR = RESULTS_DIR / 'ddm-hmm'
 # The analysis K: the number of DDM states in the fit the overview reads. The
 # fit's no-response state is not counted, so `hmm/ddm-k3` holds four states.
 DDM_HMM_K = 3

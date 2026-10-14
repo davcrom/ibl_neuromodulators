@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import pytest
 
 import scripts.ddm_hmm_overview as ddm
@@ -729,7 +730,7 @@ def test_main_scatters_one_row_per_mouse_and_state(monkeypatch):
 
 
 def test_main_saves_one_neural_figure_per_recording_in_the_neural_scope(
-        monkeypatch):
+        monkeypatch, tmp_path):
     """``M1`` is measured from two fibers; ``M2`` is behavior-only.
 
     The neural scope applies the photometry filters the behavioral one skips,
@@ -758,6 +759,7 @@ def test_main_saves_one_neural_figure_per_recording_in_the_neural_scope(
             population.append((table, title, params)))
     saved = []
     monkeypatch.setattr(ddm, '_save', lambda fig, name, **kwargs: saved.append(name))
+    monkeypatch.setattr(ddm, 'DDM_HMM_RESULTS_DIR', tmp_path / 'results')
 
     ddm.main(one=object())
 
@@ -776,6 +778,16 @@ def test_main_saves_one_neural_figure_per_recording_in_the_neural_scope(
     assert set(raw['recording']) == {'M1 l', 'M1 r'}
     assert set(raw['k']) == {3.0, 4.0}
     assert {'PC1', 'PC2'} <= set(pca.columns)
+    # The plotted values and every panel's statistics are saved as tables.
+    # pd.read_parquet is patched above, so the table is read through pyarrow.
+    values = pq.read_table(tmp_path / 'results' / 'encoding_values.parquet').to_pandas()
+    pd.testing.assert_frame_equal(values, raw.reset_index(drop=True))
+    stats = pd.read_csv(tmp_path / 'results' / 'encoding_stats.csv')
+    panels = len(raw[['measure', 'quantity']].drop_duplicates())
+    assert stats.groupby('block')['param'].size().to_dict() == {
+        'raw': panels * len(ddm.POPULATION_PARAMS), 'pca': panels * 2}
+    assert set(stats['target_NM']) == {'SNc-DA'}
+    assert {'measure', 'quantity', 'rho', 'p_value', 'q_value'} <= set(stats)
 
 
 def _offset_mice():
