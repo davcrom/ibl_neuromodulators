@@ -4267,6 +4267,41 @@ def plot_state_neural(
     return fig
 
 
+def draw_state_encoding_panel(ax, cell: pd.DataFrame, param: str, color,
+                              markers: Mapping[str, str],
+                              point_colors: pd.Series | None = None) -> None:
+    """One panel of per-state values against a DDM parameter.
+
+    Each recording's states are joined by a line in ``param`` order, in
+    ``color``, with one marker per recording: the line's slope is the
+    within-recording relationship, its height the recording's offset.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+    cell : pandas.DataFrame
+        One (measure, quantity) cell: ``recording``, ``value`` and ``param``.
+    param : str
+        Column plotted on x.
+    color : color
+        Line color, and the point color where ``point_colors`` is None.
+    markers : mapping of str to str
+        Recording -> marker.
+    point_colors : pandas.Series, optional
+        Per-row point colors, indexed like ``cell`` — e.g. each state's
+        engagement rank color.
+    """
+    for recording, points in cell.groupby('recording'):
+        points = points.sort_values(param)
+        ax.plot(points[param], points['value'], color=color,
+                alpha=POINT_ALPHA, linewidth=0.8)
+        ax.scatter(points[param], points['value'], s=16,
+                   marker=markers[recording],
+                   color=color if point_colors is None
+                   else point_colors.loc[points.index].tolist(),
+                   alpha=POINT_ALPHA)
+
+
 def plot_state_encoding_population(
     table: pd.DataFrame,
     title: str,
@@ -4331,13 +4366,7 @@ def plot_state_encoding_population(
             for (quantity, quantity_label), ax in zip(quantity_labels.items(), row):
                 cell = table[(table['measure'] == measure)
                              & (table['quantity'] == quantity)]
-                for recording, points in cell.groupby('recording'):
-                    points = points.sort_values(param)
-                    ax.plot(points[param], points['value'], color=color,
-                            alpha=POINT_ALPHA, linewidth=0.8)
-                    ax.scatter(points[param], points['value'], s=16,
-                               marker=markers[recording], color=color,
-                               alpha=POINT_ALPHA)
+                draw_state_encoding_panel(ax, cell, param, color, markers)
                 _annotate_panel_stats(ax, panel_stats.loc[(param, measure, quantity)],
                                       alpha)
                 ax.axhline(0, color='gray', linestyle='--', alpha=0.5)

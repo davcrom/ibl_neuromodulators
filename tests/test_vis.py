@@ -3320,6 +3320,25 @@ class TestStateEncodingPopulation:
         assert fig._suptitle.get_text() == 'VTA-DA'
         plt.close(fig)
 
+    def test_panel_drawer_colors_points_per_row(self):
+        """``draw_state_encoding_panel``: one line per recording in x order,
+        each point faced in its own row's ``point_colors`` entry."""
+        from iblnm.vis import draw_state_encoding_panel
+        table = self._table()
+        cell = table[(table['measure'] == 'stimulus')
+                     & (table['quantity'] == 'magnitude')]
+        point_colors = cell['state'].map({1: 'red', 2: 'green', 3: 'blue'})
+        fig, ax = plt.subplots()
+        draw_state_encoding_panel(ax, cell, 'k', self.COLOR,
+                                  {'M1 l': 'o', 'M2 r': 's'}, point_colors)
+        assert len(ax.lines) == 2
+        assert all(np.all(np.diff(line.get_xdata()) > 0) for line in ax.lines)
+        # k = 1, 2, 3 belongs to states 2, 3, 1 in each recording.
+        expected = [colors.to_rgb(c) for c in ('green', 'blue', 'red')]
+        for scatter in ax.collections:
+            assert [tuple(rgba[:3]) for rgba in scatter.get_facecolor()] == expected
+        plt.close(fig)
+
 
 class TestStateParamScatter:
     """Across-mouse figure: one color per NM target, one point per state."""
