@@ -131,7 +131,8 @@ POPULATION_PARAMS = {'k': 'k', 'contra_bias': 'contralateral bias',
 # their names in the PC block labels and on the scatter's axes.
 # Bias enters as its strength, |a0 − 0.5|: many mice hold states biased each
 # way, and the components should carry how biased a state is, not to which side.
-PCA_PARAMS = {'B': 'B', 'k': 'k', 'abs_bias': '|a₀ − 0.5|'}
+# k comes first, so it is the x-axis of the scatter's 3D axes and first two pairs.
+PCA_PARAMS = {'k': 'k', 'B': 'B', 'abs_bias': '|a₀ − 0.5|'}
 # Within-recording shuffles behind each population panel's Spearman p-value,
 # and their seed, so the p-values are the same on every run. Enough that the
 # smallest reachable p clears a Benjamini–Hochberg cut over a figure's panels.
