@@ -31,7 +31,9 @@ from iblnm.config import (
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import _persession_target_grid, draw_state_encoding_panel
+from iblnm.vis import (
+    _persession_target_grid, _target_box, draw_state_encoding_panel,
+)
 from scripts.ddm_hmm_overview import behavioral_frame, load_session_states
 from scripts.responses import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
@@ -553,7 +555,8 @@ def draw_grid_column(axes: np.ndarray, models: tuple[pd.DataFrame, pd.DataFrame]
             fits, None, [(target_nm, 'delta_r2_above_null', None)], '',
             group_col='predictor', group_order=predictors,
             select={'target_NM': target_nm, column_col: value}, pvalues=table,
-            column_col=column_col, axes=np.array([[ax]]), annotate=False)
+            column_col=column_col, axes=np.array([[ax]]), annotate=False,
+            spread=_target_box)
         ax.set_title(title if r == 0 else '')
         ax.set_ylabel('')
         ax.tick_params(labelsize=FONT_SIZE - 1)
