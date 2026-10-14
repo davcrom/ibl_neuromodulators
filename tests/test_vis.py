@@ -2977,6 +2977,28 @@ class TestStatePsychometricChronometric:
         assert len(ax.lines) == 2  # state-1 overlay + axhline
         plt.close(fig)
 
+    def test_psychometric_takes_state_colors(self):
+        from iblnm.vis import draw_state_psychometric
+        fig, ax = plt.subplots()
+        draw_state_psychometric(ax, self._psychometric(),
+                                state_colors={1: 'red', 2: 'blue'})
+        by_label = {c.get_label(): c for c in ax.collections}
+        assert np.allclose(by_label['state 1'].get_facecolor()[0][:3],
+                           colors.to_rgb('red'))
+        assert np.allclose(by_label['state 2'].get_facecolor()[0][:3],
+                           colors.to_rgb('blue'))
+        plt.close(fig)
+
+    def test_chronometric_takes_state_colors(self):
+        from iblnm.vis import draw_state_chronometric
+        fig, ax = plt.subplots()
+        chrono = self._chronometric()
+        draw_state_chronometric(ax, chrono, state_colors={1: 'red', 2: 'blue'})
+        # Lines are drawn grouped by state first: state 1's four, then state 2's.
+        line_colors = [colors.to_rgb(line.get_color()) for line in ax.lines]
+        assert line_colors == [colors.to_rgb('red')] * 4 + [colors.to_rgb('blue')] * 4
+        plt.close(fig)
+
 
 class TestTransitionTraces:
     """Lag-trace panel shared by the block-transition and state-switch figures."""
