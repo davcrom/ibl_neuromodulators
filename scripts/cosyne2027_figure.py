@@ -47,7 +47,7 @@ ICONS_SRC = PROJECT_ROOT / 'figures/icons'
 DDM_HMM_VALUES_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_values.parquet'
 
 FIGURE_WIDTH = 7.4  # inches, the abstract's text width
-FONT_SIZE = 7
+FONT_SIZE = 6  # about the DDM-HMM panels' text once scaled into the figure
 
 TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
                  key=TARGETNM2POSITION.get)
@@ -67,8 +67,8 @@ DDM_HMM_PDF = PROJECT_ROOT / 'figures/ddm-hmm-k3.pdf'
 PDF_SVG_SCALE = 96 / 72
 DDM_CROPS = {
     'C': ((219.8, 0.0, 298.6, 103.2), (11, 12)),    # its B: DDM traces per state
-    'D': ((275.0, 119.0, 243.4, 125.8), (0, 0)),    # its D: posterior time course
-    'E': ((0.0, 243.8, 273.6, 117.0), (11, 12)),    # its E: accuracy, RT by state
+    'D': ((275.0, 131.0, 243.4, 110.0), (0, 0)),    # its D: posterior time course
+    'E': ((0.0, 246.0, 273.6, 114.0), (11, 12)),    # its E: accuracy, RT by state
 }
 
 # Population grid columns: (panel, column, value, predictors, title). Panel A
@@ -246,15 +246,18 @@ def embed_svg(host: str, placements: list[Placement]) -> str:
     Returns
     -------
     str
-        The host SVG with one nested ``<svg>`` per placement, drawn on top.
+        The host SVG with one nested ``<svg>`` per placement, drawn beneath
+        the host's own artists (so the host's background must be
+        transparent), which keeps the host's panel letters visible.
     """
     root = ET.fromstring(host)
     for placement in placements:
         source = ET.fromstring(_prefix_ids(placement.source, placement.prefix))
         view_box = (_numbers(placement.view_box) if placement.view_box
                     else source.get('viewBox'))
-        nested = ET.SubElement(root, f'{{{SVG_NS}}}svg', _box_attrs(
+        nested = ET.Element(f'{{{SVG_NS}}}svg', _box_attrs(
             placement.box) | {'viewBox': view_box})
+        root.insert(0, nested)
         # An explicit clip to the view: Inkscape draws a nested <svg>'s
         # content outside its viewport.
         view = tuple(float(v) for v in view_box.split())
@@ -384,15 +387,17 @@ def layout() -> tuple[plt.Figure, dict]:
 
     Row 1: the population grid (``'grid'``: five population rows × brain plus
     one column per ``GRID_COLUMNS`` entry) and the DDM-HMM crops C, D, E
-    stacked. Row 2: F, G (two populations), H, I.
+    stacked. Row 2: F, G (two populations, stacked), H, I.
     """
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained')
+    # Transparent, because the vector sources are spliced in beneath it.
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained',
+                     facecolor='none')
     # Tight padding: constrained layout's defaults leave the population rows
     # and the stacked crops far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
     top, bottom = fig.subfigures(2, 1, height_ratios=[3.3, 1.8])
     grid, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
-    f, g, h, i = bottom.subfigures(1, 4, width_ratios=[1.5, 2.4, 2.1, 1.5])
+    f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 1.4, 2.6, 1.5])
     crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
     panels = {
         'grid': grid.subplots(len(TARGETS), len(GRID_WIDTHS),
@@ -400,7 +405,7 @@ def layout() -> tuple[plt.Figure, dict]:
         **dict(zip(DDM_CROPS, ddm.subplots(
             len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
         'F': f.subplots(1, 1, squeeze=False),
-        'G': g.subplots(1, 2, sharey=True, squeeze=False),
+        'G': g.subplots(2, 1, sharex=True, squeeze=False),
         'H': h.subplots(1, 1, squeeze=False),
         'I': i.subplots(1, 1, squeeze=False),
     }
@@ -410,10 +415,14 @@ def layout() -> tuple[plt.Figure, dict]:
     return fig, panels
 
 
-def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1) -> None:
-    """Bold panel letter at the top left of ``ax``, outside the axes."""
+def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1,
+                 inside: bool = False) -> None:
+    """Bold panel letter at the top left of ``ax``: above it, or ``inside``
+    its top-left corner (the DDM-HMM panels, where the source's own letter
+    was blanked), which takes no layout space."""
     ax.text(x, 1.0, letter, transform=ax.transAxes, fontweight='bold',
-            fontsize=FONT_SIZE + 2, ha='right', va='bottom')
+            fontsize=FONT_SIZE + 2, ha='left' if inside else 'right',
+            va='top' if inside else 'bottom', in_layout=not inside)
 
 
 def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
@@ -423,7 +432,7 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
     for ax, target_nm in zip(axes, TARGETS):
         row = counts.loc[target_nm]
         ax.text(0.0, 0.5, f"{target_nm}\n{CRE_LINES[target_nm]}\n"
-                f"{row['mice']} mice\n{row['sessions']} sess.",
+                f"{row['mice']} mice, {row['sessions']} sess.",
                 color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
                 rotation=90, ha='right', va='center', linespacing=1.0,
                 transform=ax.transAxes)
@@ -497,11 +506,12 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
-    """One axes per ``TRACE_TARGETS``: engaged and disengaged mean ± s.e.m."""
+    """One stacked axes per ``TRACE_TARGETS``: engaged and disengaged mean ±
+    s.e.m., in the rank colors."""
     colors = {RANK_LABELS[0]: STATE_RANK_COLORS[0],
               RANK_LABELS[-1]: STATE_RANK_COLORS[-1]}
     traces = traces[traces['time'].between(*TRACE_XLIM)]
-    for ax, target_nm in zip(axes[0], TRACE_TARGETS):
+    for ax, target_nm in zip(axes[:, 0], TRACE_TARGETS):
         for engagement, color in colors.items():
             trace = traces[(traces['target_NM'] == target_nm)
                            & (traces['engagement'] == engagement)
@@ -513,11 +523,12 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                     label=engagement)
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_xlim(TRACE_XLIM)
-        ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
-    axes[0, 0].figure.supxlabel('time from stimulus (s)', fontsize=FONT_SIZE)
-    axes[0, 0].set_ylabel('GCaMP (z)')
-    axes[0, -1].legend(frameon=False, loc='upper right', handlelength=1,
-                       borderaxespad=0)
+        ax.text(0.02, 0.98, target_nm, color=TARGETNM_COLORS[target_nm],
+                transform=ax.transAxes, ha='left', va='top')
+    axes[-1, 0].set_xlabel('time from stimulus (s)')
+    axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=FONT_SIZE)
+    axes[-1, 0].legend(frameon=False, loc='lower right', handlelength=1,
+                       borderaxespad=0.2)
 
 
 def draw_grid_column(axes: np.ndarray, models: tuple[pd.DataFrame, pd.DataFrame],
@@ -673,7 +684,7 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     panel_letter(grid[0, 3], 'B', x=-0.25)
     grid[2, 1].set_ylabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
     for letter in DDM_CROPS:
-        panel_letter(panels[letter], letter, x=0.0)
+        panel_letter(panels[letter], letter, x=0.0, inside=True)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
     draw_state_space(panels['F'][0, 0], values)

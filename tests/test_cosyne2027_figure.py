@@ -143,6 +143,8 @@ def test_embed_svg_nests_source_at_box_with_prefixed_ids():
                                blank=(3, 2))
     out = ET.fromstring(fig1.embed_svg(_HOST, [placement]))
     [nested] = out.findall('svg:svg', _SVG_NS)
+    # Beneath the figure's own artists, so its panel letters stay visible.
+    assert list(out)[0] is nested
     assert [nested.get(k) for k in ('x', 'y', 'width', 'height')] == [
         '10', '20', '40', '16']
     assert nested.get('viewBox') == '5 0 25 10'
