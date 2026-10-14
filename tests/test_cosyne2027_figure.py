@@ -61,3 +61,16 @@ def test_coefficient_signs_from_joint_model_median():
             'model': 'baseline', 'predictor': 'baseline', 'coef': -5.0}])
     signs = fig1.coefficient_signs(fits).set_index('predictor')['sign']
     assert signs.to_dict() == {'baseline': '+', 'stimulus_slope': '−'}
+
+
+# =========================================================================
+# state_colors
+# =========================================================================
+
+def test_state_colors_follow_engagement_rank_within_mouse():
+    ranks = pd.DataFrame({'mouse': ['M1'] * 3 + ['M2'] * 3,
+                          'state': [1, 2, 3, 1, 2, 3],
+                          'rank': [2, 1, 3, 3, 2, 1]})
+    engaged, middle, disengaged = fig1.STATE_RANK_COLORS
+    assert fig1.state_colors(ranks, 'M1') == {2: engaged, 1: middle,
+                                              3: disengaged}

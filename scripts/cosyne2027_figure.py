@@ -19,13 +19,22 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from matplotlib.lines import Line2D
+
 from iblnm.config import (
-    PROJECT_ROOT, RESPONSES_DIR, SESSIONS_FPATH, SESSIONS_H5_DIR,
-    TARGETNM_COLORS, TARGETNM2POSITION,
+    BEHAVIOR_QC_BLOCKERS, DDM_HMM_K, PROJECT_ROOT, RESPONSES_DIR,
+    SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
+    TARGETNM2POSITION,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import _persession_target_grid
+from iblnm.vis import (
+    _persession_target_grid, draw_state_chronometric, draw_state_psychometric,
+)
+from scripts.ddm_hmm_overview import (
+    _state_curves, behavioral_frame, build_state_param_table,
+    load_session_states,
+)
 from scripts.responses import result_paths
 
 OUT_DIR = PROJECT_ROOT / 'abstracts/COSYNE2027/fig'
@@ -69,6 +78,9 @@ UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
 # Engagement rank 1 (most engaged) to 3 (least), one ramp, kept apart from
 # the population colors.
 STATE_RANK_COLORS = ('#1a1a1a', '#7a7a7a', '#bdbdbd')
+RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
+
+EXAMPLE_SUBJECT = 'ZFM-04022'  # VTA-DA
 
 
 def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
@@ -94,6 +106,13 @@ def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
     return states.assign(
         rank=states.groupby('mouse')['PC1'].rank(method='first').astype(int)
     ).reset_index(drop=True)
+
+
+def state_colors(ranks: pd.DataFrame, mouse: str) -> dict[int, str]:
+    """One mouse's state -> ``STATE_RANK_COLORS`` entry by engagement rank."""
+    mouse_ranks = ranks[ranks['mouse'] == mouse]
+    return {int(state): STATE_RANK_COLORS[rank - 1]
+            for state, rank in zip(mouse_ranks['state'], mouse_ranks['rank'])}
 
 
 def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
@@ -209,6 +228,33 @@ def _shrink_marks(ax: plt.Axes) -> None:
                 artist.set_linewidth(1.2)
 
 
+def draw_panel_d(axes: np.ndarray, curves: dict, colors: dict[int, str],
+                 ranks: dict[int, int]) -> None:
+    """Example mouse: psychometric over chronometric, states colored and
+    named by engagement rank (``ranks``: state -> rank)."""
+    psych_ax, chrono_ax = axes[:, 0]
+    draw_state_psychometric(psych_ax, curves['psychometric'], state_colors=colors)
+    draw_state_chronometric(chrono_ax, curves['chronometric'], state_colors=colors)
+    chrono_ax.set_yscale('log')
+    for points in psych_ax.collections:
+        points.set_sizes([6])
+    psych_ax.legend(handles=[
+        Line2D([], [], color=colors[state], marker='o', markersize=3,
+               linestyle='', label=RANK_LABELS[ranks[state] - 1])
+        for state in sorted(ranks, key=ranks.get)],
+        frameon=False, handletextpad=0.2, borderaxespad=0)
+    chrono_ax.legend(handles=chrono_ax.get_legend().legend_handles,
+                     frameon=False, handlelength=1.5, borderaxespad=0)
+    for line in chrono_ax.lines:
+        line.set_markersize(2)
+    psych_ax.set_xlabel('')
+    psych_ax.set_title(EXAMPLE_SUBJECT)
+    for ax in axes[:, 0]:
+        ax.tick_params(labelsize=FONT_SIZE - 1)
+        ax.xaxis.label.set_size(FONT_SIZE)
+        ax.yaxis.label.set_size(FONT_SIZE)
+
+
 def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
                      rows: list[tuple[str, str, str]], column_col: str) -> None:
     """One ``vis._persession_target_grid`` row per (column value, predictor),
@@ -285,6 +331,26 @@ def causal_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
     return (fits[fits['model'] == 'joint'], table[table['model'] == 'joint'])
 
 
+def example_curves(one) -> dict:
+    """``EXAMPLE_SUBJECT``'s per-state psychometric and chronometric frames,
+    over every session its fit covers, scoped as
+    ``scripts/ddm_hmm_overview.py``'s behavioral figure."""
+    catalog = pd.read_parquet(SESSIONS_FPATH)
+    group = PhotometrySessionGroup.from_catalog(
+        catalog[catalog['subject'] == EXAMPLE_SUBJECT], one=one,
+        h5_dir=SESSIONS_H5_DIR)
+    group.filter_sessions(session_types=('biased', 'ephys'),
+                          qc_blockers=BEHAVIOR_QC_BLOCKERS, photometry_qc=False)
+    group.deduplicate()
+    fits = [fit for fit in group.process(load_session_states, k=DDM_HMM_K)
+            if fit is not None]
+    frame = pd.concat([behavioral_frame(fit['trials'], fit['attrs'])[0]
+                       for fit in fits], ignore_index=True)
+    frame = frame.assign(rt=frame['response_times'] - frame[STIM_ONSET_EVENT])
+    print(f'{EXAMPLE_SUBJECT}: {len(fits)} sessions, {len(frame)} trials')
+    return _state_curves(frame, build_state_param_table(frame))
+
+
 def main() -> None:
     plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
                          'axes.labelsize': FONT_SIZE,
@@ -311,6 +377,12 @@ def main() -> None:
     draw_violin_rows(panels['C'], causal, causal_table, PREDICTION_ROWS,
                      'outcome')
     draw_signs(panels['C'], coefficient_signs(causal), PREDICTION_ROWS)
+
+    ranks = engagement_ranks(pd.read_parquet(DDM_HMM_VALUES_FPATH))
+    example = ranks[ranks['mouse'] == EXAMPLE_SUBJECT]
+    draw_panel_d(panels['D'], example_curves(one),
+                 state_colors(ranks, EXAMPLE_SUBJECT),
+                 dict(zip(example['state'], example['rank'])))
     for ext in ('svg', 'pdf'):
         fig.savefig(OUT_DIR / f'figure1.{ext}')
     print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')
