@@ -1,0 +1,203 @@
+"""
+COSYNE 2027 Figure 1
+
+The abstract's one composite figure (`abstracts/COSYNE2027/main.tex`), drawn
+from the stored result tables, the session store and the existing drawers. No
+model is refitted. Panels follow `abstracts/COSYNE2027/figure_requests.md`;
+design in `specs/cosyne2027-figure.md`.
+
+Output:
+    abstracts/COSYNE2027/fig/figure1.{svg,pdf}
+    abstracts/COSYNE2027/fig/icons/*.png   — icon crops, exported once
+
+Usage (from the repository root):
+    python -m scripts.cosyne2027_figure
+"""
+import subprocess
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+from iblnm.config import (
+    PROJECT_ROOT, RESPONSES_DIR, SESSIONS_FPATH, SESSIONS_H5_DIR,
+    TARGETNM_COLORS, TARGETNM2POSITION,
+)
+from iblnm.data import PhotometrySessionGroup
+from iblnm.io import _get_default_connection
+from scripts.responses import result_paths
+
+OUT_DIR = PROJECT_ROOT / 'abstracts/COSYNE2027/fig'
+ICON_DIR = OUT_DIR / 'icons'
+ICONS_SRC = PROJECT_ROOT / 'figures/icons'
+DDM_HMM_VALUES_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_values.parquet'
+
+FIGURE_WIDTH = 7.4  # inches, the abstract's text width
+FONT_SIZE = 7
+
+TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
+                 key=TARGETNM2POSITION.get)
+CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
+             'LC-NE': 'DbH/TH-Cre', 'NBM-ACh': 'ChAT-Cre'}
+
+# Icon crop -> (source SVG, Inkscape export selector). Brains are the
+# per-population sagittal groups of targets.svg; the task cartoon is a page
+# area of task.svg, whose cartoon is not one group.
+ICON_EXPORTS = {
+    'VTA-DA': ('targets.svg', ['--export-id=g162377-0', '--export-id-only']),
+    'SNc-DA': ('targets.svg', ['--export-id=g162389-4', '--export-id-only']),
+    'DR-5HT': ('targets.svg', ['--export-id=g162365-9', '--export-id-only']),
+    'LC-NE': ('targets.svg', ['--export-id=g31163-9', '--export-id-only']),
+    'NBM-ACh': ('targets.svg', ['--export-id=g31257-8', '--export-id-only']),
+    'task': ('task.svg', ['--export-area=0:60:420:600']),
+}
+ICON_DPI = 600
+
+# Engagement rank 1 (most engaged) to 3 (least), one ramp, kept apart from
+# the population colors.
+STATE_RANK_COLORS = ('#1a1a1a', '#7a7a7a', '#bdbdbd')
+
+
+def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
+    """Rank each mouse's DDM states from most to least engaged.
+
+    State labels are not aligned across mice, so states are compared by their
+    position on PC1 (the disengagement axis: lower drift gain, higher bound,
+    stronger bias) within the mouse. Rank 1 is the lowest PC1, the most
+    engaged state.
+
+    Parameters
+    ----------
+    values : pandas.DataFrame
+        ``encoding_values.parquet`` rows (or any frame with ``mouse``,
+        ``state`` and ``PC1``); a (mouse, state) may repeat.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per (mouse, state): ``mouse``, ``state``, ``PC1``, ``rank``.
+    """
+    states = values[['mouse', 'state', 'PC1']].drop_duplicates(['mouse', 'state'])
+    return states.assign(
+        rank=states.groupby('mouse')['PC1'].rank(method='first').astype(int)
+    ).reset_index(drop=True)
+
+
+def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
+    """Mice and sessions per target-NM in a model's per-recording rows.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``target_NM``, ``mice``, ``sessions``, one row per target-NM.
+    """
+    return (ols.groupby('target_NM')
+            .agg(mice=('subject', 'nunique'), sessions=('eid', 'nunique'))
+            .reset_index())
+
+
+# =========================================================================
+# I/O and layout
+# =========================================================================
+
+def export_icons() -> dict[str, np.ndarray]:
+    """Crop each icon out of its SVG with Inkscape, once, and read them all.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        Icon name (``ICON_EXPORTS`` key) -> RGBA image.
+    """
+    ICON_DIR.mkdir(parents=True, exist_ok=True)
+    for name, (svg, selector) in ICON_EXPORTS.items():
+        png = ICON_DIR / f'{name}.png'
+        if not png.exists():
+            subprocess.run(['inkscape', str(ICONS_SRC / svg), *selector,
+                            f'--export-dpi={ICON_DPI}', '-o', str(png)],
+                           check=True, capture_output=True)
+    return {name: plt.imread(ICON_DIR / f'{name}.png') for name in ICON_EXPORTS}
+
+
+def layout() -> tuple[plt.Figure, dict]:
+    """The figure and every panel's axes, keyed by panel letter.
+
+    Row 1: A (task + five brains), B (four rows), C (three rows). Row 2: D
+    (psychometric over chronometric), E, F (two populations), G, H. Each value
+    is an array of axes, shaped as the panel's drawer expects.
+    """
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.2), layout='constrained')
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.1, 1])
+    a, b, c = top.subfigures(1, 3, width_ratios=[2.6, 2.4, 2.4])
+    d, e, f, g, h = bottom.subfigures(1, 5, width_ratios=[1.3, 1.4, 2, 1.7, 1.3])
+    panels = {
+        'A': a.subplot_mosaic([['task', *TARGETS[:2]], ['task', *TARGETS[2:4]],
+                               ['.', TARGETS[4], '.']]),
+        'B': b.subplots(4, 1, sharex=True, squeeze=False),
+        'C': c.subplots(3, 1, sharex=True, squeeze=False),
+        'D': d.subplots(2, 1, squeeze=False),
+        'E': e.subplots(1, 1, squeeze=False),
+        'F': f.subplots(1, 2, sharey=True, squeeze=False),
+        'G': g.subplots(1, 1, squeeze=False),
+        'H': h.subplots(1, 1, squeeze=False),
+    }
+    for letter, subfig in zip('ABCDEFGH', (a, b, c, d, e, f, g, h)):
+        subfig.text(0, 1, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
+                    ha='left', va='top')
+    return fig, panels
+
+
+def draw_panel_a(axes: dict, icons: dict, counts: pd.DataFrame) -> None:
+    """Task cartoon and one brain per population, labelled with its Cre line
+    and its mice and sessions in the population's color."""
+    counts = counts.set_index('target_NM')
+    for name, ax in axes.items():
+        ax.imshow(icons[name])
+        ax.set_axis_off()
+        if name in counts.index:
+            row = counts.loc[name]
+            ax.text(0.5, -0.02, f"{name} · {CRE_LINES[name]}\n"
+                    f"{row['mice']} mice, {row['sessions']} sessions",
+                    color=TARGETNM_COLORS[name], fontsize=FONT_SIZE - 1,
+                    ha='center', va='top', transform=ax.transAxes)
+
+
+# =========================================================================
+# Main
+# =========================================================================
+
+def analysis_group(one) -> PhotometrySessionGroup:
+    """The responses analysis's scope (``scripts/responses.py → main``)."""
+    group = PhotometrySessionGroup.from_catalog(
+        pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
+    group.filter_sessions(session_types=('biased', 'ephys'))
+    group.deduplicate()
+    return group
+
+
+def main() -> None:
+    plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
+                         'axes.labelsize': FONT_SIZE,
+                         'xtick.labelsize': FONT_SIZE - 1,
+                         'ytick.labelsize': FONT_SIZE - 1,
+                         'legend.fontsize': FONT_SIZE - 1,
+                         'svg.fonttype': 'none', 'pdf.fonttype': 42})
+    one = _get_default_connection()
+    group = analysis_group(one)
+    stim_ols = pd.read_parquet(result_paths(RESPONSES_DIR / 'stimulus')['ols'])
+    # Counted through the group, so a session counts only if the analysis
+    # filters admit it; it must match the model's own table.
+    counts = dataset_counts(group.filter_to_recordings(stim_ols))
+    if not counts.equals(dataset_counts(stim_ols)):
+        raise ValueError('Group scope disagrees with the stimulus model:\n'
+                         f'{counts}\nvs\n{dataset_counts(stim_ols)}')
+    print(counts.to_string(index=False))
+
+    fig, panels = layout()
+    draw_panel_a(panels['A'], export_icons(), counts)
+    for ext in ('svg', 'pdf'):
+        fig.savefig(OUT_DIR / f'figure1.{ext}')
+    print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')
+
+
+if __name__ == '__main__':
+    main()
