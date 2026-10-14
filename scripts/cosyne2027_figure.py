@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
 
 from iblnm.config import (
     BEHAVIOR_QC_BLOCKERS, DDM_HMM_K, PROJECT_ROOT, RESPONSES_DIR,
@@ -29,7 +30,8 @@ from iblnm.config import (
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    _persession_target_grid, draw_state_chronometric, draw_state_psychometric,
+    _persession_target_grid, draw_state_chronometric, draw_state_encoding_panel,
+    draw_state_psychometric,
 )
 from scripts.ddm_hmm_overview import (
     _state_curves, behavioral_frame, build_state_param_table,
@@ -82,6 +84,18 @@ RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 
 EXAMPLE_SUBJECT = 'ZFM-04022'  # VTA-DA
 
+# Panel G rows: (measure, quantity, param, label), as encoding_stats.csv keys
+# them; PC1 is the disengagement axis.
+STATE_ROWS = [('baseline', 'magnitude', 'PC1', 'baseline ~ PC1'),
+              ('stimulus', 'magnitude', 'PC1', 'stimulus ~ PC1'),
+              ('feedback', 'magnitude', 'PC1', 'feedback ~ PC1'),
+              ('stimulus', 'outcome', 'PC1', 'stim. outcome diff. ~ PC1'),
+              ('stimulus', 'contrast', 'PC1', 'stim. contrast diff. ~ PC1'),
+              ('stimulus', 'magnitude', 'k', 'stimulus ~ drift gain'),
+              ('feedback', 'side', 'contra_bias', 'fb. side diff. ~ contra bias')]
+STATE_ALPHA = 0.05
+DDM_HMM_STATS_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_stats.csv'
+
 
 def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
     """Rank each mouse's DDM states from most to least engaged.
@@ -113,6 +127,23 @@ def state_colors(ranks: pd.DataFrame, mouse: str) -> dict[int, str]:
     mouse_ranks = ranks[ranks['mouse'] == mouse]
     return {int(state): STATE_RANK_COLORS[rank - 1]
             for state, rank in zip(mouse_ranks['state'], mouse_ranks['rank'])}
+
+
+def state_rho_matrix(stats: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Panel G's ρ and q-value grids, as ``encoding_stats.csv`` stores them.
+
+    Returns
+    -------
+    rho, q : pandas.DataFrame
+        Rows ``STATE_ROWS`` labels, columns ``TARGETS``.
+    """
+    keys = ['measure', 'quantity', 'param']
+    labels = pd.DataFrame(STATE_ROWS, columns=[*keys, 'label'])
+    cells = labels.merge(stats, on=keys)
+    grids = [cells.pivot(index='label', columns='target_NM', values=value)
+             .reindex(index=labels['label'], columns=TARGETS)
+             for value in ('rho', 'q_value')]
+    return grids[0], grids[1]
 
 
 def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
@@ -255,6 +286,55 @@ def draw_panel_d(axes: np.ndarray, curves: dict, colors: dict[int, str],
         ax.yaxis.label.set_size(FONT_SIZE)
 
 
+def draw_panel_e(ax: plt.Axes, ranks: pd.DataFrame,
+                 values: pd.DataFrame) -> None:
+    """Every mouse's states in drift gain × bound, colored by PC1, a mouse's
+    states joined in PC1 order."""
+    states = (values.drop_duplicates(['mouse', 'state'])
+              .sort_values(['mouse', 'PC1']))
+    for _, mouse_states in states.groupby('mouse'):
+        ax.plot(mouse_states['k'], mouse_states['B'], color='0.8',
+                linewidth=0.5, zorder=1)
+    limit = states['PC1'].abs().max()
+    points = ax.scatter(states['k'], states['B'], c=states['PC1'], s=6,
+                        cmap='coolwarm', vmin=-limit, vmax=limit, zorder=2)
+    ax.figure.colorbar(points, ax=ax, label='PC1 (disengagement)', shrink=0.8)
+    ax.set_xlabel('drift gain k')
+    ax.set_ylabel('bound B')
+
+
+def draw_panel_g(ax: plt.Axes, rho: pd.DataFrame, q: pd.DataFrame) -> None:
+    """ρ heatmap, cells with q < ``STATE_ALPHA`` outlined."""
+    image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
+                      aspect='auto')
+    for row, col in zip(*np.nonzero((q < STATE_ALPHA).to_numpy())):
+        ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
+                               edgecolor='k', linewidth=1))
+    ax.set_yticks(range(len(rho)), rho.index)
+    ax.set_xticks(range(len(TARGETS)), TARGETS, rotation=30, ha='right')
+    for tick, target_nm in zip(ax.get_xticklabels(), TARGETS):
+        tick.set_color(TARGETNM_COLORS[target_nm])
+    ax.figure.colorbar(image, ax=ax, label='ρ', shrink=0.8)
+
+
+def draw_panel_h(ax: plt.Axes, values: pd.DataFrame,
+                 ranks: pd.DataFrame) -> None:
+    """VTA-DA stimulus contrast coding against PC1, one line per recording,
+    states colored by engagement rank."""
+    cell = values[(values['target_NM'] == 'VTA-DA')
+                  & (values['measure'] == 'stimulus')
+                  & (values['quantity'] == 'contrast')]
+    rank = cell.merge(ranks[['mouse', 'state', 'rank']], on=['mouse', 'state'],
+                      how='left')['rank'].set_axis(cell.index)
+    draw_state_encoding_panel(
+        ax, cell, 'PC1', TARGETNM_COLORS['VTA-DA'],
+        dict.fromkeys(cell['recording'], 'o'),
+        rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
+    ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
+    ax.set_xlabel('PC1 (disengagement)')
+    ax.set_ylabel('VTA-DA contrast coding\n(100 − 6.25 %, SD)')
+
+
 def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
                      rows: list[tuple[str, str, str]], column_col: str) -> None:
     """One ``vis._persession_target_grid`` row per (column value, predictor),
@@ -378,11 +458,16 @@ def main() -> None:
                      'outcome')
     draw_signs(panels['C'], coefficient_signs(causal), PREDICTION_ROWS)
 
-    ranks = engagement_ranks(pd.read_parquet(DDM_HMM_VALUES_FPATH))
+    values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
+    ranks = engagement_ranks(values)
     example = ranks[ranks['mouse'] == EXAMPLE_SUBJECT]
     draw_panel_d(panels['D'], example_curves(one),
                  state_colors(ranks, EXAMPLE_SUBJECT),
                  dict(zip(example['state'], example['rank'])))
+    draw_panel_e(panels['E'][0, 0], ranks, values)
+    draw_panel_g(panels['G'][0, 0],
+                 *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
+    draw_panel_h(panels['H'][0, 0], values, ranks)
     for ext in ('svg', 'pdf'):
         fig.savefig(OUT_DIR / f'figure1.{ext}')
     print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')

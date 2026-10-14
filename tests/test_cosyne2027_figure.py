@@ -1,5 +1,6 @@
 """Tests for scripts/cosyne2027_figure.py's own computation."""
 import pandas as pd
+import pytest
 
 import scripts.cosyne2027_figure as fig1
 
@@ -74,3 +75,26 @@ def test_state_colors_follow_engagement_rank_within_mouse():
     engaged, middle, disengaged = fig1.STATE_RANK_COLORS
     assert fig1.state_colors(ranks, 'M1') == {2: engaged, 1: middle,
                                               3: disengaged}
+
+
+# =========================================================================
+# state_rho_matrix
+# =========================================================================
+
+def test_state_rho_matrix_rows_by_property_columns_by_target():
+    # Every (param, measure, quantity) per target, rho encoding its position
+    # so a misplaced cell reads wrong; one extra row the figure does not show.
+    targets = fig1.TARGETS
+    rows = [(param, measure, quantity)
+            for measure, quantity, param, _ in fig1.STATE_ROWS]
+    stats = pd.DataFrame(
+        [{'target_NM': t, 'param': p, 'measure': m, 'quantity': q,
+          'rho': 0.1 * i + 0.01 * j, 'q_value': 0.01 if (i, j) == (0, 1) else 0.5}
+         for j, t in enumerate(targets) for i, (p, m, q) in enumerate(rows)]
+        + [{'target_NM': 'VTA-DA', 'param': 'PC2', 'measure': 'baseline',
+            'quantity': 'magnitude', 'rho': 9.0, 'q_value': 0.0}])
+    rho, q = fig1.state_rho_matrix(stats)
+    assert rho.shape == q.shape == (len(rows), len(targets))
+    assert list(rho.columns) == targets
+    assert rho.iloc[3, 2] == pytest.approx(0.32)
+    assert (q < 0.05).to_numpy().sum() == 1 and q.iloc[0, 1] < 0.05
