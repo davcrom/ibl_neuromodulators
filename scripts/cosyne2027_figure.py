@@ -448,6 +448,7 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
                 f"{row['mice']} mice, {row['sessions']} sess.",
                 color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
                 rotation=90, ha='right', va='center', linespacing=1.0,
+                multialignment='center',
                 transform=ax.transAxes)
 
 
@@ -493,21 +494,24 @@ def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
     for ax, rows in zip(axes[:, 0], (is_pc1, ~is_pc1)):
         image = ax.imshow(rho[rows].to_numpy(), cmap='RdBu_r', vmin=-1,
                           vmax=1, aspect='auto')
+        # Inset outlines, so each shows on all four sides against its
+        # neighbours and the axes edge.
         for row, col in zip(*np.nonzero((q[rows] < STATE_ALPHA).to_numpy())):
-            ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
-                                   edgecolor='k', linewidth=1))
+            ax.add_patch(Rectangle((col - 0.44, row - 0.44), 0.88, 0.88,
+                                   fill=False, edgecolor='k', linewidth=1.6))
         keys = rho[rows].index
         ax.set_yticks(range(len(keys)), [
             f'{FACTOR_LABELS[quantity]}\n@ {measure}'
-            for measure, quantity, _ in keys])
+            for measure, quantity, _ in keys], multialignment='center')
         # One parameter for the whole grid is its y-label; several, one per row.
         params = ax.secondary_yaxis('right')
         labels = [PARAM_LABELS[param] for *_, param in keys]
         if len(set(labels)) == 1:
             params.set_yticks([])
-            params.set_ylabel(labels[0], rotation=0, ha='left', va='center')
+            params.set_ylabel(labels[0])
         else:
-            params.set_yticks(range(len(keys)), labels)
+            params.set_yticks(range(len(keys)), labels, rotation=90,
+                              va='center', multialignment='center')
             params.tick_params(length=0)
         ax.set_xticks([])
     # Region names only; the population is the tick color.
@@ -535,7 +539,7 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
         rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
     ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
     ax.set_xlabel('PC1')
-    ax.set_ylabel('contrast coding (SD)')
+    ax.set_ylabel('high contrast − low contrast (SD)')
     ax.set_title('VTA-DA', color=TARGETNM_COLORS['VTA-DA'])
 
 
