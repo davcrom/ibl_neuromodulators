@@ -575,36 +575,31 @@ def test_neural_panels_kernels_span_the_states_and_kernel_lags():
 # state_encoding
 # =========================================================================
 
-def test_state_encoding_averages_sessions_per_target_and_state():
-    """One value per (target-NM, state, quantity, measure), the session mean.
+def test_state_encoding_pools_the_fiber_trials_of_a_state_over_sessions():
+    """One value per (target-NM, state, quantity, measure), over pooled trials.
 
-    State 1 is measured in two sessions whose mean stimulus responses are 1.0
-    and 3.0, so its magnitude is 2.0; its side differences 0.5 and 1.5 average
-    to 1.0. Each row carries its state's parameters.
+    State 1 holds 5 contralateral trials at 2.0 in ``e1`` and 15 ipsilateral
+    trials at 0.0 in ``e2``. Pooled, the mean is 0.5 (not the session average
+    1.0), and contra − ipsi is 2.0 over the SD of all 20 trials, although no
+    single session holds both sides. Each row carries its state's parameters.
     """
+    values = [2.0] * 5 + [0.0] * 15
     frame = pd.DataFrame({
-        'eid': ['e1', 'e1', 'e2', 'e2'], 'target_NM': 'VTA-DA',
-        'state': [1, 1, 1, 1],
-        **{measure: [0.0, 2.0, 2.0, 4.0] for measure in ddm.MEASURE_LABELS},
+        'eid': ['e1'] * 5 + ['e2'] * 15, 'target_NM': 'VTA-DA', 'state': 1,
+        'side': ['contra'] * 5 + ['ipsi'] * 15, 'feedbackType': 1,
+        'contrast': 100.0,
+        **{measure: values for measure in ddm.MEASURE_LABELS},
     })
-    cells = pd.DataFrame({'eid': ['e1', 'e2'], 'target_NM': 'VTA-DA',
-                          'state': [1, 1]})
-    differences = {
-        contrast: {measure: cells.assign(**{measure: [0.5 * scale, 1.5 * scale]})
-                   for measure in ddm.MEASURE_LABELS}
-        for scale, contrast in enumerate(ddm.STATE_CONTRASTS, start=1)}
     params = pd.DataFrame({'mouse': 'M1', 'state': [1, 2], 'B': [1.0, 2.0],
                            'k': [3.0, 4.0], 'a0': [0.4, 0.6]})
 
-    table = ddm.state_encoding(frame, differences, params)
+    table = ddm.state_encoding(frame, params)
 
     stimulus = table[table['measure'] == 'stimulus'].set_index('quantity')
-    assert set(stimulus.index) == set(ddm.POPULATION_QUANTITIES)
-    assert stimulus.loc['magnitude', 'value'] == pytest.approx(2.0)
-    side_scale = list(ddm.STATE_CONTRASTS).index('side') + 1
-    assert stimulus.loc['side', 'value'] == pytest.approx(1.0 * side_scale)
-    outcome_scale = list(ddm.STATE_CONTRASTS).index('outcome') + 1
-    assert stimulus.loc['outcome', 'value'] == pytest.approx(1.0 * outcome_scale)
+    assert stimulus.loc['magnitude', 'value'] == pytest.approx(0.5)
+    assert stimulus.loc['side', 'value'] == pytest.approx(2.0 / np.std(values, ddof=1))
+    # One outcome and one contrast level only: no difference to take.
+    assert set(stimulus.index) == {'magnitude', 'side'}
     assert set(table['mouse']) == {'M1'} and set(table['target_NM']) == {'VTA-DA'}
     assert set(table['k']) == {3.0} and set(table['a0']) == {0.4}
 

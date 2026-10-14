@@ -29,8 +29,9 @@ hemisphere suffix where the fiber has none),
    the session's own spread over those two levels' trials.
 
 Two across-recording neural figures per target-NM cohort plot each
-(recording, DDM state)'s session-averaged mean response, outcome difference,
-side difference and contrast difference, one row per window, each recording's
+(recording, DDM state)'s mean response, outcome difference,
+side difference and contrast difference, over the recording's trials in that
+state pooled across sessions, one row per window, each recording's
 states joined by a line in x order.
 ``figures/ddm-hmm/encoding/raw/{target_NM}.svg`` plots them against the
 state's ``k``, its bias toward the fiber's contralateral side (``a0``,
@@ -116,6 +117,9 @@ STATE_CONTRASTS = {
 # What one violin point is: one session's recording of one target-NM in one
 # state, so a mouse recorded from two target-NMs keeps them apart.
 CONTRAST_CELL = ['eid', 'target_NM', 'state']
+# What one population-figure point is: one recording in one state, its
+# sessions' trials pooled, since the state matches trials across sessions.
+POPULATION_CELL = ['target_NM', 'state']
 # Trials of each level a cell needs to yield a violin point.
 MIN_OUTCOME_TRIALS = 5
 # What the population figure plots per (mouse, target-NM, state), in column
@@ -525,15 +529,7 @@ def neural_panels(frame: pd.DataFrame) -> dict:
     return {
         'traces': _state_switch_traces(frame, measures, SWITCH_WINDOW,
                                        SWITCH_BASELINE),
-        'differences': {
-            contrast: {
-                measure: normalized_outcome_difference(
-                    frame[frame[column].isin([positive, negative])], measure,
-                    CONTRAST_CELL, column, positive, negative,
-                    MIN_OUTCOME_TRIALS)
-                for measure in measures}
-            for contrast, (column, positive, negative, _)
-            in STATE_CONTRASTS.items()},
+        'differences': state_differences(frame, CONTRAST_CELL),
         'kernels': {
             measure: fit_lagged_kernels(frame, measure, posteriors, 'eid',
                                         KERNEL_WINDOW, KERNEL_ALPHA)
@@ -541,23 +537,39 @@ def neural_panels(frame: pd.DataFrame) -> dict:
     }
 
 
-def state_encoding(frame: pd.DataFrame, differences: dict,
-                   params: pd.DataFrame) -> pd.DataFrame:
-    """One recording's per-state population values, each the session mean.
+def state_differences(frame: pd.DataFrame, cell: list[str]) -> dict:
+    """Each measure's :data:`STATE_CONTRASTS` differences, one per ``cell``.
 
-    Each :data:`POPULATION_QUANTITIES` entry is first taken per
-    :data:`CONTRAST_CELL` (a session's recording of one target-NM in one
-    state): the mean response for ``magnitude``, the :func:`neural_panels`
-    difference for a contrast. The sessions are then averaged with equal
-    weight, so a long session counts no more than a short one.
+    ``{contrast: {measure: frame}}``, each frame ``[*cell, measure]``: the
+    difference between the contrast's two trial levels in units of the cell's
+    SD over those two levels' trials, from
+    :func:`iblnm.analysis.normalized_outcome_difference`. A cell short of
+    :data:`MIN_OUTCOME_TRIALS` in either level is absent.
+    """
+    return {
+        contrast: {
+            measure: normalized_outcome_difference(
+                frame[frame[column].isin([positive, negative])], measure, cell,
+                column, positive, negative, MIN_OUTCOME_TRIALS)
+            for measure in MEASURE_LABELS}
+        for contrast, (column, positive, negative, _) in STATE_CONTRASTS.items()}
+
+
+def state_encoding(frame: pd.DataFrame, params: pd.DataFrame) -> pd.DataFrame:
+    """One recording's per-state population values, over its pooled trials.
+
+    Each :data:`POPULATION_QUANTITIES` entry is taken per
+    :data:`POPULATION_CELL` over every session's trials at once: the mean
+    response for ``magnitude``, the :func:`state_differences` difference for a
+    contrast. The state matches trials across sessions, and each session's
+    signal is already z-scored, so the trials pool as one sample.
 
     Parameters
     ----------
     frame : pandas.DataFrame
         The recording's :func:`neural_panels` input: one row per trial,
-        carrying :data:`CONTRAST_CELL` and one column per measure.
-    differences : dict
-        ``neural_panels(frame)['differences']``.
+        carrying :data:`POPULATION_CELL`, the :data:`STATE_CONTRASTS` columns
+        and one column per measure.
     params : pandas.DataFrame
         The mouse's :func:`state_params`: ``mouse``, ``state`` and the DDM
         parameters.
@@ -568,18 +580,16 @@ def state_encoding(frame: pd.DataFrame, differences: dict,
         One row per (target-NM, state, quantity, measure): ``value`` plus every
         ``params`` column of the state.
     """
-    measures = list(MEASURE_LABELS)
-    magnitudes = (frame.groupby(CONTRAST_CELL)[measures].mean().reset_index()
-                  .melt(CONTRAST_CELL, var_name='measure')
+    magnitudes = (frame.groupby(POPULATION_CELL)[list(MEASURE_LABELS)].mean()
+                  .reset_index().melt(POPULATION_CELL, var_name='measure')
                   .assign(quantity='magnitude'))
+    differences = state_differences(frame, POPULATION_CELL)
     contrasts = [cells.rename(columns={measure: 'value'})
                  .assign(measure=measure, quantity=quantity)
                  for quantity in POPULATION_QUANTITIES if quantity in differences
                  for measure, cells in differences[quantity].items()]
-    per_session = pd.concat([magnitudes, *contrasts], ignore_index=True)
-    table = (per_session.groupby(['target_NM', 'state', 'quantity', 'measure'])
-             ['value'].mean().reset_index())
-    return table.merge(params, on='state')
+    return (pd.concat([magnitudes, *contrasts], ignore_index=True)
+            .merge(params, on='state'))
 
 
 def contra_bias(params: pd.DataFrame, hemisphere: str) -> pd.DataFrame:
@@ -788,7 +798,7 @@ def main(one=None, show: bool = False) -> None:
                   f"neural/{'_'.join(names)}")
             label = f'{subject} {hemisphere}'.strip()
             encoding.append(
-                state_encoding(recording, panels['differences'],
+                state_encoding(recording,
                                contra_bias(params[params['mouse'] == subject],
                                            hemisphere))
                 .assign(recording=label, hemisphere=hemisphere))
