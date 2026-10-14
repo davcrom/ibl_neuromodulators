@@ -74,8 +74,8 @@ ENCODING_ROWS = [('stimOnTrigger_times', 'contrast', 'contrast'),
                  ('stimOnTrigger_times', 'side', 'stim. side'),
                  ('stimOnTrigger_times', 'log_reaction_time', 'reaction time'),
                  ('feedback_times', 'reward', 'reward')]
-PREDICTION_ROWS = [('log_reaction_time', 'baseline', 'RT ~ baseline'),
-                   ('log_reaction_time', 'stimulus_slope', 'RT ~ early slope'),
+PREDICTION_ROWS = [('log_reaction_time', 'baseline', 'RT ~\nbaseline'),
+                   ('log_reaction_time', 'stimulus_slope', 'RT ~\nearly slope'),
                    ('accuracy', 'baseline', 'accuracy ~\nbaseline')]
 CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
 UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
@@ -92,10 +92,10 @@ EXAMPLE_SUBJECT = 'ZFM-04022'  # VTA-DA
 STATE_ROWS = [('baseline', 'magnitude', 'PC1', 'baseline ~ PC1'),
               ('stimulus', 'magnitude', 'PC1', 'stimulus ~ PC1'),
               ('feedback', 'magnitude', 'PC1', 'feedback ~ PC1'),
-              ('stimulus', 'outcome', 'PC1', 'stim. outcome diff. ~ PC1'),
-              ('stimulus', 'contrast', 'PC1', 'stim. contrast diff. ~ PC1'),
-              ('stimulus', 'magnitude', 'k', 'stimulus ~ drift gain'),
-              ('feedback', 'side', 'contra_bias', 'fb. side diff. ~ contra bias')]
+              ('stimulus', 'outcome', 'PC1', 'stim. outcome ~ PC1'),
+              ('stimulus', 'contrast', 'PC1', 'stim. contrast ~ PC1'),
+              ('stimulus', 'magnitude', 'k', 'stimulus ~ k'),
+              ('feedback', 'side', 'contra_bias', 'fb. side ~ contra bias')]
 STATE_ALPHA = 0.05
 
 TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
@@ -266,13 +266,13 @@ def layout() -> tuple[plt.Figure, dict]:
     (psychometric over chronometric), E, F (two populations), G, H. Each value
     is an array of axes, shaped as the panel's drawer expects.
     """
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.2), layout='constrained')
-    top, bottom = fig.subfigures(2, 1, height_ratios=[1.1, 1])
-    a, b, c = top.subfigures(1, 3, width_ratios=[2.6, 2.4, 2.4])
-    d, e, f, g, h = bottom.subfigures(1, 5, width_ratios=[1.3, 1.4, 2, 1.7, 1.3])
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.4), layout='constrained')
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.15, 1])
+    a, b, c = top.subfigures(1, 3, width_ratios=[3, 2.3, 2.1])
+    d, e, f, g, h = bottom.subfigures(1, 5,
+                                      width_ratios=[1.2, 1.2, 1.8, 2.3, 1.2])
     panels = {
-        'A': a.subplot_mosaic([['task', *TARGETS[:2]], ['task', *TARGETS[2:4]],
-                               ['.', TARGETS[4], '.']]),
+        'A': a.subplot_mosaic([['task', *TARGETS[:2]], TARGETS[2:]]),
         'B': b.subplots(4, 1, sharex=True, squeeze=False),
         'C': c.subplots(3, 1, sharex=True, squeeze=False),
         'D': d.subplots(2, 1, squeeze=False),
@@ -297,7 +297,7 @@ def draw_panel_a(axes: dict, icons: dict, counts: pd.DataFrame) -> None:
         if name in counts.index:
             row = counts.loc[name]
             ax.text(0.5, -0.02, f"{name} · {CRE_LINES[name]}\n"
-                    f"{row['mice']} mice, {row['sessions']} sessions",
+                    f"{row['mice']} mice · {row['sessions']} sessions",
                     color=TARGETNM_COLORS[name], fontsize=FONT_SIZE - 1,
                     ha='center', va='top', transform=ax.transAxes)
 
@@ -331,7 +331,7 @@ def draw_panel_d(axes: np.ndarray, curves: dict, colors: dict[int, str],
         Line2D([], [], color=colors[state], marker='o', markersize=3,
                linestyle='', label=RANK_LABELS[ranks[state] - 1])
         for state in sorted(ranks, key=ranks.get)],
-        frameon=False, handletextpad=0.2, borderaxespad=0)
+        loc='lower right', frameon=False, handletextpad=0.2, borderaxespad=0)
     chrono_ax.legend(handles=chrono_ax.get_legend().legend_handles,
                      frameon=False, handlelength=1.5, borderaxespad=0)
     for line in chrono_ax.lines:
@@ -344,8 +344,7 @@ def draw_panel_d(axes: np.ndarray, curves: dict, colors: dict[int, str],
         ax.yaxis.label.set_size(FONT_SIZE)
 
 
-def draw_panel_e(ax: plt.Axes, ranks: pd.DataFrame,
-                 values: pd.DataFrame) -> None:
+def draw_panel_e(ax: plt.Axes, values: pd.DataFrame) -> None:
     """Every mouse's states in drift gain × bound, colored by PC1, a mouse's
     states joined in PC1 order."""
     states = (values.drop_duplicates(['mouse', 'state'])
@@ -356,7 +355,7 @@ def draw_panel_e(ax: plt.Axes, ranks: pd.DataFrame,
     limit = states['PC1'].abs().max()
     points = ax.scatter(states['k'], states['B'], c=states['PC1'], s=6,
                         cmap='coolwarm', vmin=-limit, vmax=limit, zorder=2)
-    ax.figure.colorbar(points, ax=ax, label='PC1 (disengagement)', shrink=0.8)
+    ax.figure.colorbar(points, ax=ax, label='PC1', shrink=0.8, aspect=30)
     ax.set_xlabel('drift gain k')
     ax.set_ylabel('bound B')
 
@@ -369,10 +368,13 @@ def draw_panel_g(ax: plt.Axes, rho: pd.DataFrame, q: pd.DataFrame) -> None:
         ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
                                edgecolor='k', linewidth=1))
     ax.set_yticks(range(len(rho)), rho.index)
-    ax.set_xticks(range(len(TARGETS)), TARGETS, rotation=30, ha='right')
+    # Region names only; the population is the tick color.
+    ax.set_xticks(range(len(TARGETS)), [t.split('-')[0] for t in TARGETS],
+                  rotation=90)
     for tick, target_nm in zip(ax.get_xticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
-    ax.figure.colorbar(image, ax=ax, label='ρ', shrink=0.8)
+    ax.figure.colorbar(image, ax=ax, label='ρ', shrink=0.8, aspect=30,
+                       ticks=[-1, 0, 1])
 
 
 def draw_panel_h(ax: plt.Axes, values: pd.DataFrame,
@@ -389,8 +391,8 @@ def draw_panel_h(ax: plt.Axes, values: pd.DataFrame,
         dict.fromkeys(cell['recording'], 'o'),
         rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
     ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
-    ax.set_xlabel('PC1 (disengagement)')
-    ax.set_ylabel('VTA-DA contrast coding\n(100 − 6.25 %, SD)')
+    ax.set_xlabel('PC1')
+    ax.set_ylabel('VTA-DA contrast coding (SD)')
 
 
 def draw_panel_f(axes: np.ndarray, traces: pd.DataFrame) -> None:
@@ -411,9 +413,10 @@ def draw_panel_f(axes: np.ndarray, traces: pd.DataFrame) -> None:
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_xlim(TRACE_XLIM)
         ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
-        ax.set_xlabel('time from stimulus (s)')
+    axes[0, 0].figure.supxlabel('time from stimulus (s)', fontsize=FONT_SIZE)
     axes[0, 0].set_ylabel('GCaMP (z)')
-    axes[0, 0].legend(frameon=False)
+    axes[0, -1].legend(frameon=False, loc='upper right', handlelength=1,
+                       borderaxespad=0)
 
 
 def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
@@ -447,7 +450,7 @@ def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
         ax.tick_params(labelsize=FONT_SIZE - 1)
         _shrink_marks(ax)
         ax.label_outer()
-    axes[0, 0].figure.supylabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
+    axes[0, 0].figure.suptitle(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
 
 
 def draw_signs(axes: np.ndarray, signs: pd.DataFrame,
@@ -548,14 +551,9 @@ def state_traces(group: PhotometrySessionGroup,
         group_cols=['target_NM', 'event', 'engagement', 'time'])
 
 
-def main() -> None:
-    plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
-                         'axes.labelsize': FONT_SIZE,
-                         'xtick.labelsize': FONT_SIZE - 1,
-                         'ytick.labelsize': FONT_SIZE - 1,
-                         'legend.fontsize': FONT_SIZE - 1,
-                         'svg.fonttype': 'none', 'pdf.fonttype': 42})
-    one = _get_default_connection()
+def load_store_data(one) -> dict:
+    """Everything read from the session store: panel A's counts, D's curves
+    and F's traces. The slow part of a run; the rest reads result tables."""
     group = analysis_group(one)
     stim_ols = pd.read_parquet(result_paths(RESPONSES_DIR / 'stimulus')['ols'])
     # Counted through the group, so a session counts only if the analysis
@@ -565,27 +563,43 @@ def main() -> None:
         raise ValueError('Group scope disagrees with the stimulus model:\n'
                          f'{counts}\nvs\n{dataset_counts(stim_ols)}')
     print(counts.to_string(index=False))
+    ranks = engagement_ranks(pd.read_parquet(DDM_HMM_VALUES_FPATH))
+    return {'counts': counts, 'curves': example_curves(one),
+            'traces': state_traces(group, ranks)}
 
+
+def render(store: dict) -> plt.Figure:
+    """Draw every panel; ``store`` is :func:`load_store_data`'s output."""
+    plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
+                         'axes.labelsize': FONT_SIZE,
+                         'xtick.labelsize': FONT_SIZE - 1,
+                         'ytick.labelsize': FONT_SIZE - 1,
+                         'legend.fontsize': FONT_SIZE - 1,
+                         'svg.fonttype': 'none', 'pdf.fonttype': 42})
     fig, panels = layout()
-    draw_panel_a(panels['A'], export_icons(), counts)
+    draw_panel_a(panels['A'], export_icons(), store['counts'])
     ols, ols_table = response_tables()
     draw_violin_rows(panels['B'], ols, ols_table, ENCODING_ROWS, 'event')
     causal, causal_table = causal_tables()
     draw_violin_rows(panels['C'], causal, causal_table, PREDICTION_ROWS,
                      'outcome')
     draw_signs(panels['C'], coefficient_signs(causal), PREDICTION_ROWS)
-
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
     example = ranks[ranks['mouse'] == EXAMPLE_SUBJECT]
-    draw_panel_d(panels['D'], example_curves(one),
+    draw_panel_d(panels['D'], store['curves'],
                  state_colors(ranks, EXAMPLE_SUBJECT),
                  dict(zip(example['state'], example['rank'])))
-    draw_panel_e(panels['E'][0, 0], ranks, values)
+    draw_panel_e(panels['E'][0, 0], values)
+    draw_panel_f(panels['F'], store['traces'])
     draw_panel_g(panels['G'][0, 0],
                  *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
     draw_panel_h(panels['H'][0, 0], values, ranks)
-    draw_panel_f(panels['F'], state_traces(group, ranks))
+    return fig
+
+
+def main() -> None:
+    fig = render(load_store_data(_get_default_connection()))
     for ext in ('svg', 'pdf'):
         fig.savefig(OUT_DIR / f'figure1.{ext}')
     print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')
