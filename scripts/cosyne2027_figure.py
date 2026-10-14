@@ -455,18 +455,22 @@ def _shrink_marks(ax: plt.Axes) -> None:
                 artist.set_linewidth(1.2)
 
 
-def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
-    """Every mouse's states in drift gain × bound, colored by PC1, a mouse's
-    states joined in PC1 order."""
+def draw_state_space(ax: plt.Axes, values: pd.DataFrame,
+                     ranks: pd.DataFrame) -> None:
+    """Every mouse's states in drift gain × bound, a mouse's states joined in
+    PC1 order, each colored by its engagement rank as in panels C–E."""
     states = (values.drop_duplicates(['mouse', 'state'])
+              .merge(ranks[['mouse', 'state', 'rank']], on=['mouse', 'state'])
               .sort_values(['mouse', 'PC1']))
     for _, mouse_states in states.groupby('mouse'):
         ax.plot(mouse_states['k'], mouse_states['B'], color='0.8',
                 linewidth=0.5, zorder=1)
-    limit = states['PC1'].abs().max()
-    points = ax.scatter(states['k'], states['B'], c=states['PC1'], s=6,
-                        cmap='coolwarm', vmin=-limit, vmax=limit, zorder=2)
-    ax.figure.colorbar(points, ax=ax, label='PC1', shrink=0.8, aspect=30)
+    for rank, (label, color) in enumerate(
+            zip(RANK_LABELS, STATE_RANK_COLORS), start=1):
+        ranked = states[states['rank'] == rank]
+        ax.scatter(ranked['k'], ranked['B'], color=color, s=6, zorder=2,
+                   label=label)
+    ax.legend(frameon=False, handletextpad=0.1, borderaxespad=0.2)
     ax.set_xlabel('drift gain k')
     ax.set_ylabel('bound B')
 
@@ -690,7 +694,7 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         panel_letter(panels[letter], letter, x=0.0, inside=True)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
-    draw_state_space(panels['F'][0, 0], values)
+    draw_state_space(panels['F'][0, 0], values, ranks)
     draw_state_traces(panels['G'], store['traces'])
     draw_state_heatmap(panels['H'][0, 0],
                        *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
