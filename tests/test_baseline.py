@@ -248,6 +248,16 @@ class TestPlotTargetFigures:
             for m in expected}
 
 
+class TestTargetPath:
+
+    def test_each_outcome_has_its_own_target_table(self):
+        from scripts.baseline import BASELINE_RESULTS_DIR, target_path
+        paths = [target_path(outcome) for outcome in CAUSAL_OUTCOMES]
+        assert len(set(paths)) == len(CAUSAL_OUTCOMES)
+        assert target_path('choice') == (
+            BASELINE_RESULTS_DIR / 'causal_target_choice.csv')
+
+
 class TestParseArgs:
 
     @pytest.mark.parametrize('outcome', list(CAUSAL_OUTCOMES))

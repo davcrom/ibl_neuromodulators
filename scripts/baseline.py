@@ -436,6 +436,11 @@ def fits_path(outcome: str) -> Path:
     return BASELINE_RESULTS_DIR / f'causal_models_{outcome}.parquet'
 
 
+def target_path(outcome: str) -> Path:
+    """One outcome's target table, pooled from that outcome's fits alone."""
+    return BASELINE_RESULTS_DIR / f'causal_target_{outcome}.csv'
+
+
 # Lines of the tercile contrast curves: the bottom and top thirds of each
 # recording's baseline, the low third faded. The middle third is not drawn.
 TERCILE_LINE_STYLES = {'high': {'label': 'high baseline'},
@@ -522,15 +527,10 @@ if __name__ == '__main__':
               "first.")
         raise SystemExit(1)
 
-    # The target table covers every outcome fitted so far; its correction
-    # families are per outcome, so one outcome's q-values do not depend on
-    # which others have been fitted.
-    fits = group.filter_to_recordings(pd.concat(
-        [pd.read_parquet(fits_path(outcome)) for outcome in CAUSAL_OUTCOMES
-         if fits_path(outcome).exists()], ignore_index=True))
+    fits = group.filter_to_recordings(pd.read_parquet(fits_path(args.outcome)))
     table = target_table(fits)
-    table.to_csv(BASELINE_RESULTS_DIR / 'causal_target.csv', index=False)
-    print(table[table['outcome'] == args.outcome].to_string(index=False))
+    table.to_csv(target_path(args.outcome), index=False)
+    print(table.to_string(index=False))
 
     # One folder per outcome, as responses.py keeps one per window.
     outcome_dir = BASELINE_FIGURES_DIR / args.outcome
