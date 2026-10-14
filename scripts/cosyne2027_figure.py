@@ -25,6 +25,7 @@ from iblnm.config import (
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
+from iblnm.vis import _persession_target_grid
 from scripts.responses import result_paths
 
 OUT_DIR = PROJECT_ROOT / 'abstracts/COSYNE2027/fig'
@@ -52,6 +53,18 @@ ICON_EXPORTS = {
     'task': ('task.svg', ['--export-area=0:60:420:600']),
 }
 ICON_DPI = 600
+
+# Panel B rows: (event, predictor, label); panel C rows: (outcome, predictor,
+# label), model `joint`. Main effects the text discusses.
+ENCODING_ROWS = [('stimOnTrigger_times', 'contrast', 'contrast'),
+                 ('stimOnTrigger_times', 'side', 'stim. side'),
+                 ('stimOnTrigger_times', 'log_reaction_time', 'reaction time'),
+                 ('feedback_times', 'reward', 'reward')]
+PREDICTION_ROWS = [('log_reaction_time', 'baseline', 'RT ~ baseline'),
+                   ('log_reaction_time', 'stimulus_slope', 'RT ~ early slope'),
+                   ('accuracy', 'baseline', 'accuracy ~\nbaseline')]
+CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
+UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
 
 # Engagement rank 1 (most engaged) to 3 (least), one ramp, kept apart from
 # the population colors.
@@ -94,6 +107,26 @@ def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
     return (ols.groupby('target_NM')
             .agg(mice=('subject', 'nunique'), sessions=('eid', 'nunique'))
             .reset_index())
+
+
+def coefficient_signs(fits: pd.DataFrame) -> pd.DataFrame:
+    """Direction of each causal effect: the sign of the median per-recording
+    coefficient in the ``joint`` model.
+
+    Unique variance is unsigned, so panel C marks direction separately: "+"
+    where more activity predicts a larger outcome (slower reaction, more
+    correct), "−" otherwise.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``target_NM``, ``outcome``, ``predictor``, ``sign``.
+    """
+    medians = (fits[fits['model'] == 'joint']
+               .groupby(['target_NM', 'outcome', 'predictor'])['coef']
+               .median().reset_index())
+    return medians.assign(sign=np.where(medians['coef'] > 0, '+', '−'))[
+        ['target_NM', 'outcome', 'predictor', 'sign']]
 
 
 # =========================================================================
@@ -161,6 +194,66 @@ def draw_panel_a(axes: dict, icons: dict, counts: pd.DataFrame) -> None:
                     ha='center', va='top', transform=ax.transAxes)
 
 
+def _shrink_marks(ax: plt.Axes) -> None:
+    """Scale the violin grid's marks, sized for a full-page figure, to the
+    abstract's 7 pt figure (artists named by their ``gid``)."""
+    for artist in ax.collections:
+        match artist.get_gid():
+            case 'pooled':
+                artist.set_sizes([10])
+                artist.set_linewidth(0.5)
+            case 'mice':
+                artist.set_sizes([4])
+                artist.set_linewidth(0.5)
+            case 'interval':
+                artist.set_linewidth(1.2)
+
+
+def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
+                     rows: list[tuple[str, str, str]], column_col: str) -> None:
+    """One ``vis._persession_target_grid`` row per (column value, predictor),
+    populations side by side, each row on its own y-scale.
+
+    Parameters
+    ----------
+    axes : numpy.ndarray
+        ``(len(rows), 1)`` axes.
+    fits : pandas.DataFrame
+        Per-recording fits, carrying ``column_col``.
+    table : pandas.DataFrame
+        Per-target pooled table, keyed on ``target_NM``, ``column_col`` and
+        ``predictor``.
+    rows : list of tuple
+        ``(column value, predictor, row label)``, top to bottom.
+    column_col : str
+        ``'event'`` for the response models, ``'outcome'`` for the causal ones.
+    """
+    for r, (column, predictor, label) in enumerate(rows):
+        _persession_target_grid(
+            fits, None, [(label, 'delta_r2_above_null', predictor)], '',
+            group_col='target_NM', group_order=TARGETS,
+            select={column_col: column}, pvalues=table, column_col=column_col,
+            axes=axes[r:r + 1], annotate=False)
+        ax = axes[r, 0]
+        ax.set_title('')
+        ax.set_ylabel(label, fontsize=FONT_SIZE)
+        ax.tick_params(labelsize=FONT_SIZE - 1)
+        _shrink_marks(ax)
+        ax.label_outer()
+    axes[0, 0].figure.supylabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
+
+
+def draw_signs(axes: np.ndarray, signs: pd.DataFrame,
+               rows: list[tuple[str, str, str]]) -> None:
+    """Write each population's effect direction above its slot in panel C."""
+    signs = signs.set_index(['outcome', 'predictor', 'target_NM'])['sign']
+    for ax, (outcome, predictor, _) in zip(axes[:, 0], rows):
+        for slot, target_nm in enumerate(TARGETS):
+            ax.text(slot, 1.0, signs[(outcome, predictor, target_nm)],
+                    transform=ax.get_xaxis_transform(), ha='center',
+                    va='bottom', color=TARGETNM_COLORS[target_nm])
+
+
 # =========================================================================
 # Main
 # =========================================================================
@@ -172,6 +265,24 @@ def analysis_group(one) -> PhotometrySessionGroup:
     group.filter_sessions(session_types=('biased', 'ephys'))
     group.deduplicate()
     return group
+
+
+def response_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Stimulus and feedback OLS fits and per-target tables, concatenated."""
+    windows = [RESPONSES_DIR / window for window in ('stimulus', 'feedback')]
+    fits = pd.concat([pd.read_parquet(result_paths(d)['ols']) for d in windows])
+    table = pd.concat([pd.read_csv(d / 'ols_models_target.csv') for d in windows])
+    return fits, table
+
+
+def causal_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Joint-model causal fits and per-target tables for panel C's outcomes."""
+    outcomes = sorted({outcome for outcome, _, _ in PREDICTION_ROWS})
+    fits = pd.concat([pd.read_parquet(CAUSAL_DIR / f'causal_models_{o}.parquet')
+                      for o in outcomes])
+    table = pd.concat([pd.read_csv(CAUSAL_DIR / f'causal_target_{o}.csv')
+                       for o in outcomes])
+    return (fits[fits['model'] == 'joint'], table[table['model'] == 'joint'])
 
 
 def main() -> None:
@@ -194,6 +305,12 @@ def main() -> None:
 
     fig, panels = layout()
     draw_panel_a(panels['A'], export_icons(), counts)
+    ols, ols_table = response_tables()
+    draw_violin_rows(panels['B'], ols, ols_table, ENCODING_ROWS, 'event')
+    causal, causal_table = causal_tables()
+    draw_violin_rows(panels['C'], causal, causal_table, PREDICTION_ROWS,
+                     'outcome')
+    draw_signs(panels['C'], coefficient_signs(causal), PREDICTION_ROWS)
     for ext in ('svg', 'pdf'):
         fig.savefig(OUT_DIR / f'figure1.{ext}')
     print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')

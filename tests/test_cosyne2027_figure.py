@@ -41,3 +41,23 @@ def test_dataset_counts_unique_mice_and_sessions_per_target():
     assert counts.to_dict('records') == [
         {'target_NM': 'DR-5HT', 'mice': 1, 'sessions': 1},
         {'target_NM': 'VTA-DA', 'mice': 2, 'sessions': 3}]
+
+
+# =========================================================================
+# coefficient_signs
+# =========================================================================
+
+def test_coefficient_signs_from_joint_model_median():
+    # VTA-DA baseline: joint medians 0.2 (+); stimulus_slope: -0.1 (-). The
+    # baseline-model rows point the other way and must be ignored.
+    fits = pd.DataFrame(
+        [{'target_NM': 'VTA-DA', 'outcome': 'log_reaction_time',
+          'model': 'joint', 'predictor': 'baseline', 'coef': c}
+         for c in (0.1, 0.2, 0.3)]
+        + [{'target_NM': 'VTA-DA', 'outcome': 'log_reaction_time',
+            'model': 'joint', 'predictor': 'stimulus_slope', 'coef': c}
+           for c in (-0.1, -0.2, 0.05)]
+        + [{'target_NM': 'VTA-DA', 'outcome': 'log_reaction_time',
+            'model': 'baseline', 'predictor': 'baseline', 'coef': -5.0}])
+    signs = fig1.coefficient_signs(fits).set_index('predictor')['sign']
+    assert signs.to_dict() == {'baseline': '+', 'stimulus_slope': '−'}
