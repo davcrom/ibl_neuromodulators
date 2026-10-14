@@ -112,7 +112,7 @@ STATE_ROWS = [('baseline', 'magnitude', 'PC1'),
               ('feedback', 'side', 'contra_bias')]
 FACTOR_LABELS = {'magnitude': 'mean', 'outcome': 'outcome',
                  'contrast': 'contrast', 'side': 'side'}
-PARAM_LABELS = {'PC1': 'PC1', 'k': 'k', 'contra_bias': 'contra bias'}
+PARAM_LABELS = {'PC1': 'PC1', 'k': 'k', 'contra_bias': 'contra\nbias'}
 STATE_ALPHA = 0.05
 
 TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
@@ -478,7 +478,8 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     points = ax.scatter(states['k'], states['B'], c=states['PC1'], s=6,
                         cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
                         zorder=2)
-    ax.figure.colorbar(points, ax=ax, label='PC1', shrink=0.8, aspect=30)
+    colorbar = ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
+    colorbar.ax.set_title('PC1')
     ax.set_xlabel('drift gain k')
     ax.set_ylabel('bound B')
 
@@ -497,14 +498,14 @@ def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
                                    edgecolor='k', linewidth=1))
         keys = rho[rows].index
         ax.set_yticks(range(len(keys)), [
-            f'{FACTOR_LABELS[quantity]}\n@{measure}'
+            f'{FACTOR_LABELS[quantity]}\n@ {measure}'
             for measure, quantity, _ in keys])
         # One parameter for the whole grid is its y-label; several, one per row.
         params = ax.secondary_yaxis('right')
         labels = [PARAM_LABELS[param] for *_, param in keys]
         if len(set(labels)) == 1:
             params.set_yticks([])
-            params.set_ylabel(labels[0])
+            params.set_ylabel(labels[0], rotation=0, ha='left', va='center')
         else:
             params.set_yticks(range(len(keys)), labels)
             params.tick_params(length=0)
