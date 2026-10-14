@@ -1,8 +1,11 @@
 """Tests for scripts/cosyne2027_figure.py's own computation."""
+import numpy as np
 import pandas as pd
 import pytest
+import xarray as xr
 
 import scripts.cosyne2027_figure as fig1
+from iblnm.data import PhotometrySession
 
 
 # =========================================================================
@@ -98,3 +101,51 @@ def test_state_rho_matrix_rows_by_property_columns_by_target():
     assert list(rho.columns) == targets
     assert rho.iloc[3, 2] == pytest.approx(0.32)
     assert (q < 0.05).to_numpy().sum() == 1 and q.iloc[0, 1] < 0.05
+
+
+# =========================================================================
+# masked_recordings
+# =========================================================================
+
+class _CutSession:
+    """Stand-in session: trials plus one region's stimulus-locked cut of 2.0,
+    masked by the real ``PhotometrySession`` method."""
+
+    mask_subsequent_events = PhotometrySession.mask_subsequent_events
+
+    def __init__(self):
+        self.trials = pd.DataFrame({'trial': [0, 1],
+                                    'stimOn_times': [10.0, 20.0],
+                                    'feedback_times': [10.3, 20.6]})
+        time = np.round(np.arange(-0.5, 1.0, 0.1), 2)
+        self.photometry_responses = {'VTA': xr.DataArray(
+            np.full((1, 2, time.size), 2.0), dims=('event', 'trial', 'time'),
+            coords={'event': ['stimOn_times'], 'trial': [0, 1], 'time': time})}
+
+
+def test_masked_recordings_blank_after_feedback_without_baseline_subtraction():
+    rec = pd.Series({'brain_region': 'VTA'})
+    [(_, ps)] = fig1.masked_recordings([(rec, _CutSession())],
+                                       ['feedback_times'])
+    cut = ps.photometry_responses['VTA'].sel(event='stimOn_times')
+    time = cut['time'].values
+    for trial, feedback in [(0, 0.3), (1, 0.6)]:
+        values = cut.sel(trial=trial).values
+        assert np.all(np.isnan(values[time > feedback + 1e-9]))
+        assert np.all(values[time <= feedback - 1e-9] == 2.0)
+
+
+# =========================================================================
+# label_engagement
+# =========================================================================
+
+def test_label_engagement_keeps_extreme_states_only():
+    ranks = pd.DataFrame({'mouse': ['M1'] * 3, 'state': [1, 2, 3],
+                          'rank': [3, 1, 2]})
+    trials = pd.DataFrame({'subject': 'M1', 'trial': [0, 1, 2, 3],
+                           'state': [1, 2, 3, 2]})
+    labelled = fig1.label_engagement(trials, ranks)
+    assert labelled[['trial', 'engagement']].to_dict('records') == [
+        {'trial': 0, 'engagement': 'disengaged'},
+        {'trial': 1, 'engagement': 'engaged'},
+        {'trial': 3, 'engagement': 'engaged'}]

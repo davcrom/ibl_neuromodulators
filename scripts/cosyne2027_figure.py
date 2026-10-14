@@ -14,6 +14,7 @@ Usage (from the repository root):
     python -m scripts.cosyne2027_figure
 """
 import subprocess
+from collections.abc import Iterable, Iterator
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -23,7 +24,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
 from iblnm.config import (
-    BEHAVIOR_QC_BLOCKERS, DDM_HMM_K, PROJECT_ROOT, RESPONSES_DIR,
+    BEHAVIOR_QC_BLOCKERS, DDM_HMM_K, PROJECT_ROOT, RESPONSES, RESPONSES_DIR,
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
     TARGETNM2POSITION,
 )
@@ -37,7 +38,9 @@ from scripts.ddm_hmm_overview import (
     _state_curves, behavioral_frame, build_state_param_table,
     load_session_states,
 )
-from scripts.responses import result_paths
+from scripts.responses import (
+    _cohort_recordings, condition_traces, read_result_frames, result_paths,
+)
 
 OUT_DIR = PROJECT_ROOT / 'abstracts/COSYNE2027/fig'
 ICON_DIR = OUT_DIR / 'icons'
@@ -94,6 +97,9 @@ STATE_ROWS = [('baseline', 'magnitude', 'PC1', 'baseline ~ PC1'),
               ('stimulus', 'magnitude', 'k', 'stimulus ~ drift gain'),
               ('feedback', 'side', 'contra_bias', 'fb. side diff. ~ contra bias')]
 STATE_ALPHA = 0.05
+
+TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
+TRACE_XLIM = (-0.5, 1.0)  # seconds from stimulus onset
 DDM_HMM_STATS_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_stats.csv'
 
 
@@ -144,6 +150,58 @@ def state_rho_matrix(stats: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
              .reindex(index=labels['label'], columns=TARGETS)
              for value in ('rho', 'q_value')]
     return grids[0], grids[1]
+
+
+def masked_recordings(recordings: Iterable, masking_events: list[str]) -> Iterator:
+    """Mask each recording's stored cut past ``masking_events``, leaving its
+    baseline in place.
+
+    ``responses.condition_traces`` either masks *and* baseline-subtracts or
+    does neither. Panel F needs the pre-stimulus level kept (the text claims
+    it is higher in disengaged states) while the later events stay out of the
+    window, so the cut is masked here and then read with ``correct=False``.
+
+    Parameters
+    ----------
+    recordings : iterable of (pandas.Series, PhotometrySession)
+        As ``responses._cohort_recordings`` yields them.
+    masking_events : list of str
+        Trials-table columns past which samples are blanked.
+
+    Yields
+    ------
+    (pandas.Series, PhotometrySession)
+        The same pairs, the session's cut for the row's region replaced by its
+        masked copy.
+    """
+    for rec, ps in recordings:
+        region = rec['brain_region']
+        ps.photometry_responses[region] = ps.mask_subsequent_events(
+            ps.photometry_responses[region], masking_events)
+        yield rec, ps
+
+
+def label_engagement(trials: pd.DataFrame, ranks: pd.DataFrame) -> pd.DataFrame:
+    """Keep trials in each mouse's most and least engaged state, labelled.
+
+    Parameters
+    ----------
+    trials : pandas.DataFrame
+        Per-trial rows carrying ``subject`` and the DDM ``state``.
+    ranks : pandas.DataFrame
+        :func:`engagement_ranks` output.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``trials`` rows in rank 1 or 3, plus ``engagement`` ('engaged' or
+        'disengaged'); the intermediate state's trials are dropped.
+    """
+    extremes = {1: RANK_LABELS[0], len(RANK_LABELS): RANK_LABELS[-1]}
+    labels = ranks.assign(engagement=ranks['rank'].map(extremes)).dropna(
+        subset=['engagement']).rename(columns={'mouse': 'subject'})
+    return trials.merge(labels[['subject', 'state', 'engagement']],
+                        on=['subject', 'state'])
 
 
 def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
@@ -335,6 +393,29 @@ def draw_panel_h(ax: plt.Axes, values: pd.DataFrame,
     ax.set_ylabel('VTA-DA contrast coding\n(100 − 6.25 %, SD)')
 
 
+def draw_panel_f(axes: np.ndarray, traces: pd.DataFrame) -> None:
+    """One axes per ``TRACE_TARGETS``: engaged and disengaged mean ± s.e.m."""
+    colors = {RANK_LABELS[0]: STATE_RANK_COLORS[0],
+              RANK_LABELS[-1]: STATE_RANK_COLORS[-1]}
+    traces = traces[traces['time'].between(*TRACE_XLIM)]
+    for ax, target_nm in zip(axes[0], TRACE_TARGETS):
+        for engagement, color in colors.items():
+            trace = traces[(traces['target_NM'] == target_nm)
+                           & (traces['engagement'] == engagement)
+                           ].sort_values('time')
+            ax.fill_between(trace['time'], trace['mean'] - trace['sem'],
+                            trace['mean'] + trace['sem'], color=color,
+                            alpha=0.3, linewidth=0)
+            ax.plot(trace['time'], trace['mean'], color=color, linewidth=1,
+                    label=engagement)
+        ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
+        ax.set_xlim(TRACE_XLIM)
+        ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
+        ax.set_xlabel('time from stimulus (s)')
+    axes[0, 0].set_ylabel('GCaMP (z)')
+    axes[0, 0].legend(frameon=False)
+
+
 def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
                      rows: list[tuple[str, str, str]], column_col: str) -> None:
     """One ``vis._persession_target_grid`` row per (column value, predictor),
@@ -431,6 +512,42 @@ def example_curves(one) -> dict:
     return _state_curves(frame, build_state_param_table(frame))
 
 
+def state_traces(group: PhotometrySessionGroup,
+                 ranks: pd.DataFrame) -> pd.DataFrame:
+    """Stimulus-locked traces of ``TRACE_TARGETS`` in each mouse's most and
+    least engaged state, mean ± s.e.m. over mice.
+
+    Narrows ``group`` to the trace targets. The trials are those the stimulus
+    model fitted (its stored magnitude table), each given its DDM state;
+    traces are masked past feedback and not baseline-subtracted
+    (:func:`masked_recordings`), averaged within mouse × state, then over mice.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``target_NM``, ``event``, ``engagement``, ``time``, ``mean``, ``sem``,
+        ``n`` (mice).
+    """
+    group.filter_sessions(session_types=('biased', 'ephys'),
+                          targetnms=list(TRACE_TARGETS))
+    group.deduplicate()
+    fits = [fit for fit in group.process(load_session_states, k=DDM_HMM_K)
+            if fit is not None]
+    states = pd.concat([behavioral_frame(fit['trials'], fit['attrs'])[0]
+                        for fit in fits], ignore_index=True)
+    magnitudes = read_result_frames(
+        group, {'magnitudes': result_paths(RESPONSES_DIR / 'stimulus')['magnitudes']}
+    )['magnitudes']
+    trials = label_engagement(
+        magnitudes.merge(states[['eid', 'trial', 'state']], on=['eid', 'trial']),
+        ranks)
+    masking = RESPONSES['stimulus']['masking_events']
+    return condition_traces(
+        masked_recordings(_cohort_recordings(group, group.recordings), masking),
+        trials, masking, mode='subject', correct=False,
+        group_cols=['target_NM', 'event', 'engagement', 'time'])
+
+
 def main() -> None:
     plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
                          'axes.labelsize': FONT_SIZE,
@@ -468,6 +585,7 @@ def main() -> None:
     draw_panel_g(panels['G'][0, 0],
                  *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
     draw_panel_h(panels['H'][0, 0], values, ranks)
+    draw_panel_f(panels['F'], state_traces(group, ranks))
     for ext in ('svg', 'pdf'):
         fig.savefig(OUT_DIR / f'figure1.{ext}')
     print(f'Saved {OUT_DIR}/figure1.{{svg,pdf}}')
