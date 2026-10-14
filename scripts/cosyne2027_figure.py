@@ -23,6 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 
 from iblnm.config import (
@@ -94,6 +95,10 @@ UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
 # Engagement rank 1 (most engaged) to 3 (least), in the DDM-HMM figure's state
 # colors, so its key reads for the whole figure.
 STATE_RANK_COLORS = ('#0072b2', '#e69f00', '#009e73')
+# PC1 on the same scale: low (engaged) blue through yellow to high
+# (disengaged) green.
+ENGAGEMENT_CMAP = LinearSegmentedColormap.from_list('engagement',
+                                                    STATE_RANK_COLORS)
 RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 
 # Panel G rows: (measure, quantity, param, label), as encoding_stats.csv keys
@@ -389,7 +394,8 @@ def layout() -> tuple[plt.Figure, dict]:
 
     Row 1: the population grid (``'grid'``: five population rows × brain plus
     one column per ``GRID_COLUMNS`` entry) and the DDM-HMM crops C, D, E
-    stacked. Row 2: F, G (two populations, stacked), H, I.
+    stacked. Row 2: F state space, G ρ heatmap, H traces (two populations,
+    stacked), I contrast coding — the summary before its examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
     fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained',
@@ -399,7 +405,7 @@ def layout() -> tuple[plt.Figure, dict]:
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
     top, bottom = fig.subfigures(2, 1, height_ratios=[3.3, 1.8])
     grid, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
-    f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 1.4, 2.6, 1.5])
+    f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
     crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
     panels = {
         'grid': grid.subplots(len(TARGETS), len(GRID_WIDTHS),
@@ -407,8 +413,8 @@ def layout() -> tuple[plt.Figure, dict]:
         **dict(zip(DDM_CROPS, ddm.subplots(
             len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
         'F': f.subplots(1, 1, squeeze=False),
-        'G': g.subplots(2, 1, sharex=True, squeeze=False),
-        'H': h.subplots(1, 1, squeeze=False),
+        'G': g.subplots(1, 1, squeeze=False),
+        'H': h.subplots(2, 1, sharex=True, squeeze=False),
         'I': i.subplots(1, 1, squeeze=False),
     }
     for letter, subfig in zip('FGHI', (f, g, h, i)):
@@ -465,7 +471,8 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
                 linewidth=0.5, zorder=1)
     limit = states['PC1'].abs().max()
     points = ax.scatter(states['k'], states['B'], c=states['PC1'], s=6,
-                        cmap='coolwarm', vmin=-limit, vmax=limit, zorder=2)
+                        cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
+                        zorder=2)
     ax.figure.colorbar(points, ax=ax, label='PC1', shrink=0.8, aspect=30)
     ax.set_xlabel('drift gain k')
     ax.set_ylabel('bound B')
@@ -691,9 +698,9 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
     draw_state_space(panels['F'][0, 0], values)
-    draw_state_traces(panels['G'], store['traces'])
-    draw_state_heatmap(panels['H'][0, 0],
+    draw_state_heatmap(panels['G'][0, 0],
                        *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
+    draw_state_traces(panels['H'], store['traces'])
     draw_contrast_coding(panels['I'][0, 0], values, ranks)
     return fig, slots
 
