@@ -20,24 +20,16 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 
 from iblnm.config import (
-    BEHAVIOR_QC_BLOCKERS, DDM_HMM_K, PROJECT_ROOT, RESPONSES, RESPONSES_DIR,
-    SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
-    TARGETNM2POSITION,
+    DDM_HMM_K, PROJECT_ROOT, RESPONSES, RESPONSES_DIR, SESSIONS_FPATH,
+    SESSIONS_H5_DIR, TARGETNM_COLORS, TARGETNM2POSITION,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import (
-    _persession_target_grid, draw_state_chronometric, draw_state_encoding_panel,
-    draw_state_psychometric,
-)
-from scripts.ddm_hmm_overview import (
-    _state_curves, behavioral_frame, build_state_param_table,
-    load_session_states,
-)
+from iblnm.vis import _persession_target_grid, draw_state_encoding_panel
+from scripts.ddm_hmm_overview import behavioral_frame, load_session_states
 from scripts.responses import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
 )
@@ -55,37 +47,44 @@ TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
 CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
              'LC-NE': 'DbH/TH-Cre', 'NBM-ACh': 'ChAT-Cre'}
 
-# Icon crop -> (source SVG, Inkscape export selector). Brains are the
-# per-population sagittal groups of targets.svg; the task cartoon is a page
-# area of task.svg, whose cartoon is not one group.
-ICON_EXPORTS = {
-    'VTA-DA': ('targets.svg', ['--export-id=g162377-0', '--export-id-only']),
-    'SNc-DA': ('targets.svg', ['--export-id=g162389-4', '--export-id-only']),
-    'DR-5HT': ('targets.svg', ['--export-id=g162365-9', '--export-id-only']),
-    'LC-NE': ('targets.svg', ['--export-id=g31163-9', '--export-id-only']),
-    'NBM-ACh': ('targets.svg', ['--export-id=g31257-8', '--export-id-only']),
-    'task': ('task.svg', ['--export-area=0:60:420:600']),
-}
-ICON_DPI = 600
+# Brain crop -> targets.svg group holding that population's sagittal section.
+BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
+                'DR-5HT': 'g162365-9', 'LC-NE': 'g31163-9',
+                'NBM-ACh': 'g31257-8'}
+CROP_DPI = 600
 
-# Panel B rows: (event, predictor, label); panel C rows: (outcome, predictor,
-# label), model `joint`. Main effects the text discusses.
-ENCODING_ROWS = [('stimOnTrigger_times', 'contrast', 'contrast'),
-                 ('stimOnTrigger_times', 'side', 'stim. side'),
-                 ('stimOnTrigger_times', 'log_reaction_time', 'reaction time'),
-                 ('feedback_times', 'reward', 'reward')]
-PREDICTION_ROWS = [('log_reaction_time', 'baseline', 'RT ~\nbaseline'),
-                   ('log_reaction_time', 'stimulus_slope', 'RT ~\nearly slope'),
-                   ('accuracy', 'baseline', 'accuracy ~\nbaseline')]
+# DDM-HMM panels cropped from the published figure, as (x, y, width, height)
+# in points from the page's top left, and the (width, height) in points of its
+# own panel letter, blanked so the composite's letters are the only ones.
+DDM_HMM_PDF = PROJECT_ROOT / 'figures/ddm-hmm-k3.pdf'
+DDM_CROPS = {
+    'C': ((219.8, 0.0, 298.6, 103.2), (11, 12)),    # its B: DDM traces per state
+    'D': ((275.0, 119.0, 243.4, 125.8), (0, 0)),    # its D: posterior time course
+    'E': ((0.0, 243.8, 273.6, 122.4), (11, 12)),    # its E: accuracy, RT by state
+}
+
+# Population grid columns: (panel, column, value, predictors, title). Panel A
+# reads the response models, B the joint causal models; main effects the text
+# discusses.
+GRID_COLUMNS = [
+    ('A', 'event', 'stimOnTrigger_times',
+     ['contrast', 'side', 'log_reaction_time'], 'stimulus'),
+    ('A', 'event', 'feedback_times', ['reward'], 'feedback'),
+    ('B', 'outcome', 'log_reaction_time', ['baseline', 'stimulus_slope'],
+     'reaction time'),
+    ('B', 'outcome', 'accuracy', ['baseline'], 'accuracy'),
+]
+GRID_WIDTHS = [1.3, 3, 1, 2, 1]  # brain column, then one per predictor
+PREDICTOR_LABELS = {'contrast': 'contrast', 'side': 'side',
+                    'log_reaction_time': 'RT', 'reward': 'reward',
+                    'baseline': 'baseline', 'stimulus_slope': 'slope'}
 CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
 UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
 
-# Engagement rank 1 (most engaged) to 3 (least), one ramp, kept apart from
-# the population colors.
-STATE_RANK_COLORS = ('#1a1a1a', '#7a7a7a', '#bdbdbd')
+# Engagement rank 1 (most engaged) to 3 (least), in the DDM-HMM figure's state
+# colors, so its key reads for the whole figure.
+STATE_RANK_COLORS = ('#0072b2', '#e69f00', '#009e73')
 RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
-
-EXAMPLE_SUBJECT = 'ZFM-04022'  # VTA-DA
 
 # Panel G rows: (measure, quantity, param, label), as encoding_stats.csv keys
 # them; PC1 is the disengagement axis.
@@ -126,13 +125,6 @@ def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
     return states.assign(
         rank=states.groupby('mouse')['PC1'].rank(method='first').astype(int)
     ).reset_index(drop=True)
-
-
-def state_colors(ranks: pd.DataFrame, mouse: str) -> dict[int, str]:
-    """One mouse's state -> ``STATE_RANK_COLORS`` entry by engagement rank."""
-    mouse_ranks = ranks[ranks['mouse'] == mouse]
-    return {int(state): STATE_RANK_COLORS[rank - 1]
-            for state, rank in zip(mouse_ranks['state'], mouse_ranks['rank'])}
 
 
 def state_rho_matrix(stats: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -241,65 +233,94 @@ def coefficient_signs(fits: pd.DataFrame) -> pd.DataFrame:
 # I/O and layout
 # =========================================================================
 
-def export_icons() -> dict[str, np.ndarray]:
-    """Crop each icon out of its SVG with Inkscape, once, and read them all.
+def export_crops() -> dict[str, np.ndarray]:
+    """Crop the brains and the DDM-HMM panels once, then read them all.
+
+    Brains come out of ``targets.svg`` by group (Inkscape); DDM-HMM panels out
+    of ``ddm-hmm-k3.pdf`` by page region (pdftoppm), their own panel letter
+    blanked to white.
 
     Returns
     -------
     dict of str to numpy.ndarray
-        Icon name (``ICON_EXPORTS`` key) -> RGBA image.
+        Target-NM or panel letter -> RGB(A) image.
     """
     ICON_DIR.mkdir(parents=True, exist_ok=True)
-    for name, (svg, selector) in ICON_EXPORTS.items():
-        png = ICON_DIR / f'{name}.png'
+    for target_nm, group_id in BRAIN_GROUPS.items():
+        png = ICON_DIR / f'{target_nm}.png'
         if not png.exists():
-            subprocess.run(['inkscape', str(ICONS_SRC / svg), *selector,
-                            f'--export-dpi={ICON_DPI}', '-o', str(png)],
+            subprocess.run(['inkscape', str(ICONS_SRC / 'targets.svg'),
+                            f'--export-id={group_id}', '--export-id-only',
+                            f'--export-dpi={CROP_DPI}', '-o', str(png)],
                            check=True, capture_output=True)
-    return {name: plt.imread(ICON_DIR / f'{name}.png') for name in ICON_EXPORTS}
+    for letter, (region, letter_box) in DDM_CROPS.items():
+        png = ICON_DIR / f'ddm_hmm_{letter}.png'
+        if not png.exists():
+            _crop_pdf(region, letter_box, png)
+    return ({t: plt.imread(ICON_DIR / f'{t}.png') for t in BRAIN_GROUPS}
+            | {k: plt.imread(ICON_DIR / f'ddm_hmm_{k}.png') for k in DDM_CROPS})
+
+
+def _crop_pdf(region: tuple, letter_box: tuple, png) -> None:
+    """Rasterize one region of ``DDM_HMM_PDF`` (points) at ``CROP_DPI`` and
+    blank the source's panel letter in its top-left ``letter_box`` (points)."""
+    x, y, width, height = (round(v * CROP_DPI / 72) for v in region)
+    subprocess.run(['pdftoppm', '-png', '-r', str(CROP_DPI), '-x', str(x),
+                    '-y', str(y), '-W', str(width), '-H', str(height),
+                    '-singlefile', str(DDM_HMM_PDF), str(png.with_suffix(''))],
+                   check=True, capture_output=True)
+    image = plt.imread(png)
+    box_w, box_h = (round(v * CROP_DPI / 72) for v in letter_box)
+    image[:box_h, :box_w] = 1.0
+    plt.imsave(png, image)
 
 
 def layout() -> tuple[plt.Figure, dict]:
-    """The figure and every panel's axes, keyed by panel letter.
+    """The figure and every panel's axes.
 
-    Row 1: A (task + five brains), B (four rows), C (three rows). Row 2: D
-    (psychometric over chronometric), E, F (two populations), G, H. Each value
-    is an array of axes, shaped as the panel's drawer expects.
+    Row 1: the population grid (``'grid'``: five population rows × brain plus
+    one column per ``GRID_COLUMNS`` entry) and the DDM-HMM crops C, D, E
+    stacked. Row 2: F, G (two populations), H, I.
     """
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.4), layout='constrained')
-    top, bottom = fig.subfigures(2, 1, height_ratios=[1.15, 1])
-    a, b, c = top.subfigures(1, 3, width_ratios=[3, 2.3, 2.1])
-    d, e, f, g, h = bottom.subfigures(1, 5,
-                                      width_ratios=[1.2, 1.2, 1.8, 2.3, 1.2])
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 6.4), layout='constrained')
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.45, 1])
+    grid, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
+    f, g, h, i = bottom.subfigures(1, 4, width_ratios=[1.5, 2.4, 2.1, 1.5])
+    crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
     panels = {
-        'A': a.subplot_mosaic([['task', *TARGETS[:2]], TARGETS[2:]]),
-        'B': b.subplots(4, 1, sharex=True, squeeze=False),
-        'C': c.subplots(3, 1, sharex=True, squeeze=False),
-        'D': d.subplots(2, 1, squeeze=False),
-        'E': e.subplots(1, 1, squeeze=False),
-        'F': f.subplots(1, 2, sharey=True, squeeze=False),
-        'G': g.subplots(1, 1, squeeze=False),
+        'grid': grid.subplots(len(TARGETS), len(GRID_WIDTHS),
+                              gridspec_kw={'width_ratios': GRID_WIDTHS}),
+        **dict(zip(DDM_CROPS, ddm.subplots(
+            len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
+        'F': f.subplots(1, 1, squeeze=False),
+        'G': g.subplots(1, 2, sharey=True, squeeze=False),
         'H': h.subplots(1, 1, squeeze=False),
+        'I': i.subplots(1, 1, squeeze=False),
     }
-    for letter, subfig in zip('ABCDEFGH', (a, b, c, d, e, f, g, h)):
+    for letter, subfig in zip('FGHI', (f, g, h, i)):
         subfig.text(0, 1, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
                     ha='left', va='top')
     return fig, panels
 
 
-def draw_panel_a(axes: dict, icons: dict, counts: pd.DataFrame) -> None:
-    """Task cartoon and one brain per population, labelled with its Cre line
-    and its mice and sessions in the population's color."""
+def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1) -> None:
+    """Bold panel letter at the top left of ``ax``, outside the axes."""
+    ax.text(x, 1.0, letter, transform=ax.transAxes, fontweight='bold',
+            fontsize=FONT_SIZE + 2, ha='right', va='bottom')
+
+
+def draw_brains(axes: np.ndarray, crops: dict, counts: pd.DataFrame) -> None:
+    """One brain per population row, labelled with its Cre line and its mice
+    and sessions in the population's color."""
     counts = counts.set_index('target_NM')
-    for name, ax in axes.items():
-        ax.imshow(icons[name])
+    for ax, target_nm in zip(axes, TARGETS):
+        ax.imshow(crops[target_nm])
         ax.set_axis_off()
-        if name in counts.index:
-            row = counts.loc[name]
-            ax.text(0.5, -0.02, f"{name} · {CRE_LINES[name]}\n"
-                    f"{row['mice']} mice · {row['sessions']} sessions",
-                    color=TARGETNM_COLORS[name], fontsize=FONT_SIZE - 1,
-                    ha='center', va='top', transform=ax.transAxes)
+        row = counts.loc[target_nm]
+        ax.text(0.5, 0.0, f"{target_nm} · {CRE_LINES[target_nm]}\n"
+                f"{row['mice']} mice · {row['sessions']} sess.",
+                color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
+                ha='center', va='top', transform=ax.transAxes)
 
 
 def _shrink_marks(ax: plt.Axes) -> None:
@@ -317,34 +338,7 @@ def _shrink_marks(ax: plt.Axes) -> None:
                 artist.set_linewidth(1.2)
 
 
-def draw_panel_d(axes: np.ndarray, curves: dict, colors: dict[int, str],
-                 ranks: dict[int, int]) -> None:
-    """Example mouse: psychometric over chronometric, states colored and
-    named by engagement rank (``ranks``: state -> rank)."""
-    psych_ax, chrono_ax = axes[:, 0]
-    draw_state_psychometric(psych_ax, curves['psychometric'], state_colors=colors)
-    draw_state_chronometric(chrono_ax, curves['chronometric'], state_colors=colors)
-    chrono_ax.set_yscale('log')
-    for points in psych_ax.collections:
-        points.set_sizes([6])
-    psych_ax.legend(handles=[
-        Line2D([], [], color=colors[state], marker='o', markersize=3,
-               linestyle='', label=RANK_LABELS[ranks[state] - 1])
-        for state in sorted(ranks, key=ranks.get)],
-        loc='lower right', frameon=False, handletextpad=0.2, borderaxespad=0)
-    chrono_ax.legend(handles=chrono_ax.get_legend().legend_handles,
-                     frameon=False, handlelength=1.5, borderaxespad=0)
-    for line in chrono_ax.lines:
-        line.set_markersize(2)
-    psych_ax.set_xlabel('')
-    psych_ax.set_title(EXAMPLE_SUBJECT)
-    for ax in axes[:, 0]:
-        ax.tick_params(labelsize=FONT_SIZE - 1)
-        ax.xaxis.label.set_size(FONT_SIZE)
-        ax.yaxis.label.set_size(FONT_SIZE)
-
-
-def draw_panel_e(ax: plt.Axes, values: pd.DataFrame) -> None:
+def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     """Every mouse's states in drift gain × bound, colored by PC1, a mouse's
     states joined in PC1 order."""
     states = (values.drop_duplicates(['mouse', 'state'])
@@ -360,7 +354,7 @@ def draw_panel_e(ax: plt.Axes, values: pd.DataFrame) -> None:
     ax.set_ylabel('bound B')
 
 
-def draw_panel_g(ax: plt.Axes, rho: pd.DataFrame, q: pd.DataFrame) -> None:
+def draw_state_heatmap(ax: plt.Axes, rho: pd.DataFrame, q: pd.DataFrame) -> None:
     """ρ heatmap, cells with q < ``STATE_ALPHA`` outlined."""
     image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
                       aspect='auto')
@@ -377,7 +371,7 @@ def draw_panel_g(ax: plt.Axes, rho: pd.DataFrame, q: pd.DataFrame) -> None:
                        ticks=[-1, 0, 1])
 
 
-def draw_panel_h(ax: plt.Axes, values: pd.DataFrame,
+def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
                  ranks: pd.DataFrame) -> None:
     """VTA-DA stimulus contrast coding against PC1, one line per recording,
     states colored by engagement rank."""
@@ -395,7 +389,7 @@ def draw_panel_h(ax: plt.Axes, values: pd.DataFrame,
     ax.set_ylabel('VTA-DA contrast coding (SD)')
 
 
-def draw_panel_f(axes: np.ndarray, traces: pd.DataFrame) -> None:
+def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
     """One axes per ``TRACE_TARGETS``: engaged and disengaged mean ± s.e.m."""
     colors = {RANK_LABELS[0]: STATE_RANK_COLORS[0],
               RANK_LABELS[-1]: STATE_RANK_COLORS[-1]}
@@ -419,47 +413,46 @@ def draw_panel_f(axes: np.ndarray, traces: pd.DataFrame) -> None:
                        borderaxespad=0)
 
 
-def draw_violin_rows(axes: np.ndarray, fits: pd.DataFrame, table: pd.DataFrame,
-                     rows: list[tuple[str, str, str]], column_col: str) -> None:
-    """One ``vis._persession_target_grid`` row per (column value, predictor),
-    populations side by side, each row on its own y-scale.
+def draw_grid_column(axes: np.ndarray, models: tuple[pd.DataFrame, pd.DataFrame],
+                     column: tuple) -> None:
+    """One ``GRID_COLUMNS`` entry down the population rows: per population, a
+    ``vis._persession_target_grid`` of its predictors, on its own y-scale, so
+    variables are compared within a population.
 
     Parameters
     ----------
     axes : numpy.ndarray
-        ``(len(rows), 1)`` axes.
-    fits : pandas.DataFrame
-        Per-recording fits, carrying ``column_col``.
-    table : pandas.DataFrame
-        Per-target pooled table, keyed on ``target_NM``, ``column_col`` and
-        ``predictor``.
-    rows : list of tuple
-        ``(column value, predictor, row label)``, top to bottom.
-    column_col : str
-        ``'event'`` for the response models, ``'outcome'`` for the causal ones.
+        One axes per ``TARGETS`` row.
+    models : tuple of pandas.DataFrame
+        Per-recording fits and the per-target pooled table they belong to.
+    column : tuple
+        ``(panel, column_col, value, predictors, title)``.
     """
-    for r, (column, predictor, label) in enumerate(rows):
+    fits, table = models
+    _, column_col, value, predictors, title = column
+    for r, (ax, target_nm) in enumerate(zip(axes, TARGETS)):
         _persession_target_grid(
-            fits, None, [(label, 'delta_r2_above_null', predictor)], '',
-            group_col='target_NM', group_order=TARGETS,
-            select={column_col: column}, pvalues=table, column_col=column_col,
-            axes=axes[r:r + 1], annotate=False)
-        ax = axes[r, 0]
-        ax.set_title('')
-        ax.set_ylabel(label, fontsize=FONT_SIZE)
+            fits, None, [(target_nm, 'delta_r2_above_null', None)], '',
+            group_col='predictor', group_order=predictors,
+            select={'target_NM': target_nm, column_col: value}, pvalues=table,
+            column_col=column_col, axes=np.array([[ax]]), annotate=False)
+        ax.set_title(title if r == 0 else '')
+        ax.set_ylabel('')
         ax.tick_params(labelsize=FONT_SIZE - 1)
+        ax.set_xticklabels([PREDICTOR_LABELS[p] for p in predictors]
+                           if r == len(TARGETS) - 1 else [],
+                           rotation=30, ha='right')
         _shrink_marks(ax)
-        ax.label_outer()
-    axes[0, 0].figure.suptitle(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
 
 
-def draw_signs(axes: np.ndarray, signs: pd.DataFrame,
-               rows: list[tuple[str, str, str]]) -> None:
-    """Write each population's effect direction above its slot in panel C."""
-    signs = signs.set_index(['outcome', 'predictor', 'target_NM'])['sign']
-    for ax, (outcome, predictor, _) in zip(axes[:, 0], rows):
-        for slot, target_nm in enumerate(TARGETS):
-            ax.text(slot, 1.0, signs[(outcome, predictor, target_nm)],
+def draw_signs(axes: np.ndarray, signs: pd.DataFrame, column: tuple) -> None:
+    """Write each causal effect's direction above its slot, down one grid
+    column."""
+    signs = signs.set_index(['target_NM', 'outcome', 'predictor'])['sign']
+    _, _, outcome, predictors, _ = column
+    for ax, target_nm in zip(axes, TARGETS):
+        for slot, predictor in enumerate(predictors):
+            ax.text(slot, 1.0, signs[(target_nm, outcome, predictor)],
                     transform=ax.get_xaxis_transform(), ha='center',
                     va='bottom', color=TARGETNM_COLORS[target_nm])
 
@@ -486,33 +479,13 @@ def response_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def causal_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Joint-model causal fits and per-target tables for panel C's outcomes."""
-    outcomes = sorted({outcome for outcome, _, _ in PREDICTION_ROWS})
+    """Joint-model causal fits and per-target tables for panel B's outcomes."""
+    outcomes = [value for panel, _, value, _, _ in GRID_COLUMNS if panel == 'B']
     fits = pd.concat([pd.read_parquet(CAUSAL_DIR / f'causal_models_{o}.parquet')
                       for o in outcomes])
     table = pd.concat([pd.read_csv(CAUSAL_DIR / f'causal_target_{o}.csv')
                        for o in outcomes])
     return (fits[fits['model'] == 'joint'], table[table['model'] == 'joint'])
-
-
-def example_curves(one) -> dict:
-    """``EXAMPLE_SUBJECT``'s per-state psychometric and chronometric frames,
-    over every session its fit covers, scoped as
-    ``scripts/ddm_hmm_overview.py``'s behavioral figure."""
-    catalog = pd.read_parquet(SESSIONS_FPATH)
-    group = PhotometrySessionGroup.from_catalog(
-        catalog[catalog['subject'] == EXAMPLE_SUBJECT], one=one,
-        h5_dir=SESSIONS_H5_DIR)
-    group.filter_sessions(session_types=('biased', 'ephys'),
-                          qc_blockers=BEHAVIOR_QC_BLOCKERS, photometry_qc=False)
-    group.deduplicate()
-    fits = [fit for fit in group.process(load_session_states, k=DDM_HMM_K)
-            if fit is not None]
-    frame = pd.concat([behavioral_frame(fit['trials'], fit['attrs'])[0]
-                       for fit in fits], ignore_index=True)
-    frame = frame.assign(rt=frame['response_times'] - frame[STIM_ONSET_EVENT])
-    print(f'{EXAMPLE_SUBJECT}: {len(fits)} sessions, {len(frame)} trials')
-    return _state_curves(frame, build_state_param_table(frame))
 
 
 def state_traces(group: PhotometrySessionGroup,
@@ -552,8 +525,9 @@ def state_traces(group: PhotometrySessionGroup,
 
 
 def load_store_data(one) -> dict:
-    """Everything read from the session store: panel A's counts, D's curves
-    and F's traces. The slow part of a run; the rest reads result tables."""
+    """Everything read from the session store: the population counts and the
+    state-split traces. The slow part of a run; the rest reads result tables
+    and crops."""
     group = analysis_group(one)
     stim_ols = pd.read_parquet(result_paths(RESPONSES_DIR / 'stimulus')['ols'])
     # Counted through the group, so a session counts only if the analysis
@@ -564,8 +538,7 @@ def load_store_data(one) -> dict:
                          f'{counts}\nvs\n{dataset_counts(stim_ols)}')
     print(counts.to_string(index=False))
     ranks = engagement_ranks(pd.read_parquet(DDM_HMM_VALUES_FPATH))
-    return {'counts': counts, 'curves': example_curves(one),
-            'traces': state_traces(group, ranks)}
+    return {'counts': counts, 'traces': state_traces(group, ranks)}
 
 
 def render(store: dict) -> plt.Figure:
@@ -577,24 +550,28 @@ def render(store: dict) -> plt.Figure:
                          'legend.fontsize': FONT_SIZE - 1,
                          'svg.fonttype': 'none', 'pdf.fonttype': 42})
     fig, panels = layout()
-    draw_panel_a(panels['A'], export_icons(), store['counts'])
-    ols, ols_table = response_tables()
-    draw_violin_rows(panels['B'], ols, ols_table, ENCODING_ROWS, 'event')
-    causal, causal_table = causal_tables()
-    draw_violin_rows(panels['C'], causal, causal_table, PREDICTION_ROWS,
-                     'outcome')
-    draw_signs(panels['C'], coefficient_signs(causal), PREDICTION_ROWS)
+    crops = export_crops()
+    grid = panels['grid']
+    draw_brains(grid[:, 0], crops, store['counts'])
+    models = {'A': response_tables(), 'B': causal_tables()}
+    for c, column in enumerate(GRID_COLUMNS, start=1):
+        draw_grid_column(grid[:, c], models[column[0]], column)
+        if column[0] == 'B':
+            draw_signs(grid[:, c], coefficient_signs(models['B'][0]), column)
+    panel_letter(grid[0, 1], 'A', x=-0.25)
+    panel_letter(grid[0, 3], 'B', x=-0.25)
+    grid[2, 1].set_ylabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
+    for letter in DDM_CROPS:
+        panels[letter].imshow(crops[letter])
+        panels[letter].set_axis_off()
+        panel_letter(panels[letter], letter, x=0.0)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
-    example = ranks[ranks['mouse'] == EXAMPLE_SUBJECT]
-    draw_panel_d(panels['D'], store['curves'],
-                 state_colors(ranks, EXAMPLE_SUBJECT),
-                 dict(zip(example['state'], example['rank'])))
-    draw_panel_e(panels['E'][0, 0], values)
-    draw_panel_f(panels['F'], store['traces'])
-    draw_panel_g(panels['G'][0, 0],
-                 *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
-    draw_panel_h(panels['H'][0, 0], values, ranks)
+    draw_state_space(panels['F'][0, 0], values)
+    draw_state_traces(panels['G'], store['traces'])
+    draw_state_heatmap(panels['H'][0, 0],
+                       *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
+    draw_contrast_coding(panels['I'][0, 0], values, ranks)
     return fig
 
 

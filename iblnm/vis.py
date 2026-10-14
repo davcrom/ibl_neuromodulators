@@ -3925,14 +3925,7 @@ def draw_state_dwell(ax, dwell: pd.DataFrame, n_bins: int = 20) -> None:
     ax.tick_params(labelsize=7)
 
 
-def _tab10_by_position(states: pd.Series) -> dict:
-    """State -> tab10 color, in ascending state order."""
-    states = sorted(states.unique())
-    return dict(zip(states, plt.cm.tab10(np.arange(len(states)))))
-
-
-def draw_state_psychometric(ax, psych: pd.DataFrame,
-                            state_colors: dict | None = None) -> None:
+def draw_state_psychometric(ax, psych: pd.DataFrame) -> None:
     """Per-state empirical P(choose right) with the fitted psychometric overlay.
 
     The overlay (``psychofit.erf_psycho_2gammas``, over ±100 % contrast) is
@@ -3946,13 +3939,12 @@ def draw_state_psychometric(ax, psych: pd.DataFrame,
     psych : pandas.DataFrame
         Columns ``['state', 'signed_contrast', 'p_right', 'bias', 'threshold',
         'lapse_left', 'lapse_right']``, fit params constant within a state.
-    state_colors : dict of int to color, optional
-        State -> color. ``None`` colors states by position (tab10).
     """
     import psychofit as psy
 
     grid = np.linspace(-100, 100, 200)
-    state_colors = state_colors or _tab10_by_position(psych['state'])
+    states = sorted(psych['state'].unique())
+    state_colors = dict(zip(states, plt.cm.tab10(np.arange(len(states)))))
     for state, points in psych.groupby('state'):
         color = state_colors[state]
         ax.scatter(points['signed_contrast'], points['p_right'],
@@ -3975,8 +3967,7 @@ _CHRONO_OUTCOME_STYLE = {
 }
 
 
-def draw_state_chronometric(ax, chrono: pd.DataFrame,
-                            state_colors: dict | None = None) -> None:
+def draw_state_chronometric(ax, chrono: pd.DataFrame) -> None:
     """Per-state median RT against signed contrast, by outcome and side.
 
     Plain lines through the empirical medians: correct trials filled and
@@ -3991,10 +3982,9 @@ def draw_state_chronometric(ax, chrono: pd.DataFrame,
         Columns ``['state', 'outcome', 'side', 'signed_contrast',
         'median_rt']``; ``outcome`` in ``{'correct', 'incorrect'}``, ``side``
         in ``{'left', 'right'}``.
-    state_colors : dict of int to color, optional
-        State -> color. ``None`` colors states by position (tab10).
     """
-    state_colors = state_colors or _tab10_by_position(chrono['state'])
+    states = sorted(chrono['state'].unique())
+    state_colors = dict(zip(states, plt.cm.tab10(np.arange(len(states)))))
     for (state, outcome, _), points in chrono.groupby(['state', 'outcome', 'side']):
         color = state_colors[state]
         style = _CHRONO_OUTCOME_STYLE[outcome]
