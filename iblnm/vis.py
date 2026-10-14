@@ -4342,41 +4342,41 @@ def _annotate_panel_stats(ax: plt.Axes, panel: pd.Series, alpha: float) -> None:
 
 
 def plot_state_param_scatter(
-    params_df: pd.DataFrame, labels: dict[str, str]
+    params_df: pd.DataFrame, labels: dict[str, str], colors: Mapping[str, tuple]
 ) -> plt.Figure:
-    """3D scatter of per-state DDM parameters, one color per mouse.
+    """3D scatter of per-state DDM parameters, one color per cell type.
 
     One point per (mouse, state) in the space of the three parameters
     ``labels`` names, and beneath it one 2D scatter per parameter pair. Color
-    encodes the mouse, so a mouse whose states spread across the space reads
-    apart from one whose states cluster. State labels are unaligned across
-    mice and so are not encoded.
+    encodes the mouse's cell type, so cohorts' parameter ranges read against
+    each other. State labels are unaligned across mice and so are not encoded.
 
     Parameters
     ----------
     params_df : pandas.DataFrame
-        One row per (mouse, state), with a ``mouse`` column and the parameter
-        columns ``labels`` keys name.
+        One row per (mouse, state), with an ``NM`` column (the mouse's cell
+        type) and the parameter columns ``labels`` keys name.
     labels : dict of str to str
         Parameter column -> axis label, in x/y/z order. Three entries.
+    colors : mapping of str to color
+        Cell type -> color, in legend order; types absent from ``params_df``
+        are left out of the legend.
 
     Returns
     -------
     matplotlib.figure.Figure
         The 3D axes first, then the pairwise axes in ``itertools.combinations``
-        order of ``labels``, with an outside mouse->color legend.
+        order of ``labels``, with an outside cell type->color legend.
     """
     x_param, y_param, z_param = labels
-    mice = sorted(params_df['mouse'].unique())
-    colors = dict(zip(mice, plt.cm.tab10(range(len(mice)))))
-    by_mouse = {mouse: params_df[params_df['mouse'] == mouse] for mouse in mice}
+    by_nm = {nm: params_df[params_df['NM'] == nm] for nm in colors
+             if nm in set(params_df['NM'])}
 
     fig = plt.figure(figsize=(9, 9), layout='constrained')
     grid = fig.add_gridspec(2, 3, height_ratios=[2, 1])
     ax = fig.add_subplot(grid[0, :], projection='3d')
-    for mouse, color in colors.items():
-        sub = by_mouse[mouse]
-        ax.scatter(sub[x_param], sub[y_param], sub[z_param], color=color,
+    for nm, sub in by_nm.items():
+        ax.scatter(sub[x_param], sub[y_param], sub[z_param], color=colors[nm],
                    alpha=POINT_ALPHA, depthshade=False)
     ax.set_xlabel(labels[x_param])
     ax.set_ylabel(labels[y_param])
@@ -4384,16 +4384,16 @@ def plot_state_param_scatter(
 
     for column, (x, y) in enumerate(itertools.combinations(labels, 2)):
         pair_ax = fig.add_subplot(grid[1, column])
-        for mouse, color in colors.items():
-            pair_ax.scatter(by_mouse[mouse][x], by_mouse[mouse][y], s=16,
-                            color=color, alpha=POINT_ALPHA)
+        for nm, sub in by_nm.items():
+            pair_ax.scatter(sub[x], sub[y], s=16, color=colors[nm],
+                            alpha=POINT_ALPHA)
         pair_ax.set_xlabel(labels[x], fontsize=8)
         pair_ax.set_ylabel(labels[y], fontsize=8)
         pair_ax.tick_params(labelsize=7)
 
     fig.legend(handles=[Line2D([], [], marker='o', linestyle='none',
-                               color=color, label=mouse)
-                        for mouse, color in colors.items()],
-               title='mouse', frameon=False, fontsize=TICKFONTSIZE,
+                               color=colors[nm], label=nm)
+                        for nm in by_nm],
+               title='cell type', frameon=False, fontsize=TICKFONTSIZE,
                loc='outside right upper')
     return fig

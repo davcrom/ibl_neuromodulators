@@ -15,8 +15,8 @@ import scripts.ddm_hmm_overview as ddm
 class _FitSession:
     """Stand-in session: stored trials plus one K's fit, read through the API."""
 
-    def __init__(self, trials, fit, eid='e1', subject='M1'):
-        self.eid, self.subject = eid, subject
+    def __init__(self, trials, fit, eid='e1', subject='M1', nm='DA'):
+        self.eid, self.subject, self.NM = eid, subject, nm
         self._trials, self._fit = trials, fit
 
     def load_h5(self, groups=None):
@@ -47,6 +47,7 @@ def test_load_session_states_joins_the_fit_on_trial_keeping_trial_columns():
     assert list(frame['choice']) == [1, -1, 1]
     assert list(frame['viterbi_state']) == [1, 2, 3]
     assert set(frame['eid']) == {'e1'} and set(frame['subject']) == {'M1'}
+    assert set(frame['NM']) == {'DA'}
     assert fit['attrs'] is attrs
 
 
@@ -612,7 +613,7 @@ def test_state_encoding_averages_sessions_per_target_and_state():
 # main
 # =========================================================================
 
-def _session_fit(eid, subject, converged):
+def _session_fit(eid, subject, converged, nm='DA'):
     """One old-format session fit as `load_session_states` returns it."""
     trials = pd.DataFrame({
         'trial': [0, 1, 2], 'map_state': [1, 2, 1],
@@ -620,7 +621,7 @@ def _session_fit(eid, subject, converged):
         'probabilityLeft': [0.5, 0.5, 0.5],
         ddm.STIM_ONSET_EVENT: [1.0, 2.0, 3.0],
         'response_times': [1.5, 2.5, 3.5],
-        'eid': eid, 'subject': subject,
+        'eid': eid, 'subject': subject, 'NM': nm,
     })
     return {'trials': trials,
             'attrs': {'state': np.array([1, 2]), 'converged': converged,
@@ -704,7 +705,7 @@ def test_main_scatters_one_row_per_mouse_and_state(monkeypatch):
     rows, not four.
     """
     results = [_session_fit('e1', 'M1', True), _session_fit('e2', 'M1', True),
-               _session_fit('e3', 'M2', np.nan)]
+               _session_fit('e3', 'M2', np.nan, nm='NE')]
     group = _group({ddm.load_session_states: results})
     monkeypatch.setattr(ddm.pd, 'read_parquet', lambda *a, **k: pd.DataFrame())
     monkeypatch.setattr(ddm, 'PhotometrySessionGroup',
@@ -713,16 +714,20 @@ def test_main_scatters_one_row_per_mouse_and_state(monkeypatch):
     monkeypatch.setattr(ddm, '_state_curves', lambda frame, params: {})
     monkeypatch.setattr(ddm, 'plot_state_behavior', lambda *args: None)
     scattered = []
-    monkeypatch.setattr(ddm, 'plot_state_param_scatter',
-                        lambda params, labels: scattered.append((params, labels)))
+    monkeypatch.setattr(
+        ddm, 'plot_state_param_scatter',
+        lambda params, labels, colors: scattered.append((params, labels, colors)))
     monkeypatch.setattr(ddm, '_save', lambda fig, name, **kwargs: None)
 
     ddm.main(one=object())
 
-    params, labels = scattered[0]
+    params, labels, colors = scattered[0]
     assert len(scattered) == 1
     assert list(params['mouse']) == ['M1', 'M1', 'M2', 'M2']
     assert list(params['state']) == [1, 2, 1, 2]
+    # Each state carries its mouse's cell type, colored by the NM palette.
+    assert list(params['NM']) == ['DA', 'DA', 'NE', 'NE']
+    assert colors is ddm.NM_COLORS
     # Raw parameters, bias as its strength: the PCA's columns, uncentered.
     assert labels is ddm.PCA_PARAMS
     assert np.allclose(params['abs_bias'], (params['a0'] - 0.5).abs())

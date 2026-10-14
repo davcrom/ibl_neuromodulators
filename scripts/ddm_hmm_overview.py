@@ -49,7 +49,7 @@ It also writes one across-mouse figure,
 ``figures/ddm-hmm/ddm_param_scatter.svg``: a 3D scatter of every mouse's
 per-state raw ``B``, ``k`` and ``|a0 − 0.5|``, with one 2D scatter per
 parameter pair beneath it, one point per (mouse, DDM state) and one color per
-mouse.
+cell type (``NM``).
 
 The ``PhotometrySessionGroup`` is the source of truth for which sessions are in
 scope, and the two per-mouse figures do not share one: the behavioral figures
@@ -74,7 +74,7 @@ import pandas as pd
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
-    BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, RESPONSES,
+    BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, NM_COLORS, RESPONSES,
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
@@ -170,8 +170,8 @@ def load_session_states(ps: PhotometrySession, k: int) -> dict:
     -------
     dict
         ``{'trials': DataFrame, 'attrs': dict}``: the joined per-trial frame,
-        carrying ``eid`` and ``subject``, and the fit's run summary and
-        parameters.
+        carrying ``eid``, ``subject`` and the session's cell type ``NM``, and
+        the fit's run summary and parameters.
 
     Raises
     ------
@@ -182,7 +182,7 @@ def load_session_states(ps: PhotometrySession, k: int) -> dict:
     fit = ps.load_hmm(k)
     fit_columns = ['trial', *fit['trials'].columns.difference(ps.trials.columns)]
     frame = ps.trials.merge(fit['trials'][fit_columns], on='trial')
-    return {'trials': frame.assign(eid=ps.eid, subject=ps.subject),
+    return {'trials': frame.assign(eid=ps.eid, subject=ps.subject, NM=ps.NM),
             'attrs': fit['attrs']}
 
 
@@ -746,15 +746,16 @@ def main(one=None, show: bool = False) -> None:
         _save(plot_state_behavior(subject, panels['states'], panels['dwell'],
                                   panels['curves'], panels['block_traces']),
               f'behavior/{subject}')
-        # Every session of a mouse carries the same fit's attrs.
-        params.append(state_params(subject, mouse_fits[0]['attrs']))
+        # Every session of a mouse carries the same fit's attrs and cell type.
+        params.append(state_params(subject, mouse_fits[0]['attrs'])
+                      .assign(NM=frame['NM'].iloc[0]))
         print(f"  {subject}: {len(mouse_fits)} sessions, {len(frame)} trials")
 
     # Every mouse's states on shared PC axes, so each cohort's PC figure reads
     # against another's. Built here because it needs every mouse's fit.
     params, pc_labels = param_components(pd.concat(params, ignore_index=True))
-    _save(plot_state_param_scatter(params, PCA_PARAMS), 'ddm_param_scatter',
-          keep_open=show)
+    _save(plot_state_param_scatter(params, PCA_PARAMS, NM_COLORS),
+          'ddm_param_scatter', keep_open=show)
 
     # The responses analysis's scope: the target-NM and photometry-QC filters
     # the behavioral pass switches off, since the measures are read off the

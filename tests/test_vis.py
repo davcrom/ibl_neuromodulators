@@ -3263,38 +3263,36 @@ class TestStateEncodingPopulation:
 
 
 class TestStateParamScatter:
-    """Across-mouse figure: one categorical color per mouse, one point per state."""
+    """Across-mouse figure: one color per cell type, one point per state."""
 
     LABELS = {'B': 'B (bound)', 'k': 'k (drift-rate gain)', 'a0': 'a₀ (bias)'}
+    COLORS = {'DA': (1.0, 0.0, 0.0, 1.0), 'NE': (0.0, 0.0, 1.0, 1.0)}
 
     def _params(self):
         return pd.DataFrame({
-            'mouse': ['ZFM-A', 'ZFM-A', 'ZFM-B', 'ZFM-B'],
-            'state': [1, 2, 1, 2],
-            'B': [1.0, 2.0, 3.0, 4.0],
-            'k': [1.0, 2.0, 3.0, 4.0],
-            'a0': [1.0, 2.0, 3.0, 4.0],
+            'mouse': ['ZFM-A', 'ZFM-A', 'ZFM-B', 'ZFM-B', 'ZFM-C', 'ZFM-C'],
+            'NM': ['NE', 'NE', 'DA', 'DA', 'DA', 'DA'],
+            'state': [1, 2, 1, 2, 1, 2],
+            'B': [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            'k': [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            'a0': [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
         })
 
-    def test_one_color_per_mouse_shared_across_its_states(self):
+    def test_every_state_takes_its_mouse_cell_type_color(self):
         from iblnm.vis import plot_state_param_scatter
-        fig = plot_state_param_scatter(self._params(), self.LABELS)
+        fig = plot_state_param_scatter(self._params(), self.LABELS, self.COLORS)
         fig.canvas.draw()  # 3D scatter resolves per-point facecolors at draw time
         ax = fig.axes[0]  # the single 3D axes
-        # One scatter collection per mouse.
-        assert len(ax.collections) == 2
-        colors_a = ax.collections[0].get_facecolors()  # ZFM-A, states [1, 2]
-        colors_b = ax.collections[1].get_facecolors()  # ZFM-B, states [1, 2]
-        # Both of a mouse's states carry that mouse's one color...
-        assert np.allclose(colors_a[0][:3], colors_a[-1][:3])
-        assert np.allclose(colors_b[0][:3], colors_b[-1][:3])
-        # ...and the two mice differ.
-        assert not np.allclose(colors_a[0][:3], colors_b[0][:3])
+        by_color = {tuple(collection.get_facecolors()[0][:3]):
+                    sorted(collection._offsets3d[0]) for collection in ax.collections}
+        # DA: both mice B and C; NE: mouse A.
+        assert by_color == {(1.0, 0.0, 0.0): [3.0, 4.0, 5.0, 6.0],
+                            (0.0, 0.0, 1.0): [1.0, 2.0]}
         plt.close(fig)
 
     def test_axis_labels_come_from_labels_in_xyz_order(self):
         from iblnm.vis import plot_state_param_scatter
-        fig = plot_state_param_scatter(self._params(), self.LABELS)
+        fig = plot_state_param_scatter(self._params(), self.LABELS, self.COLORS)
         ax = fig.axes[0]
         assert ax.get_xlabel() == 'B (bound)'
         assert ax.get_ylabel() == 'k (drift-rate gain)'
@@ -3303,25 +3301,26 @@ class TestStateParamScatter:
 
     def test_pairwise_axes_plot_each_parameter_pair(self):
         from iblnm.vis import plot_state_param_scatter
-        params = self._params().assign(k=[5.0, 6.0, 7.0, 8.0],
-                                       a0=[9.0, 10.0, 11.0, 12.0])
-        fig = plot_state_param_scatter(params, self.LABELS)
+        params = self._params().assign(k=[11.0, 12.0, 13.0, 14.0, 15.0, 16.0],
+                                       a0=[21.0, 22.0, 23.0, 24.0, 25.0, 26.0])
+        fig = plot_state_param_scatter(params, self.LABELS, self.COLORS)
         pairs = fig.axes[1:]
         assert [(ax.get_xlabel(), ax.get_ylabel()) for ax in pairs] == [
             ('B (bound)', 'k (drift-rate gain)'),
             ('B (bound)', 'a₀ (bias)'),
             ('k (drift-rate gain)', 'a₀ (bias)')]
-        # Third pair, ZFM-B: k on x, a0 on y.
+        # Third pair, NE (mouse A): k on x, a0 on y.
         assert pairs[2].collections[1].get_offsets().tolist() == [
-            [7.0, 11.0], [8.0, 12.0]]
+            [11.0, 21.0], [12.0, 22.0]]
         plt.close(fig)
 
-    def test_one_legend_entry_per_mouse(self):
+    def test_one_legend_entry_per_cell_type_present(self):
         from iblnm.vis import plot_state_param_scatter
-        fig = plot_state_param_scatter(self._params(), self.LABELS)
+        colors = {'5HT': (0.5, 0.0, 0.5, 1.0), **self.COLORS}
+        fig = plot_state_param_scatter(self._params(), self.LABELS, colors)
         legend, = fig.legends
-        assert [text.get_text() for text in legend.get_texts()] == [
-            'ZFM-A', 'ZFM-B']
+        assert legend.get_title().get_text() == 'cell type'
+        assert [text.get_text() for text in legend.get_texts()] == ['DA', 'NE']
         plt.close(fig)
 
 
