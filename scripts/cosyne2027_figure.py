@@ -282,11 +282,11 @@ def layout() -> tuple[plt.Figure, dict]:
     one column per ``GRID_COLUMNS`` entry) and the DDM-HMM crops C, D, E
     stacked. Row 2: F, G (two populations), H, I.
     """
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.8), layout='constrained')
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained')
     # Tight padding: constrained layout's defaults leave the population rows
     # and the stacked crops far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
-    top, bottom = fig.subfigures(2, 1, height_ratios=[1.3, 1])
+    top, bottom = fig.subfigures(2, 1, height_ratios=[3.3, 1.8])
     grid, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[1.5, 2.4, 2.1, 1.5])
     crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
@@ -390,7 +390,8 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
         rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
     ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
     ax.set_xlabel('PC1')
-    ax.set_ylabel('VTA-DA contrast coding (SD)')
+    ax.set_ylabel('contrast coding (SD)')
+    ax.set_title('VTA-DA', color=TARGETNM_COLORS['VTA-DA'])
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
