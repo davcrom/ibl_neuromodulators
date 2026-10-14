@@ -4344,29 +4344,29 @@ def _annotate_panel_stats(ax: plt.Axes, panel: pd.Series, alpha: float) -> None:
 def plot_state_param_scatter(
     params_df: pd.DataFrame, labels: dict[str, str], colors: Mapping[str, tuple]
 ) -> plt.Figure:
-    """3D scatter of per-state DDM parameters, one color per cell type.
+    """3D scatter of per-state DDM parameters, one color per NM target.
 
     One point per (mouse, state) in the space of the three parameters
     ``labels`` names, and beneath it one 2D scatter per parameter pair. Color
-    encodes the mouse's cell type, so cohorts' parameter ranges read against
+    encodes the mouse's NM target, so cohorts' parameter ranges read against
     each other. State labels are unaligned across mice and so are not encoded.
 
     Parameters
     ----------
     params_df : pandas.DataFrame
-        One row per (mouse, state), with an ``NM`` column (the mouse's cell
-        type) and the parameter columns ``labels`` keys name.
+        One row per (mouse, state), with an ``NM`` column (the mouse's NM
+        target) and the parameter columns ``labels`` keys name.
     labels : dict of str to str
         Parameter column -> axis label, in x/y/z order. Three entries.
     colors : mapping of str to color
-        Cell type -> color, in legend order; types absent from ``params_df``
+        NM target -> color, in legend order; targets absent from ``params_df``
         are left out of the legend.
 
     Returns
     -------
     matplotlib.figure.Figure
         The 3D axes first, then the pairwise axes in ``itertools.combinations``
-        order of ``labels``, with an outside cell type->color legend.
+        order of ``labels``, with an outside NM target->color legend.
     """
     x_param, y_param, z_param = labels
     by_nm = {nm: params_df[params_df['NM'] == nm] for nm in colors
@@ -4394,6 +4394,6 @@ def plot_state_param_scatter(
     fig.legend(handles=[Line2D([], [], marker='o', linestyle='none',
                                color=colors[nm], label=nm)
                         for nm in by_nm],
-               title='cell type', frameon=False, fontsize=TICKFONTSIZE,
+               title='NM target', frameon=False, fontsize=TICKFONTSIZE,
                loc='outside right upper')
     return fig

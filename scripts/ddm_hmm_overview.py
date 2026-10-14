@@ -49,7 +49,7 @@ It also writes one across-mouse figure,
 ``figures/ddm-hmm/ddm_param_scatter.svg``: a 3D scatter of every mouse's
 per-state raw ``B``, ``k`` and ``|a0 − 0.5|``, with one 2D scatter per
 parameter pair beneath it, one point per (mouse, DDM state) and one color per
-cell type (``NM``).
+NM target (``NM``).
 
 The ``PhotometrySessionGroup`` is the source of truth for which sessions are in
 scope, and the two per-mouse figures do not share one: the behavioral figures
@@ -171,7 +171,7 @@ def load_session_states(ps: PhotometrySession, k: int) -> dict:
     -------
     dict
         ``{'trials': DataFrame, 'attrs': dict}``: the joined per-trial frame,
-        carrying ``eid``, ``subject`` and the session's cell type ``NM``, and
+        carrying ``eid``, ``subject`` and the session's NM target ``NM``, and
         the fit's run summary and parameters.
 
     Raises
@@ -747,7 +747,7 @@ def main(one=None, show: bool = False) -> None:
         _save(plot_state_behavior(subject, panels['states'], panels['dwell'],
                                   panels['curves'], panels['block_traces']),
               f'behavior/{subject}')
-        # Every session of a mouse carries the same fit's attrs and cell type.
+        # Every session of a mouse carries the same fit's attrs and NM target.
         params.append(state_params(subject, mouse_fits[0]['attrs'])
                       .assign(NM=frame['NM'].iloc[0]))
         print(f"  {subject}: {len(mouse_fits)} sessions, {len(frame)} trials")

@@ -3263,7 +3263,7 @@ class TestStateEncodingPopulation:
 
 
 class TestStateParamScatter:
-    """Across-mouse figure: one color per cell type, one point per state."""
+    """Across-mouse figure: one color per NM target, one point per state."""
 
     LABELS = {'B': 'B (bound)', 'k': 'k (drift-rate gain)', 'a0': 'a₀ (bias)'}
     COLORS = {'DA': (1.0, 0.0, 0.0, 1.0), 'NE': (0.0, 0.0, 1.0, 1.0)}
@@ -3278,7 +3278,7 @@ class TestStateParamScatter:
             'a0': [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
         })
 
-    def test_every_state_takes_its_mouse_cell_type_color(self):
+    def test_every_state_takes_its_mouse_nm_target_color(self):
         from iblnm.vis import plot_state_param_scatter
         fig = plot_state_param_scatter(self._params(), self.LABELS, self.COLORS)
         fig.canvas.draw()  # 3D scatter resolves per-point facecolors at draw time
@@ -3314,12 +3314,12 @@ class TestStateParamScatter:
             [11.0, 21.0], [12.0, 22.0]]
         plt.close(fig)
 
-    def test_one_legend_entry_per_cell_type_present(self):
+    def test_one_legend_entry_per_nm_target_present(self):
         from iblnm.vis import plot_state_param_scatter
         colors = {'5HT': (0.5, 0.0, 0.5, 1.0), **self.COLORS}
         fig = plot_state_param_scatter(self._params(), self.LABELS, colors)
         legend, = fig.legends
-        assert legend.get_title().get_text() == 'cell type'
+        assert legend.get_title().get_text() == 'NM target'
         assert [text.get_text() for text in legend.get_texts()] == ['DA', 'NE']
         plt.close(fig)
 

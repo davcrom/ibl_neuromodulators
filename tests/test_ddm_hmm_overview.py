@@ -725,7 +725,7 @@ def test_main_scatters_one_row_per_mouse_and_state(monkeypatch):
     assert len(scattered) == 1
     assert list(params['mouse']) == ['M1', 'M1', 'M2', 'M2']
     assert list(params['state']) == [1, 2, 1, 2]
-    # Each state carries its mouse's cell type, colored by the NM palette.
+    # Each state carries its mouse's NM target, colored by the NM palette.
     assert list(params['NM']) == ['DA', 'DA', 'NE', 'NE']
     assert colors is ddm.NM_COLORS
     # Raw parameters, bias as its strength: the PCA's columns, uncentered.
