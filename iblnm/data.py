@@ -19,6 +19,7 @@ from iblphotometry import metrics
 from iblphotometry.qc import qc_signals
 
 from one.alf.exceptions import ALFObjectNotFound
+from one.alf.path import ALFPath
 
 from iblnm.config import (
     ANALYSIS_QC_BLOCKERS, BASELINE_WINDOW,
@@ -1630,16 +1631,33 @@ class PhotometrySession(PhotometrySessionLoader):
 
 
     def __post_init__(self) -> None:
-        """Resolve the session path, unless there is no ONE connection.
+        """Skip ``SessionLoader.__post_init__``, which resolves the session path.
 
-        ``SessionLoader.__post_init__`` raises when ``one`` is None, because it
-        needs the connection to turn an eid into a session path. Sessions read
-        back from H5 never touch Alyx, so with no connection leave
-        ``session_path`` and ``data_info`` at their dataclass defaults; any
-        load method that does need Alyx then fails on ``self.one`` being None.
+        The parent asks Alyx for the path on construction, one request per
+        session; an analysis pass constructs every session in scope and reads
+        only its H5, and Alyx throttles the burst. The path is needed only by
+        the fetches, so ``session_path`` resolves it when first read instead.
+        ``data_info`` stays at its dataclass default: it serves only the
+        parent's ``load_session_data``, which nothing here calls.
         """
-        if self.one is not None:
-            super().__post_init__()
+
+
+    @property
+    def session_path(self) -> ALFPath:
+        """The session's folder, asked of Alyx on first read and then kept.
+
+        Read only by the fetches inherited from the loader parents; without a
+        ONE connection reading it fails on ``self.one`` being None.
+        """
+        if not self._session_path:
+            self._session_path = self.one.eid2path(self.eid)
+        return self._session_path
+
+
+    @session_path.setter
+    def session_path(self, path: ALFPath) -> None:
+        # The dataclass ``__init__`` assigns the field its '' default.
+        self._session_path = path
 
 
     def __str__(self) -> str:

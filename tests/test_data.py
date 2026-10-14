@@ -278,6 +278,23 @@ class TestInit:
         assert ps.hemisphere == ['l', 'r']
         assert ps.target_NM == ['VTA-DA', 'SNc-DA']
 
+    def test_session_path_resolved_on_first_read(self, minimal_session_series):
+        """Alyx is asked for the session path when it is first read, once.
+
+        Analysis passes construct a session per eid and read only its H5, so a
+        lookup at construction is one Alyx request per session for nothing.
+        """
+        from iblnm.data import PhotometrySession
+        mock_one = MagicMock()
+        mock_one.eid2path.return_value = Path('/data/test_mouse/2024-01-01/001')
+        ps = PhotometrySession(minimal_session_series, one=mock_one,
+                               load_data=False)
+        assert mock_one.eid2path.call_count == 0
+
+        assert ps.session_path == Path('/data/test_mouse/2024-01-01/001')
+        assert ps.session_path == Path('/data/test_mouse/2024-01-01/001')
+        mock_one.eid2path.assert_called_once_with('test-eid-minimal')
+
 
 @pytest.fixture
 def stored_session(minimal_session_series, tmp_path):
