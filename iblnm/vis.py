@@ -2565,7 +2565,8 @@ def _target_violin(ax, slot, vals, color):
         body.set_alpha(None)
 
 
-def _pooled_estimate(ax, slot, top, mouse_means, summary, color, mouse_color):
+def _pooled_estimate(ax, slot, top, mouse_means, summary, color, mouse_color,
+                     annotate=True):
     """Draw one cell's mouse means and its pooled ΔR² above null with interval
     at ``slot``.
 
@@ -2597,6 +2598,9 @@ def _pooled_estimate(ax, slot, top, mouse_means, summary, color, mouse_color):
         ``q_value`` is not significant (``_qvalue_color``).
     mouse_color : color
         Dot color: the violin's target-NM color, whatever the significance.
+    annotate : bool
+        Print the p-value; False leaves the marks alone, for figures whose
+        statistics go in the caption.
     """
     # Fixed seed, so a redrawn figure places every dot where it was.
     jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(mouse_means))
@@ -2610,6 +2614,8 @@ def _pooled_estimate(ax, slot, top, mouse_means, summary, color, mouse_color):
               linewidth=_INTERVAL_LINEWIDTH, zorder=4, gid='interval')
     ax.scatter(slot, pooled, marker='D', color=color,
                edgecolors='k', s=_POOLED_MARKER_SIZE, zorder=5, gid='pooled')
+    if not annotate:
+        return
     ax.annotate(_format_pvalue(summary['p_value']), (slot, top),
                 xytext=(0, 2), textcoords='offset points', ha='center',
                 va='bottom', fontsize=TICKFONTSIZE - 2, gid='pvalue')
@@ -2630,7 +2636,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                             group_col='target_NM', group_order=None,
                             select=None, pvalues=None, column_col='event',
                             column_order=_sort_events,
-                            alpha=PERSESSION_SIGNIFICANCE_ALPHA):
+                            alpha=PERSESSION_SIGNIFICANCE_ALPHA, axes=None,
+                            annotate=True):
     """Pooled-violin grid: ``rows`` by ``column_col`` columns, one y-axis.
 
     Shared layout for the per-session figures that pool subjects into one
@@ -2683,6 +2690,13 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     alpha : float
         False-discovery-rate threshold; a pooled diamond keeps its color when
         its row's ``q_value < alpha``.
+    axes : np.ndarray of matplotlib.axes.Axes or None
+        ``(len(rows), n_columns)`` axes to draw into, for a figure that hosts
+        the grid among other panels. Their figure is returned without a
+        suptitle or shared y-label, which the host owns. ``None`` creates the
+        figure.
+    annotate : bool
+        Print each pooled estimate's p-value over its violin.
 
     Returns
     -------
@@ -2693,8 +2707,11 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     has_data = len(df) > 0
     columns = column_order(df[column_col].unique()) if has_data else []
     n_rows, n_cols = len(rows), max(len(columns), 1)
+    hosted = axes is not None
 
     if not has_data:
+        if hosted:
+            return axes[0, 0].figure
         fig, _ = plt.subplots(n_rows, n_cols, squeeze=False,
                               layout='constrained')
         if title:
@@ -2704,10 +2721,13 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
     if group_order is None:
         group_order = sorted(df[group_col].unique(),
                              key=lambda t: TARGETNM2POSITION.get(t, 999))
-    fig, axes = plt.subplots(
-        n_rows, n_cols, squeeze=False, sharex=True, sharey=True,
-        layout='constrained',
-        figsize=(1.2 * len(group_order) * n_cols + 1, 2.0 * n_rows + 1))
+    if hosted:
+        fig = axes[0, 0].figure
+    else:
+        fig, axes = plt.subplots(
+            n_rows, n_cols, squeeze=False, sharex=True, sharey=True,
+            layout='constrained',
+            figsize=(1.2 * len(group_order) * n_cols + 1, 2.0 * n_rows + 1))
 
     for c, column in enumerate(columns):
         df_column = df[df[column_col] == column]
@@ -2738,7 +2758,7 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                         summary.iloc[0],
                         _qvalue_color(base_color, summary['q_value'].iloc[0],
                                       alpha),
-                        base_color)
+                        base_color, annotate=annotate)
             ax.axhline(0, ls='--', color='gray', lw=0.5)
             if r == 0:
                 ax.set_title(column)
@@ -2750,11 +2770,13 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         axes[-1, c].set_xticks(range(len(group_order)))
         axes[-1, c].set_xticklabels(group_order, rotation=30, ha='right',
                                     fontsize=TICKFONTSIZE)
-    if pvalues is not None:
+    if pvalues is not None and annotate:
         # Headroom for the p-value over the tallest violin; the y-axis is
         # shared, so one panel sets it for all.
         low, high = axes[0, 0].get_ylim()
         axes[0, 0].set_ylim(low, high + _PVALUE_HEADROOM * (high - low))
+    if hosted:
+        return fig
     fig.supylabel(supylabel)
     if title:
         fig.suptitle(title, fontsize=LABELFONTSIZE)

@@ -1460,6 +1460,43 @@ class TestPlotOlsDroponeTargetViolin:
         plt.close(fig)
 
 
+class TestPersessionTargetGridAxes:
+    """``_persession_target_grid`` drawn into caller-supplied axes, as a
+    composite figure hosts it: populations side by side, one row per label."""
+
+    _df = TestPlotOlsDroponeTargetViolin._df
+    _table = TestPlotOlsDroponeTargetViolin._table
+    _marks = staticmethod(TestPlotOlsDroponeTargetViolin._marks)
+
+    def _grid(self, terms, axes, **kwargs):
+        from iblnm.vis import _persession_target_grid
+        return _persession_target_grid(
+            self._df(terms), None,
+            [(term, 'delta_r2_above_null', term) for term in terms],
+            'ΔR²', group_col='target_NM', pvalues=self._table(terms),
+            axes=axes, **kwargs)
+
+    def test_draws_into_the_given_axes(self):
+        """The given axes' figure is returned and holds the pooled marks; no
+        figure-level labels are set on the host figure."""
+        host, axes = plt.subplots(1, 1, squeeze=False)
+        fig = self._grid(['contrast'], axes)
+        assert fig is host
+        assert len(self._marks(axes[0, 0], 'pooled')) == 1
+        assert fig._suptitle is None
+        assert fig.get_supylabel() == ''
+        plt.close(host)
+
+    def test_annotate_false_draws_marks_without_pvalue_text(self):
+        host, axes = plt.subplots(1, 1, squeeze=False)
+        self._grid(['contrast'], axes, annotate=False)
+        ax = axes[0, 0]
+        assert len(self._marks(ax, 'pooled')) == 1
+        assert len(self._marks(ax, 'interval')) == 1
+        assert [t for t in ax.texts if t.get_gid() == 'pvalue'] == []
+        plt.close(host)
+
+
 # =============================================================================
 # plot_within_target_similarity Tests
 # =============================================================================
