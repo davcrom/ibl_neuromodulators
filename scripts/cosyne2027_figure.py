@@ -74,7 +74,7 @@ GRID_COLUMNS = [
      'reaction time'),
     ('B', 'outcome', 'accuracy', ['baseline'], 'accuracy'),
 ]
-GRID_WIDTHS = [1.3, 3, 1, 2, 1]  # brain column, then one per predictor
+GRID_WIDTHS = [1.6, 3, 1, 2, 1]  # brain column, then one per predictor
 PREDICTOR_LABELS = {'contrast': 'contrast', 'side': 'side',
                     'log_reaction_time': 'RT', 'reward': 'reward',
                     'baseline': 'baseline', 'stimulus_slope': 'slope'}
@@ -282,8 +282,11 @@ def layout() -> tuple[plt.Figure, dict]:
     one column per ``GRID_COLUMNS`` entry) and the DDM-HMM crops C, D, E
     stacked. Row 2: F, G (two populations), H, I.
     """
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 6.4), layout='constrained')
-    top, bottom = fig.subfigures(2, 1, height_ratios=[1.45, 1])
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.8), layout='constrained')
+    # Tight padding: constrained layout's defaults leave the population rows
+    # and the stacked crops far apart.
+    fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
+    top, bottom = fig.subfigures(2, 1, height_ratios=[1.3, 1])
     grid, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[1.5, 2.4, 2.1, 1.5])
     crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
@@ -310,17 +313,18 @@ def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1) -> None:
 
 
 def draw_brains(axes: np.ndarray, crops: dict, counts: pd.DataFrame) -> None:
-    """One brain per population row, labelled with its Cre line and its mice
-    and sessions in the population's color."""
+    """One brain per population row, labelled vertically on its left with its
+    Cre line and its mice and sessions in the population's color."""
     counts = counts.set_index('target_NM')
     for ax, target_nm in zip(axes, TARGETS):
         ax.imshow(crops[target_nm])
         ax.set_axis_off()
         row = counts.loc[target_nm]
-        ax.text(0.5, 0.0, f"{target_nm} · {CRE_LINES[target_nm]}\n"
-                f"{row['mice']} mice · {row['sessions']} sess.",
+        ax.text(0.0, 0.5, f"{target_nm}\n{CRE_LINES[target_nm]}\n"
+                f"{row['mice']} mice\n{row['sessions']} sess.",
                 color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
-                ha='center', va='top', transform=ax.transAxes)
+                rotation=90, ha='right', va='center', linespacing=1.0,
+                transform=ax.transAxes)
 
 
 def _shrink_marks(ax: plt.Axes) -> None:
