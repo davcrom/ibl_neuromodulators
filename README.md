@@ -1110,7 +1110,7 @@ figures in their own folder, as each response window's are:
 | File | Holds |
 |---|---|
 | `causal_models_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
-| `causal_target.csv` | one row per target x outcome x model x label over every outcome fitted so far; the statistics of `ols_models_target.csv`, keyed by those four columns |
+| `causal_target_{outcome}.csv` | one row per target x model x label, pooled from that outcome's fits alone; the statistics of `ols_models_target.csv`, keyed by those four columns |
 | `{outcome}/{target_NM}_{model}.svg` | the drop-one figure of one model, its labels along x |
 | `{outcome}/{target_NM}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
 For the logistic outcomes the `delta_r2`, `null_delta_r2` and
