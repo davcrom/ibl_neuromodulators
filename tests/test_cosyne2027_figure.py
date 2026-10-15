@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
+from matplotlib.transforms import Bbox
 
 import scripts.cosyne2027_figure as fig1
 from iblnm.data import PhotometrySession
@@ -70,13 +71,27 @@ def test_effect_rows_one_target_in_effect_order():
 
 
 def test_draw_formula_bolds_tested_terms_and_grays_covariates():
-    fig, ax = plt.subplots()
-    texts = fig1.draw_formula(ax, [('y ~ ', False), ('choice', True),
-                                   (' + side', False)])
+    fig, axes = plt.subplots(1, 3)
+    texts = fig1.draw_formula(axes, [('y ~ ', False), ('choice ', True),
+                                     ('+ side', False)])
     assert ''.join(t.get_text() for t in texts) == 'y ~ choice + side'
     styles = [(t.get_fontweight(), t.get_color()) for t in texts]
     assert styles[1] == ('bold', 'black')
     assert styles[0] == styles[2] == ('normal', 'gray')
+    plt.close(fig)
+
+
+def test_draw_formula_centers_the_line_over_the_row_of_axes():
+    fig, axes = plt.subplots(1, 3, figsize=(6, 2))
+    texts = fig1.draw_formula(axes, [('response ~ ', False), ('choice ', True),
+                                     ('+ C(contrast)*side', False)])
+    renderer = fig.canvas.get_renderer()
+    fig.canvas.draw()
+    line = Bbox.union([t.get_window_extent(renderer) for t in texts])
+    row = Bbox.union([ax.get_window_extent(renderer) for ax in axes])
+    assert (line.x0 + line.x1) / 2 == pytest.approx((row.x0 + row.x1) / 2,
+                                                    abs=1)
+    assert line.y0 > row.y1
     plt.close(fig)
 
 

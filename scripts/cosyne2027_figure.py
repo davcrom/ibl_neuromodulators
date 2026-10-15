@@ -25,6 +25,8 @@ import pandas as pd
 
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
+from matplotlib.text import Annotation
+from matplotlib.transforms import Bbox
 
 from iblnm.config import (
     DDM_HMM_K, PROJECT_ROOT, RESPONSES, RESPONSES_DIR, SESSIONS_FPATH,
@@ -107,16 +109,17 @@ PREDICTION_EFFECTS = [
 # Each panel's model (scripts/cosyne2027.py), as (text, tested) segments for
 # draw_formula: the scored terms bold, the covariates gray. Spaces trail a
 # segment, never lead one: a leading space takes no width when placed.
-_COVARIATES = '+ C(contrast)*side + C(block) + quiescence'
-ENCODING_FORMULA = [('stim. response ~ ', False), ('choice ', True),
+_COVARIATES = '+ C(contrast)*side + C(block) + ITI length'
+ENCODING_FORMULA = [('response ~ ', False), ('choice ', True),
                     ('+ ', False), ('feedback ', True), ('+ ', False),
-                    ('log(RT) ', True), (f'{_COVARIATES} + wheel speed', False)]
+                    ('log(RT) ', True),
+                    (f'{_COVARIATES} + movement vigor', False)]
 PREDICTION_FORMULA = [('{choice, feedback, log(RT)} ~ ', False),
-                      ('baseline ', True), (_COVARIATES, False)]
+                      ('baseline activity ', True), (_COVARIATES, False)]
 MIN_FOREST_SPAN = 0.02  # ΔR²
 FORMULA_PAD = 2  # points between A's and B's formula and their axes
 COSYNE2027_DIR = PROJECT_ROOT / 'results/cosyne2027'
-UNIQUE_VARIANCE_LABEL = 'Unique ΔR² above null'
+UNIQUE_VARIANCE_LABEL = 'ΔR² above null'
 
 # Engagement rank 1 (most engaged) to 3 (least), in the DDM-HMM figure's state
 # colors, so its key reads for the whole figure.
@@ -505,15 +508,21 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
                      linespacing=1.0, pad=7)  # clears the enlarged brain
 
 
-def draw_formula(ax: plt.Axes, segments: list[tuple[str, bool]]) -> list:
-    """Write a model formula just above ``ax``'s top-left corner, the tested
+def draw_formula(axes: Iterable[plt.Axes],
+                 segments: list[tuple[str, bool]]) -> list:
+    """Write a model formula centered just above a row of axes, the tested
     terms bold black and the rest gray.
 
     Each segment is placed at the right end of the one before it, so the
-    styles can differ within one line. Out of the layout, like the letters.
+    styles can differ within one line. The first is anchored to the row's
+    top center, read at draw time so it follows the layout, and offset left
+    by half the line's width, which depends on the fonts alone. Out of the
+    layout, like the letters.
 
     Parameters
     ----------
+    axes : iterable of matplotlib.axes.Axes
+        The row the formula spans.
     segments : list of (str, bool)
         The formula's pieces in order, each with whether it is tested.
 
@@ -522,16 +531,25 @@ def draw_formula(ax: plt.Axes, segments: list[tuple[str, bool]]) -> list:
     list of matplotlib.text.Annotation
         One per segment, in order.
     """
-    texts, anchor = [], {'xy': (0, 1), 'xycoords': 'axes fraction',
+    axes = list(axes)
+    fig = axes[0].figure
+
+    def row(renderer) -> Bbox:
+        return Bbox.union([ax.get_window_extent(renderer) for ax in axes])
+
+    texts, anchor = [], {'xy': (0.5, 1), 'xycoords': row,
                          'xytext': (0, FORMULA_PAD),
                          'textcoords': 'offset points'}
     for text, tested in segments:
-        texts.append(ax.annotate(
+        texts.append(fig.add_artist(Annotation(
             text, **anchor, va='bottom', fontsize=TICK_SIZE,
             fontweight='bold' if tested else 'normal',
             color='black' if tested else 'gray', annotation_clip=False,
-            in_layout=False))
+            in_layout=False)))
         anchor = {'xy': (1, 0), 'xycoords': texts[-1]}
+    renderer = fig.canvas.get_renderer()
+    width = sum(t.get_window_extent(renderer).width for t in texts)
+    texts[0].xyann = (-width / 2 * 72 / fig.dpi, FORMULA_PAD)
     return texts
 
 
@@ -750,9 +768,9 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         if c:
             for ax in strip[1:, c]:
                 ax.set_yticklabels([])
-    for ax, formula in zip(strip[1:, 0], (ENCODING_FORMULA,
-                                          PREDICTION_FORMULA)):
-        draw_formula(ax, formula)
+    for row, formula in zip(strip[1:], (ENCODING_FORMULA,
+                                        PREDICTION_FORMULA)):
+        draw_formula(row, formula)
     strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=LABEL_SIZE)
     for letter in 'CE':  # top-aligned: diagram and curves read as one panel
         panels[letter].set_anchor('N')
