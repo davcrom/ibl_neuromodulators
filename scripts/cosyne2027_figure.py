@@ -65,8 +65,8 @@ CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
 DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
 BRAIN_SCALE = 1.15  # fills the column pitch, leaving a few points between
 # Left column rows, top to bottom: spacer, brains, spacer, A, spacer, B,
-# spacer. A and B are 3 and 2 rows tall.
-STRIP_ROWS = [12, 26, 5, 31, 5, 21, 0.01]
+# spacer. A and B are 3 rows tall each.
+STRIP_ROWS = [12, 26, 5, 31, 5, 31, 0.01]
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -89,20 +89,22 @@ DDM_CROPS = {
     'E': ((0.0, 246.0, 209.0, 114.0), (_LETTER_BOX, (205.0, 0, 4.0, 95))),
 }
 
-# Forest-plot rows, (key column, key value, predictor, label), the main
-# effects the text discusses. A: task encoding, from the response models; B:
-# prediction of behavior, from the joint causal models.
+# Forest-plot rows, (key column, key value, predictor, label), from
+# scripts/cosyne2027.py's tables. The same three behaviors, in the same order,
+# in both panels. A: the stimulus response's unique variance from each
+# behavior; B: each behavior's unique variance from baseline activity.
 ENCODING_EFFECTS = [
-    ('event', 'stimOnTrigger_times', 'contrast', 'contrast\n@ stim.'),
-    ('event', 'stimOnTrigger_times', 'log_reaction_time', 'RT\n@ stim.'),
-    ('event', 'feedback_times', 'reward', 'reward\n@ fb.'),
+    ('event', 'stimOnTrigger_times', 'choice_side', 'choice\n@ stim.'),
+    ('event', 'stimOnTrigger_times', 'reward', 'feedback\n@ stim.'),
+    ('event', 'stimOnTrigger_times', 'log_response_time', 'RT\n@ stim.'),
 ]
 PREDICTION_EFFECTS = [
-    ('outcome', 'log_reaction_time', 'baseline', 'baseline\n→ RT'),
-    ('outcome', 'accuracy', 'baseline', 'baseline\n→ acc.'),
+    ('outcome', 'choice', 'baseline', 'baseline\n→ choice'),
+    ('outcome', 'accuracy', 'baseline', 'baseline\n→ feedback'),
+    ('outcome', 'log_response_time', 'baseline', 'baseline\n→ RT'),
 ]
 MIN_FOREST_SPAN = 0.02  # ΔR²
-CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
+COSYNE2027_DIR = PROJECT_ROOT / 'results/cosyne2027'
 UNIQUE_VARIANCE_LABEL = 'Unique ΔR² above null'
 
 # Engagement rank 1 (most engaged) to 3 (least), in the DDM-HMM figure's state
@@ -627,20 +629,6 @@ def analysis_group(one) -> PhotometrySessionGroup:
     return group
 
 
-def response_table() -> pd.DataFrame:
-    """Stimulus and feedback per-target OLS tables, concatenated."""
-    return pd.concat([pd.read_csv(RESPONSES_DIR / window / 'ols_models_target.csv')
-                      for window in ('stimulus', 'feedback')])
-
-
-def causal_table() -> pd.DataFrame:
-    """Joint-model per-target tables for panel B's outcomes."""
-    outcomes = dict.fromkeys(value for _, value, *_ in PREDICTION_EFFECTS)
-    table = pd.concat([pd.read_csv(CAUSAL_DIR / f'causal_target_{o}.csv')
-                       for o in outcomes])
-    return table[table['model'] == 'joint']
-
-
 def state_traces(group: PhotometrySessionGroup,
                  ranks: pd.DataFrame) -> pd.DataFrame:
     """Stimulus-locked traces of ``TRACE_TARGETS`` in each mouse's most and
@@ -710,7 +698,8 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     slots = vector_slots(panels, export_vectors())
     strip = panels['strip']
     label_brains(strip[0], store['counts'])
-    tables = (response_table(), causal_table())
+    tables = tuple(pd.read_csv(COSYNE2027_DIR / f'{stem}_target.csv')
+                   for stem in ('response', 'baseline'))
     for c, target_nm in enumerate(TARGETS):
         draw_forest_column(strip[1:, c], target_nm, tables)
         if c:

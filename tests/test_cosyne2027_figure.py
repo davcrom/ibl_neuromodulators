@@ -69,6 +69,31 @@ def test_effect_rows_one_target_in_effect_order():
     assert rows['delta_r2_above_null'].tolist() == [3, 0, 1]
 
 
+def test_panels_a_and_b_read_the_same_behaviors_in_the_same_order():
+    # The cosyne2027 tables as written: A keyed on the stimulus event and the
+    # behavioral predictor, B on the behavioral outcome and the baseline. Each
+    # cell's value is its behavior's position in choice, feedback, RT.
+    order = {'choice': 0, 'feedback': 1, 'rt': 2}
+    response = pd.DataFrame([
+        {'target_NM': 'VTA-DA', 'event': event, 'predictor': predictor,
+         'delta_r2_above_null': order[behavior]}
+        for event in ('stimOnTrigger_times', 'feedback_times')
+        for predictor, behavior in [('log_response_time', 'rt'),
+                                    ('reward', 'feedback'),
+                                    ('choice_side', 'choice')]])
+    baseline = pd.DataFrame([
+        {'target_NM': 'VTA-DA', 'outcome': outcome, 'predictor': 'baseline',
+         'delta_r2_above_null': order[behavior]}
+        for outcome, behavior in [('log_response_time', 'rt'),
+                                  ('accuracy', 'feedback'),
+                                  ('choice', 'choice')]])
+    a = fig1.effect_rows(response, 'VTA-DA', fig1.ENCODING_EFFECTS)
+    b = fig1.effect_rows(baseline, 'VTA-DA', fig1.PREDICTION_EFFECTS)
+    assert a['event'].eq('stimOnTrigger_times').all()
+    assert a['delta_r2_above_null'].tolist() == [0, 1, 2]
+    assert b['delta_r2_above_null'].tolist() == [0, 1, 2]
+
+
 # =========================================================================
 # state_rho_matrix
 # =========================================================================
