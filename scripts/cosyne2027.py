@@ -132,6 +132,35 @@ def _pool_main_terms(fits: pd.DataFrame, **cell_keys) -> pd.DataFrame:
         group_cols=('target_NM',))
 
 
+def full_model_r2(fits: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    """Summarize the full model's fit over recordings, for the text.
+
+    Every label of a recording is scored against the one full formula, so its
+    ``r2_reference`` repeats once per label and is read once per recording:
+    R² for OLS, McFadden pseudo-R² for the logistic outcomes.
+
+    Parameters
+    ----------
+    fits : pandas.DataFrame
+        Per-recording fits carrying ``eid``, ``brain_region``, ``keys`` and
+        ``r2_reference``.
+    keys : list of str
+        ``target_NM`` first, then any further cell key (``outcome``).
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``keys``, ``median``, ``q25``, ``q75``, ``n_recordings``: one row per
+        cell, plus rows with ``target_NM == 'all'`` pooling every target.
+    """
+    recordings = fits.drop_duplicates(['eid', 'brain_region', *keys])
+    cells = pd.concat([recordings, recordings.assign(target_NM='all')])
+    return (cells.groupby(keys, sort=False)['r2_reference']
+            .agg(median='median', q25=lambda r2: r2.quantile(0.25),
+                 q75=lambda r2: r2.quantile(0.75), n_recordings='size')
+            .reset_index())
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -226,15 +255,21 @@ def main(argv: list[str] | None = None) -> None:
     if args.analysis == 'response':
         fpaths, target_table, stem = ([fpath], response_target_table,
                                       'response')
+        r2_keys = ['target_NM']
     else:
         fpaths = [fits_path(outcome) for outcome in BASELINE_OUTCOMES
                   if fits_path(outcome).exists()]
         target_table, stem = baseline_target_table, 'baseline'
-    table = target_table(group.filter_to_recordings(
+        r2_keys = ['target_NM', 'outcome']
+    fits = group.filter_to_recordings(
         pd.concat([pd.read_parquet(path) for path in fpaths],
-                  ignore_index=True)))
+                  ignore_index=True))
+    table = target_table(fits)
     table.to_csv(COSYNE2027_RESULTS_DIR / f'{stem}_target.csv', index=False)
     print(table.to_string(index=False))
+    r2 = full_model_r2(fits, r2_keys)
+    r2.to_csv(COSYNE2027_RESULTS_DIR / f'{stem}_r2.csv', index=False)
+    print(r2.to_string(index=False))
 
 
 if __name__ == '__main__':

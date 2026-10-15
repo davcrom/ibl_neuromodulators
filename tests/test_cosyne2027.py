@@ -118,6 +118,37 @@ def test_baseline_target_table_fdr_within_target_across_outcomes():
             multipletests(rows['p_value'], method='fdr_bh')[1])
 
 
+def test_full_model_r2_one_value_per_recording_summarized_per_target():
+    # Two targets x two outcomes; each recording repeats its reference R²
+    # once per label, which must not weight it more. VTA-DA's choice
+    # recordings hold 0.1, 0.2, 0.3, 0.4; every other cell's hold 0.5.
+    rows = []
+    for target_nm in ('VTA-DA', 'DR-5HT'):
+        for outcome in ('choice', 'accuracy'):
+            for i in range(4):
+                r2 = (0.1 * (i + 1) if (target_nm, outcome) == ('VTA-DA',
+                                                                 'choice')
+                      else 0.5)
+                rows += [{'eid': f'e{i}', 'brain_region': target_nm,
+                          'target_NM': target_nm, 'outcome': outcome,
+                          'predictor': label, 'r2_reference': r2}
+                         for label in ('a', 'b')]
+
+    table = cosyne.full_model_r2(pd.DataFrame(rows),
+                                 ['target_NM', 'outcome']).set_index(
+        ['target_NM', 'outcome'])
+
+    assert table.loc[('VTA-DA', 'choice'), 'n_recordings'] == 4
+    assert table.loc[('VTA-DA', 'choice'), 'median'] == pytest.approx(0.25)
+    assert table.loc[('VTA-DA', 'choice'), ['q25', 'q75']].tolist() == \
+        pytest.approx([0.175, 0.325])
+    # The `all` rows pool both targets' recordings, per outcome.
+    assert table.loc[('all', 'choice'), 'n_recordings'] == 8
+    assert table.loc[('all', 'choice'), 'median'] == pytest.approx(0.45)
+    assert table.loc[('all', 'accuracy'), 'median'] == pytest.approx(0.5)
+    assert len(table) == 6
+
+
 def test_parse_args_reads_analysis_and_reprocess():
     args = cosyne.parse_args(['response', '--reprocess'])
     assert (args.analysis, args.reprocess) == ('response', True)
