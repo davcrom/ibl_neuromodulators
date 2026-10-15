@@ -65,8 +65,9 @@ CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
 DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
 BRAIN_SCALE = 1.15  # fills the column pitch, leaving a few points between
 # Left column rows, top to bottom: spacer, brains, spacer, A, spacer, B,
-# spacer. A and B are 3 rows tall each.
-STRIP_ROWS = [12, 26, 5, 31, 5, 31, 0.01]
+# spacer. A and B are 3 rows tall each; the spacers above them hold their
+# formulas.
+STRIP_ROWS = [0.7, 26, 18.65, 31, 14.65, 31, 0.01]
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -94,16 +95,26 @@ DDM_CROPS = {
 # in both panels. A: the stimulus response's unique variance from each
 # behavior; B: each behavior's unique variance from baseline activity.
 ENCODING_EFFECTS = [
-    ('event', 'stimOnTrigger_times', 'choice_side', 'choice\n@ stim.'),
-    ('event', 'stimOnTrigger_times', 'reward', 'feedback\n@ stim.'),
-    ('event', 'stimOnTrigger_times', 'log_response_time', 'RT\n@ stim.'),
+    ('event', 'stimOnTrigger_times', 'choice_side', 'choice'),
+    ('event', 'stimOnTrigger_times', 'reward', 'feedback'),
+    ('event', 'stimOnTrigger_times', 'log_response_time', 'RT'),
 ]
 PREDICTION_EFFECTS = [
-    ('outcome', 'choice', 'baseline', 'baseline\n→ choice'),
-    ('outcome', 'accuracy', 'baseline', 'baseline\n→ feedback'),
-    ('outcome', 'log_response_time', 'baseline', 'baseline\n→ RT'),
+    ('outcome', 'choice', 'baseline', 'choice'),
+    ('outcome', 'accuracy', 'baseline', 'feedback'),
+    ('outcome', 'log_response_time', 'baseline', 'RT'),
 ]
+# Each panel's model (scripts/cosyne2027.py), as (text, tested) segments for
+# draw_formula: the scored terms bold, the covariates gray. Spaces trail a
+# segment, never lead one: a leading space takes no width when placed.
+_COVARIATES = '+ C(contrast)*side + C(block) + quiescence'
+ENCODING_FORMULA = [('stim. response ~ ', False), ('choice ', True),
+                    ('+ ', False), ('feedback ', True), ('+ ', False),
+                    ('log(RT) ', True), (f'{_COVARIATES} + wheel speed', False)]
+PREDICTION_FORMULA = [('{choice, feedback, log(RT)} ~ ', False),
+                      ('baseline ', True), (_COVARIATES, False)]
 MIN_FOREST_SPAN = 0.02  # ΔR²
+FORMULA_PAD = 2  # points between A's and B's formula and their axes
 COSYNE2027_DIR = PROJECT_ROOT / 'results/cosyne2027'
 UNIQUE_VARIANCE_LABEL = 'Unique ΔR² above null'
 
@@ -494,6 +505,36 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
                      linespacing=1.0, pad=7)  # clears the enlarged brain
 
 
+def draw_formula(ax: plt.Axes, segments: list[tuple[str, bool]]) -> list:
+    """Write a model formula just above ``ax``'s top-left corner, the tested
+    terms bold black and the rest gray.
+
+    Each segment is placed at the right end of the one before it, so the
+    styles can differ within one line. Out of the layout, like the letters.
+
+    Parameters
+    ----------
+    segments : list of (str, bool)
+        The formula's pieces in order, each with whether it is tested.
+
+    Returns
+    -------
+    list of matplotlib.text.Annotation
+        One per segment, in order.
+    """
+    texts, anchor = [], {'xy': (0, 1), 'xycoords': 'axes fraction',
+                         'xytext': (0, FORMULA_PAD),
+                         'textcoords': 'offset points'}
+    for text, tested in segments:
+        texts.append(ax.annotate(
+            text, **anchor, va='bottom', fontsize=TICK_SIZE,
+            fontweight='bold' if tested else 'normal',
+            color='black' if tested else 'gray', annotation_clip=False,
+            in_layout=False))
+        anchor = {'xy': (1, 0), 'xycoords': texts[-1]}
+    return texts
+
+
 def draw_forest_column(axes: np.ndarray, target_nm: str,
                        tables: tuple[pd.DataFrame, pd.DataFrame]) -> None:
     """One population's A (encoding) and B (prediction) forest plots, each on
@@ -530,8 +571,10 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     points = ax.scatter(states['k'], states['abs_bias'], c=states['PC1'], s=6,
                         cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
                         alpha=0.6, linewidths=0)
-    ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=20)
-    ax.set_title('PC1: disengagement')
+    # Inset, so the bar spans the square axes exactly and stays below the
+    # title; a layout colorbar spans the axes' unshrunk slot.
+    ax.figure.colorbar(points, cax=ax.inset_axes([1.06, 0, 0.04, 1]))
+    ax.set_title('PC1: disengagement', pad=2)
     ax.set_box_aspect(1)
     ax.set_xlabel('drift gain (k)', labelpad=1)
     ax.set_ylabel('bias (|a₀ − ½|)', labelpad=1)
@@ -586,7 +629,7 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
         dict.fromkeys(cell['recording'], 'o'),
         rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
     ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
-    ax.set_xlabel('PC1')
+    ax.set_xlabel('PC1: disengagement')
     ax.set_ylabel('Contrast encoding (SD)')
     ax.set_title('VTA-DA', color=TARGETNM_COLORS['VTA-DA'])
 
@@ -707,6 +750,9 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         if c:
             for ax in strip[1:, c]:
                 ax.set_yticklabels([])
+    for ax, formula in zip(strip[1:, 0], (ENCODING_FORMULA,
+                                          PREDICTION_FORMULA)):
+        draw_formula(ax, formula)
     strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=LABEL_SIZE)
     for letter in 'CE':  # top-aligned: diagram and curves read as one panel
         panels[letter].set_anchor('N')

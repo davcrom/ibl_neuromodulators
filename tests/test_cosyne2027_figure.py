@@ -69,6 +69,17 @@ def test_effect_rows_one_target_in_effect_order():
     assert rows['delta_r2_above_null'].tolist() == [3, 0, 1]
 
 
+def test_draw_formula_bolds_tested_terms_and_grays_covariates():
+    fig, ax = plt.subplots()
+    texts = fig1.draw_formula(ax, [('y ~ ', False), ('choice', True),
+                                   (' + side', False)])
+    assert ''.join(t.get_text() for t in texts) == 'y ~ choice + side'
+    styles = [(t.get_fontweight(), t.get_color()) for t in texts]
+    assert styles[1] == ('bold', 'black')
+    assert styles[0] == styles[2] == ('normal', 'gray')
+    plt.close(fig)
+
+
 def test_panels_a_and_b_read_the_same_behaviors_in_the_same_order():
     # The cosyne2027 tables as written: A keyed on the stimulus event and the
     # behavioral predictor, B on the behavioral outcome and the baseline. Each
