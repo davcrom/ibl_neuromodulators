@@ -119,6 +119,22 @@ class TestFitSession:
         joint = rows[rows['model'] == 'joint']
         assert (joint['n_trials'] == expected).all()
 
+    def test_fits_only_the_models_and_labels_a_passed_table_names(self):
+        from scripts.baseline import fit_session
+        donors = _donor_pool(_causal_session('donor-eid', 'mouse2', seed=1,
+                                             n_trials=300))
+        dropped_terms = {'baseline': {'baseline': (
+            '{response} ~ C(contrast) + side + C(block_side) + quiescence'
+            ' + baseline', ['baseline'])}}
+
+        rows = fit_session(_causal_session(), 'choice', donors,
+                           dropped_terms=dropped_terms)
+
+        assert set(rows['model']) == {'baseline'}
+        assert set(rows['predictor']) == {'baseline'}
+        assert set(rows['brain_region']) == {'VTA-r', 'DR-l'}
+        assert (rows['n_donors'] == 1).all()
+
 
 def _causal_fits(seed=0):
     """A per-recording causal table: two targets, two outcomes, the four

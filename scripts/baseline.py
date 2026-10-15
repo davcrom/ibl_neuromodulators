@@ -241,7 +241,8 @@ def prepare_donor(ps) -> dict[str, list[DonorFrame]]:
     return donors
 
 
-def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
+def fit_session(ps, outcome: str, donors: dict,
+                dropped_terms: dict | None = None) -> pd.DataFrame:
     """Second pass: fit one session's causal models of one outcome.
 
     Per recording, the activity predictors and the outcome go onto the trials
@@ -262,6 +263,10 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
     donors : dict
         Model -> that model's donor pool, keyed by (eid, region)
         (:func:`prepare_donor`). A model absent from it is fitted unscored.
+    dropped_terms : dict, optional
+        Model -> that model's drop-one table, the models to fit. Each key
+        must be a ``CAUSAL_TRIAL_CRITERIA`` model, which sets its trials.
+        Defaults to ``CAUSAL_DROPPED_TERMS`` for the outcome's family.
 
     Returns
     -------
@@ -269,6 +274,8 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
         ``CAUSAL_MODEL_COLUMNS``, one row per recording x model x label.
     """
     dependent, engine, family = CAUSAL_OUTCOMES[outcome]
+    if dropped_terms is None:
+        dropped_terms = CAUSAL_DROPPED_TERMS[family]
     activity = measure_activity(ps)
     targets = dict(zip(ps.brain_region, ps.target_NM))
     rng = np.random.default_rng(PERSESSION_PVAL_SEED)
@@ -284,7 +291,7 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
         column = response_column(region, dependent)
         ps.add_trial_columns(outcome_values(ps, region, dependent)
                              .rename(column))
-        for model, dropped_terms in CAUSAL_DROPPED_TERMS[family].items():
+        for model, table in dropped_terms.items():
             criteria = CAUSAL_TRIAL_CRITERIA[model]
             ps.filter_trials(**{**criteria,
                                 'complete': [*criteria['complete'], column]})
@@ -292,7 +299,7 @@ def fit_session(ps, outcome: str, donors: dict) -> pd.DataFrame:
                 continue
             fits.append(ps.fit_region_responses(
                 region, column, {'outcome': outcome, 'model': model},
-                dropped_terms, pools.get(model, {}), engine=ENGINES[engine],
+                table, pools.get(model, {}), engine=ENGINES[engine],
                 swapped=ACTIVITY_COLUMNS, columns=CAUSAL_MODEL_COLUMNS,
                 donor_scope='same_target', rng=rng))
     return pd.concat(fits, ignore_index=True) if fits else pd.DataFrame(
