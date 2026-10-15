@@ -1479,75 +1479,62 @@ class TestPlotOlsDroponeTargetViolin:
         plt.close(fig)
 
 
-class TestPersessionTargetGridAxes:
-    """``_persession_target_grid`` drawn into caller-supplied axes, as a
-    composite figure hosts it: populations side by side, one row per label."""
+def test_violin_drawn_from_finite_recordings_when_some_are_nan():
+    """A recording the swap test could not score (NaN) is left out of its
+    violin rather than blanking it."""
+    from matplotlib.collections import PolyCollection
+    from iblnm.vis import plot_unique_contribution
+    terms = ['contrast']
+    df = TestPlotOlsDroponeTargetViolin._df(terms)
+    df.loc[df.index[0], 'delta_r2_above_null'] = np.nan
+    fig = plot_unique_contribution(
+        df, 'VTA-DA', terms, TestPlotOlsDroponeTargetViolin._table(terms))
+    [body] = [c for c in fig.axes[0].collections
+              if isinstance(c, PolyCollection)]
+    assert np.all(np.isfinite(body.get_paths()[0].vertices))
+    plt.close(fig)
 
-    _df = TestPlotOlsDroponeTargetViolin._df
-    _table = TestPlotOlsDroponeTargetViolin._table
-    _marks = staticmethod(TestPlotOlsDroponeTargetViolin._marks)
 
-    def _grid(self, terms, axes, **kwargs):
-        from iblnm.vis import _persession_target_grid
-        return _persession_target_grid(
-            self._df(terms), None,
-            [(term, 'delta_r2_above_null', term) for term in terms],
-            'ΔR²', group_col='target_NM', pvalues=self._table(terms),
-            axes=axes, **kwargs)
+class TestDrawForest:
+    """``draw_forest``: one row per estimate, top to bottom, its point at the
+    pooled value over its interval."""
 
-    def test_draws_into_the_given_axes(self):
-        """The given axes' figure is returned and holds the pooled marks; no
-        figure-level labels are set on the host figure."""
-        host, axes = plt.subplots(1, 1, squeeze=False)
-        fig = self._grid(['contrast'], axes)
-        assert fig is host
-        assert len(self._marks(axes[0, 0], 'pooled')) == 1
-        assert fig._suptitle is None
-        assert fig.get_supylabel() == ''
-        plt.close(host)
+    _TABLE = pd.DataFrame({
+        'delta_r2_above_null': [0.02, 0.10, -0.001],
+        'delta_r2_above_null_low': [0.01, 0.05, -0.004],
+        'delta_r2_above_null_high': [0.03, 0.15, 0.002],
+        'q_value': [0.01, 0.001, 0.6]})
 
-    def test_box_spread_whiskers_at_5th_and_95th_percentiles(self):
-        """``spread=_target_box``: a box per slot over the recordings, its
-        whiskers at the most extreme recordings inside their 5th–95th
-        percentile range, no outlier points."""
-        from iblnm.vis import _target_box
-        host, axes = plt.subplots(1, 1, squeeze=False)
-        df = self._df(['contrast'])
-        self._grid(['contrast'], axes, spread=_target_box)
-        vta = df.loc[df['target_NM'] == 'VTA-DA', 'delta_r2_above_null']
-        whisker_ends = sorted(
-            line.get_ydata()[1] for line in axes[0, 0].lines
-            if line.get_gid() == 'whisker')
-        low, high = np.percentile(vta, [5, 95])
-        assert whisker_ends[:2] == pytest.approx(
-            [vta[vta >= low].min(), vta[vta <= high].max()])
-        assert not [line for line in axes[0, 0].lines
-                    if line.get_gid() == 'flier' and len(line.get_xdata())]
-        plt.close(host)
+    def _draw(self):
+        from iblnm.vis import draw_forest
+        fig, ax = plt.subplots()
+        draw_forest(ax, self._TABLE, ['a', 'b', 'c'], color='red')
+        return fig, ax
 
-    def test_spread_drawn_from_finite_recordings_when_some_are_nan(self):
-        """A recording the swap test could not score (NaN) is left out of the
-        box rather than blanking it."""
-        from iblnm.vis import _persession_target_grid, _target_box
-        df = self._df(['contrast'])
-        df.loc[df.index[0], 'delta_r2_above_null'] = np.nan
-        host, axes = plt.subplots(1, 1, squeeze=False)
-        _persession_target_grid(
-            df, None, [('contrast', 'delta_r2_above_null', 'contrast')], '',
-            group_col='target_NM', axes=axes, spread=_target_box)
-        medians = [line.get_ydata()[0] for line in axes[0, 0].lines
-                   if line.get_gid() == 'median']
-        assert len(medians) == 2 and np.all(np.isfinite(medians))
-        plt.close(host)
+    def test_rows_top_to_bottom_at_pooled_value_over_interval(self):
+        fig, ax = self._draw()
+        points = np.asarray(next(c for c in ax.collections
+                                 if c.get_gid() == 'pooled').get_offsets())
+        assert points[:, 0] == pytest.approx([0.02, 0.10, -0.001])
+        # First row on top.
+        assert points[0, 1] > points[1, 1] > points[2, 1]
+        segments = next(c for c in ax.collections
+                        if c.get_gid() == 'interval').get_segments()
+        assert [sorted(s[:, 0]) for s in segments] == [
+            pytest.approx([0.01, 0.03]), pytest.approx([0.05, 0.15]),
+            pytest.approx([-0.004, 0.002])]
+        assert [t.get_text() for t in ax.get_yticklabels()] == ['a', 'b', 'c']
+        plt.close(fig)
 
-    def test_annotate_false_draws_marks_without_pvalue_text(self):
-        host, axes = plt.subplots(1, 1, squeeze=False)
-        self._grid(['contrast'], axes, annotate=False)
-        ax = axes[0, 0]
-        assert len(self._marks(ax, 'pooled')) == 1
-        assert len(self._marks(ax, 'interval')) == 1
-        assert [t for t in ax.texts if t.get_gid() == 'pvalue'] == []
-        plt.close(host)
+    def test_significant_rows_filled_in_color_others_hollow_gray(self):
+        fig, ax = self._draw()
+        points = next(c for c in ax.collections if c.get_gid() == 'pooled')
+        faces = points.get_facecolors()
+        assert faces[0][:3] == pytest.approx(colors.to_rgb('red'))
+        assert faces[2][3] == 0  # hollow
+        assert points.get_edgecolors()[2][:3] == pytest.approx(
+            colors.to_rgb('gray'))
+        plt.close(fig)
 
 
 # =============================================================================
