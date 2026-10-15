@@ -531,13 +531,13 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     points = ax.scatter(states['k'], states['abs_bias'], c=states['PC1'], s=6,
                         cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
                         zorder=2)
-    colorbar = ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
-    colorbar.ax.set_title('PC1')
+    ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
+    ax.set_title('PC1')
     ax.set_box_aspect(1)
     ax.set_xlabel('drift gain (k)', labelpad=1)
     ax.set_ylabel('bias (|a₀ − ½|)', labelpad=1)
     ax.tick_params(pad=1.5)
-    ax.set_anchor('W')  # toward D, no gap
+    ax.set_anchor('SW')  # toward D, no gap, and down
 
 
 def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
@@ -733,22 +733,30 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     draw_state_traces(panels['H'], store['traces'])
     draw_contrast_coding(panels['I'][0, 0], values, ranks)
     edge_letters(fig, [('A', strip[1, 0]), ('B', strip[2, 0]),
-                       ('E', panels['F'][0, 0]), ('F', panels['G'][0, 0]),
-                       ('G', panels['H'][0, 0]), ('H', panels['I'][0, 0])])
+                       ('E', panels['F'][0, 0], panels['D']),
+                       ('F', panels['G'][0, 0]), ('G', panels['H'][0, 0]),
+                       ('H', panels['I'][0, 0])])
     return fig, slots
 
 
-def edge_letters(fig: plt.Figure, items: list[tuple[str, plt.Axes]]) -> None:
+def edge_letters(fig: plt.Figure, items: list[tuple]) -> None:
     """Letter each axes at its decorations' top-left corner (tick and axis
     labels, title included), without taking layout space — so a panel
-    extends no further left than its labels and no label runs into it."""
+    extends no further left than its labels and no label runs into it.
+
+    An item ``(letter, ax, level_ax)`` instead hangs the letter from
+    ``level_ax``'s top, level with a neighbour lettered inside its corner.
+    """
     fig.canvas.draw()  # lays the figure out, fixing the positions read here
-    for letter, ax in items:
+    for letter, ax, *level in items:
         bbox = ax.get_tightbbox()
         x = bbox.x0 / fig.bbox.width
-        y = max(bbox.y1, ax.get_window_extent().y1) / fig.bbox.height
-        fig.text(x, y, letter, fontweight='bold', fontsize=LETTER_SIZE,
-                 ha='left', va='bottom', in_layout=False)
+        if level:
+            y, va = level[0].get_window_extent().y1, 'top'
+        else:
+            y, va = max(bbox.y1, ax.get_window_extent().y1), 'bottom'
+        fig.text(x, y / fig.bbox.height, letter, fontweight='bold',
+                 fontsize=LETTER_SIZE, ha='left', va=va, in_layout=False)
 
 
 def save(fig: plt.Figure, slots: list[tuple], stem) -> None:
