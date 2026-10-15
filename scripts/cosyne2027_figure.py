@@ -33,7 +33,7 @@ from iblnm.config import (
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    _persession_target_grid, _target_box, draw_state_encoding_panel,
+    draw_forest, draw_state_encoding_panel,
 )
 from scripts.ddm_hmm_overview import behavioral_frame, load_session_states
 from scripts.responses import (
@@ -74,21 +74,20 @@ DDM_CROPS = {
     'E': ((0.0, 246.0, 273.6, 114.0), (11, 12)),    # its E: accuracy, RT by state
 }
 
-# Population grid columns: (panel, column, value, predictors, title). Panel A
-# reads the response models, B the joint causal models; main effects the text
-# discusses.
-GRID_COLUMNS = [
-    ('A', 'event', 'stimOnTrigger_times',
-     ['contrast', 'side', 'log_reaction_time'], 'stimulus'),
-    ('A', 'event', 'feedback_times', ['reward'], 'feedback'),
-    ('B', 'outcome', 'log_reaction_time', ['baseline', 'stimulus_slope'],
-     'reaction time'),
-    ('B', 'outcome', 'accuracy', ['baseline'], 'accuracy'),
+# Forest-plot rows, (key column, key value, predictor, label), the main
+# effects the text discusses. A: task encoding, from the response models; B:
+# prediction of behavior, from the joint causal models.
+ENCODING_EFFECTS = [
+    ('event', 'stimOnTrigger_times', 'contrast', 'contrast @ stim.'),
+    ('event', 'stimOnTrigger_times', 'side', 'side @ stim.'),
+    ('event', 'stimOnTrigger_times', 'log_reaction_time', 'RT @ stim.'),
+    ('event', 'feedback_times', 'reward', 'reward @ fb.'),
 ]
-GRID_WIDTHS = [1.6, 3, 1, 2, 1]  # brain column, then one per predictor
-PREDICTOR_LABELS = {'contrast': 'contrast', 'side': 'side',
-                    'log_reaction_time': 'RT', 'reward': 'reward',
-                    'baseline': 'baseline', 'stimulus_slope': 'slope'}
+PREDICTION_EFFECTS = [
+    ('outcome', 'log_reaction_time', 'baseline', 'baseline → RT'),
+    ('outcome', 'log_reaction_time', 'stimulus_slope', 'slope → RT'),
+    ('outcome', 'accuracy', 'baseline', 'baseline → acc.'),
+]
 CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
 UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
 
@@ -307,24 +306,22 @@ def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
             .reset_index())
 
 
-def coefficient_signs(fits: pd.DataFrame) -> pd.DataFrame:
-    """Direction of each causal effect: the sign of the median per-recording
-    coefficient in the ``joint`` model.
+def effect_rows(table: pd.DataFrame, target_nm: str,
+                effects: list[tuple]) -> pd.DataFrame:
+    """One target's per-target table rows, one per effect, in effect order.
 
-    Unique variance is unsigned, so panel C marks direction separately: "+"
-    where more activity predicts a larger outcome (slower reaction, more
-    correct), "−" otherwise.
-
-    Returns
-    -------
-    pandas.DataFrame
-        ``target_NM``, ``outcome``, ``predictor``, ``sign``.
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        Per-target pooled table, keyed on ``target_NM``, ``predictor`` and
+        each effect's key column.
+    effects : list of tuple
+        ``(key column, key value, predictor, label)``.
     """
-    medians = (fits[fits['model'] == 'joint']
-               .groupby(['target_NM', 'outcome', 'predictor'])['coef']
-               .median().reset_index())
-    return medians.assign(sign=np.where(medians['coef'] > 0, '+', '−'))[
-        ['target_NM', 'outcome', 'predictor', 'sign']]
+    target = table[table['target_NM'] == target_nm]
+    return pd.concat([
+        target[(target[column] == value) & (target['predictor'] == predictor)]
+        for column, value, predictor, _ in effects], ignore_index=True)
 
 
 # =========================================================================
@@ -371,7 +368,7 @@ def vector_slots(panels: dict, vectors: dict[str, str]) -> list[tuple]:
         :func:`place_vectors` once the figure is laid out.
     """
     slots = []
-    for ax, target_nm in zip(panels['grid'][:, 0], TARGETS):
+    for ax, target_nm in zip(panels['strip'][0], TARGETS):
         slots.append((ax, Placement(vectors[target_nm], (), prefix=target_nm)))
     for letter, (region, letter_box) in DDM_CROPS.items():
         slots.append((panels[letter], Placement(
@@ -395,26 +392,27 @@ def place_vectors(svg: str, slots: list[tuple]) -> str:
 def layout() -> tuple[plt.Figure, dict]:
     """The figure and every panel's axes.
 
-    Row 1: the population grid (``'grid'``: five population rows × brain plus
-    one column per ``GRID_COLUMNS`` entry) and the DDM-HMM crops C, D, E
-    stacked. Row 2: F state space, G ρ heatmap, H traces (two populations,
-    stacked), I contrast coding — the summary before its examples.
+    Row 1: the population strip (``'strip'``: one column per population, its
+    brain above the A and B forest plots). Row 2: the DDM-HMM crops C, D, E
+    side by side. Row 3: F state space, G ρ heatmap, H traces (two
+    populations, stacked), I contrast coding — the summary before its
+    examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained',
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 4.8), layout='constrained',
                      facecolor='none')
-    # Tight padding: constrained layout's defaults leave the population rows
-    # and the stacked crops far apart.
+    # Tight padding: constrained layout's defaults leave the rows far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
-    top, bottom = fig.subfigures(2, 1, height_ratios=[3.3, 1.8])
-    grid, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
+    strip, ddm, bottom = fig.subfigures(3, 1, height_ratios=[1.8, 1.1, 1.9])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
-    crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
+    # Crops side by side at one height: widths in proportion to aspect.
+    crop_widths = [region[2] / region[3] for region, _ in DDM_CROPS.values()]
     panels = {
-        'grid': grid.subplots(len(TARGETS), len(GRID_WIDTHS),
-                              gridspec_kw={'width_ratios': GRID_WIDTHS}),
+        'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
+            'height_ratios': [2.4, len(ENCODING_EFFECTS),
+                              len(PREDICTION_EFFECTS)]}),
         **dict(zip(DDM_CROPS, ddm.subplots(
-            len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
+            1, len(DDM_CROPS), gridspec_kw={'width_ratios': crop_widths}))),
         'F': f.subplots(1, 1, squeeze=False),
         'G': g.subplots(2, 1, squeeze=False, gridspec_kw={'height_ratios': [
             sum(param == 'PC1' for *_, param in STATE_ROWS),
@@ -439,32 +437,36 @@ def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1,
 
 
 def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
-    """Label each population row's brain slot vertically on its left with its
-    Cre line and its mice and sessions in the population's color."""
+    """Label each population column's brain slot on its right with its Cre
+    line and its mice and sessions in the population's color."""
     counts = counts.set_index('target_NM')
     for ax, target_nm in zip(axes, TARGETS):
         row = counts.loc[target_nm]
-        ax.text(0.0, 0.5, f"{target_nm}\n{CRE_LINES[target_nm]}\n"
-                f"{row['mice']} mice, {row['sessions']} sess.",
-                color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
-                rotation=90, ha='right', va='center', linespacing=1.0,
-                multialignment='center',
+        ax.text(1.02, 0.5, f"{target_nm}\n{CRE_LINES[target_nm]}\n"
+                f"{row['mice']} mice\n{row['sessions']} sess.",
+                color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1,
+                ha='left', va='center', linespacing=1.0,
                 transform=ax.transAxes)
 
 
-def _shrink_marks(ax: plt.Axes) -> None:
-    """Scale the violin grid's marks, sized for a full-page figure, to the
-    abstract's 7 pt figure (artists named by their ``gid``)."""
-    for artist in ax.collections:
-        match artist.get_gid():
-            case 'pooled':
-                artist.set_sizes([10])
-                artist.set_linewidth(0.5)
-            case 'mice':
-                artist.set_sizes([4])
-                artist.set_linewidth(0.5)
-            case 'interval':
-                artist.set_linewidth(1.2)
+def draw_forest_column(axes: np.ndarray, target_nm: str,
+                       tables: tuple[pd.DataFrame, pd.DataFrame]) -> None:
+    """One population's A (encoding) and B (prediction) forest plots, each on
+    its own x-scale, marks scaled to the abstract's figure."""
+    for ax, table, effects in zip(axes, tables,
+                                  (ENCODING_EFFECTS, PREDICTION_EFFECTS)):
+        draw_forest(ax, effect_rows(table, target_nm, effects),
+                    [label for *_, label in effects],
+                    TARGETNM_COLORS[target_nm])
+        for artist in ax.collections:
+            match artist.get_gid():
+                case 'pooled':
+                    artist.set_sizes([9])
+                    artist.set_linewidth(0.6)
+                case 'interval':
+                    artist.set_linewidth(1.0)
+        ax.tick_params(labelsize=FONT_SIZE - 1)
+        ax.locator_params(axis='x', nbins=3)
 
 
 def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
@@ -569,51 +571,6 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                        borderaxespad=0.2)
 
 
-def draw_grid_column(axes: np.ndarray, models: tuple[pd.DataFrame, pd.DataFrame],
-                     column: tuple) -> None:
-    """One ``GRID_COLUMNS`` entry down the population rows: per population, a
-    ``vis._persession_target_grid`` of its predictors, on its own y-scale, so
-    variables are compared within a population.
-
-    Parameters
-    ----------
-    axes : numpy.ndarray
-        One axes per ``TARGETS`` row.
-    models : tuple of pandas.DataFrame
-        Per-recording fits and the per-target pooled table they belong to.
-    column : tuple
-        ``(panel, column_col, value, predictors, title)``.
-    """
-    fits, table = models
-    _, column_col, value, predictors, title = column
-    for r, (ax, target_nm) in enumerate(zip(axes, TARGETS)):
-        _persession_target_grid(
-            fits, None, [(target_nm, 'delta_r2_above_null', None)], '',
-            group_col='predictor', group_order=predictors,
-            select={'target_NM': target_nm, column_col: value}, pvalues=table,
-            column_col=column_col, axes=np.array([[ax]]), annotate=False,
-            spread=_target_box)
-        ax.set_title(title if r == 0 else '')
-        ax.set_ylabel('')
-        ax.tick_params(labelsize=FONT_SIZE - 1)
-        ax.set_xticklabels([PREDICTOR_LABELS[p] for p in predictors]
-                           if r == len(TARGETS) - 1 else [],
-                           rotation=30, ha='right')
-        _shrink_marks(ax)
-
-
-def draw_signs(axes: np.ndarray, signs: pd.DataFrame, column: tuple) -> None:
-    """Write each causal effect's direction above its slot, down one grid
-    column."""
-    signs = signs.set_index(['target_NM', 'outcome', 'predictor'])['sign']
-    _, _, outcome, predictors, _ = column
-    for ax, target_nm in zip(axes, TARGETS):
-        for slot, predictor in enumerate(predictors):
-            ax.text(slot, 1.0, signs[(target_nm, outcome, predictor)],
-                    transform=ax.get_xaxis_transform(), ha='center',
-                    va='bottom', color=TARGETNM_COLORS[target_nm])
-
-
 # =========================================================================
 # Main
 # =========================================================================
@@ -627,22 +584,18 @@ def analysis_group(one) -> PhotometrySessionGroup:
     return group
 
 
-def response_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Stimulus and feedback OLS fits and per-target tables, concatenated."""
-    windows = [RESPONSES_DIR / window for window in ('stimulus', 'feedback')]
-    fits = pd.concat([pd.read_parquet(result_paths(d)['ols']) for d in windows])
-    table = pd.concat([pd.read_csv(d / 'ols_models_target.csv') for d in windows])
-    return fits, table
+def response_table() -> pd.DataFrame:
+    """Stimulus and feedback per-target OLS tables, concatenated."""
+    return pd.concat([pd.read_csv(RESPONSES_DIR / window / 'ols_models_target.csv')
+                      for window in ('stimulus', 'feedback')])
 
 
-def causal_tables() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Joint-model causal fits and per-target tables for panel B's outcomes."""
-    outcomes = [value for panel, _, value, _, _ in GRID_COLUMNS if panel == 'B']
-    fits = pd.concat([pd.read_parquet(CAUSAL_DIR / f'causal_models_{o}.parquet')
-                      for o in outcomes])
+def causal_table() -> pd.DataFrame:
+    """Joint-model per-target tables for panel B's outcomes."""
+    outcomes = dict.fromkeys(value for _, value, *_ in PREDICTION_EFFECTS)
     table = pd.concat([pd.read_csv(CAUSAL_DIR / f'causal_target_{o}.csv')
                        for o in outcomes])
-    return (fits[fits['model'] == 'joint'], table[table['model'] == 'joint'])
+    return table[table['model'] == 'joint']
 
 
 def state_traces(group: PhotometrySessionGroup,
@@ -712,16 +665,17 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
                          'svg.fonttype': 'none', 'pdf.fonttype': 42})
     fig, panels = layout()
     slots = vector_slots(panels, export_vectors())
-    grid = panels['grid']
-    label_brains(grid[:, 0], store['counts'])
-    models = {'A': response_tables(), 'B': causal_tables()}
-    for c, column in enumerate(GRID_COLUMNS, start=1):
-        draw_grid_column(grid[:, c], models[column[0]], column)
-        if column[0] == 'B':
-            draw_signs(grid[:, c], coefficient_signs(models['B'][0]), column)
-    panel_letter(grid[0, 1], 'A', x=-0.25)
-    panel_letter(grid[0, 3], 'B', x=-0.25)
-    grid[2, 1].set_ylabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
+    strip = panels['strip']
+    label_brains(strip[0], store['counts'])
+    tables = (response_table(), causal_table())
+    for c, target_nm in enumerate(TARGETS):
+        draw_forest_column(strip[1:, c], target_nm, tables)
+        if c:
+            for ax in strip[1:, c]:
+                ax.set_yticklabels([])
+    panel_letter(strip[1, 0], 'A', x=-0.9)
+    panel_letter(strip[2, 0], 'B', x=-0.9)
+    strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
     for letter in DDM_CROPS:
         panel_letter(panels[letter], letter, x=0.0, inside=True)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)

@@ -51,23 +51,22 @@ def test_dataset_counts_unique_mice_and_sessions_per_target():
 
 
 # =========================================================================
-# coefficient_signs
+# effect_rows
 # =========================================================================
 
-def test_coefficient_signs_from_joint_model_median():
-    # VTA-DA baseline: joint medians 0.2 (+); stimulus_slope: -0.1 (-). The
-    # baseline-model rows point the other way and must be ignored.
-    fits = pd.DataFrame(
-        [{'target_NM': 'VTA-DA', 'outcome': 'log_reaction_time',
-          'model': 'joint', 'predictor': 'baseline', 'coef': c}
-         for c in (0.1, 0.2, 0.3)]
-        + [{'target_NM': 'VTA-DA', 'outcome': 'log_reaction_time',
-            'model': 'joint', 'predictor': 'stimulus_slope', 'coef': c}
-           for c in (-0.1, -0.2, 0.05)]
-        + [{'target_NM': 'VTA-DA', 'outcome': 'log_reaction_time',
-            'model': 'baseline', 'predictor': 'baseline', 'coef': -5.0}])
-    signs = fig1.coefficient_signs(fits).set_index('predictor')['sign']
-    assert signs.to_dict() == {'baseline': '+', 'stimulus_slope': '−'}
+def test_effect_rows_one_target_in_effect_order():
+    # Two events × two predictors for two targets; the effects ask for three
+    # of VTA-DA's cells, out of table order.
+    table = pd.DataFrame([
+        {'target_NM': t, 'event': e, 'predictor': p,
+         'delta_r2_above_null': i}
+        for i, (t, e, p) in enumerate(
+            (t, e, p) for t in ('VTA-DA', 'DR-5HT')
+            for e in ('stim', 'fb') for p in ('contrast', 'reward'))])
+    effects = [('event', 'fb', 'reward', 'r'), ('event', 'stim', 'contrast', 'c'),
+               ('event', 'stim', 'reward', 'x')]
+    rows = fig1.effect_rows(table, 'VTA-DA', effects)
+    assert rows['delta_r2_above_null'].tolist() == [3, 0, 1]
 
 
 # =========================================================================
