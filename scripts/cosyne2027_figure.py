@@ -69,9 +69,9 @@ BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
 DDM_HMM_PDF = PROJECT_ROOT / 'figures/ddm-hmm-k3.pdf'
 PDF_SVG_SCALE = 96 / 72
 DDM_CROPS = {
-    'C': ((219.8, 0.0, 298.6, 103.2), (11, 12)),    # its B: DDM traces per state
+    'C': ((0.0, 0.0, 190.0, 104.0), (11, 12)),      # its A: state transitions
     'D': ((275.0, 131.0, 243.4, 110.0), (0, 0)),    # its D: posterior time course
-    'E': ((0.0, 246.0, 273.6, 114.0), (11, 12)),    # its E: accuracy, RT by state
+    'E': ((0.0, 246.0, 203.0, 114.0), (11, 12)),    # its E, legend cut off
 }
 
 # Forest-plot rows, (key column, key value, predictor, label), the main
@@ -397,20 +397,25 @@ def layout() -> tuple[plt.Figure, dict]:
     examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained',
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 4.3), layout='constrained',
                      facecolor='none')
     # Tight padding: constrained layout's defaults leave the rows far apart.
-    fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
-    top, bottom = fig.subfigures(2, 1, height_ratios=[3.3, 1.8])
+    fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.01,
+                                wspace=0.0)
+    top, bottom = fig.subfigures(2, 1, height_ratios=[2.4, 1.8])
     strip, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
-    crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
+    # D on top; C beside E below, at one height, widths in proportion to
+    # aspect.
+    d_row, ce_row = ddm.subfigures(2, 1, height_ratios=[1.4, 0.9])
+    ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
-            'height_ratios': [2.4, len(ENCODING_EFFECTS),
+            'height_ratios': [3.0, len(ENCODING_EFFECTS),
                               len(PREDICTION_EFFECTS)]}),
-        **dict(zip(DDM_CROPS, ddm.subplots(
-            len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
+        'D': d_row.subplots(),
+        **dict(zip('CE', ce_row.subplots(
+            1, 2, gridspec_kw={'width_ratios': ce_widths}))),
         'F': f.subplots(1, 1, squeeze=False),
         'G': g.subplots(2, 1, squeeze=False, gridspec_kw={'height_ratios': [
             sum(param == 'PC1' for *_, param in STATE_ROWS),
@@ -435,16 +440,15 @@ def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1,
 
 
 def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
-    """Label each population column's brain slot on its right with its Cre
-    line and its mice and sessions in the population's color."""
+    """Label each population column's brain slot above it, centered, with its
+    Cre line and its mice and sessions in the population's color."""
     counts = counts.set_index('target_NM')
     for ax, target_nm in zip(axes, TARGETS):
         row = counts.loc[target_nm]
-        ax.text(1.02, 0.5, f"{target_nm}\n{CRE_LINES[target_nm]}\n"
-                f"{row['mice']} mice\n{row['sessions']} sess.",
-                color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1,
-                ha='left', va='center', linespacing=1.0,
-                transform=ax.transAxes)
+        ax.set_title(f"{target_nm}\n{CRE_LINES[target_nm]}\n"
+                     f"{row['mice']} mice, {row['sessions']} sess.",
+                     color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1,
+                     linespacing=1.0, pad=1)
 
 
 def draw_forest_column(axes: np.ndarray, target_nm: str,
@@ -464,7 +468,7 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
                 case 'interval':
                     artist.set_linewidth(1.0)
         ax.tick_params(labelsize=FONT_SIZE - 1)
-        ax.locator_params(axis='x', nbins=3)
+        ax.locator_params(axis='x', nbins=2)
 
 
 def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
