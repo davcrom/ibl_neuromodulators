@@ -125,7 +125,8 @@ STATE_ROWS = [('baseline', 'magnitude', 'PC1'),
               ('feedback', 'side', 'contra_bias')]
 FACTOR_LABELS = {'magnitude': 'mean', 'outcome': 'outcome',
                  'contrast': 'contrast', 'side': 'side'}
-PARAM_LABELS = {'PC1': 'PC1', 'k': 'k', 'contra_bias': 'contra. bias'}
+PARAM_LABELS = {'PC1': 'PC1', 'k': 'drift gain (k)',
+                'contra_bias': 'contra. bias (a₀ toward contra side)'}
 STATE_ALPHA = 0.05
 
 TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
@@ -446,7 +447,7 @@ def layout() -> tuple[plt.Figure, dict]:
             1, 2, gridspec_kw={'width_ratios': ce_widths}))),
         # Separate subfigures, so E's axis labels do not shrink D's row.
         **{key: sub.subplots() for key, sub in zip(
-            'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0]))},
+            'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0], wspace=0))},
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
@@ -533,8 +534,10 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     colorbar = ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
     colorbar.ax.set_title('PC1')
     ax.set_box_aspect(1)
-    ax.set_xlabel('drift gain k')
-    ax.set_ylabel('bound B')
+    ax.set_xlabel('drift gain (k)', labelpad=1)
+    ax.set_ylabel('bound (B)', labelpad=1)
+    ax.tick_params(pad=1.5)
+    ax.set_anchor('W')  # toward D, no gap
 
 
 def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
