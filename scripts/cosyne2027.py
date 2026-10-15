@@ -45,8 +45,11 @@ COSYNE2027_RESULTS_DIR = RESULTS_DIR / 'cosyne2027'
 # The stimulus-evoked response on the task and the three behavioral variables,
 # each behavioral term scored by dropping it alone. Reaction time is
 # `response_time` (stimulus trigger to choice), the DDM-HMM fits' measure.
-RESPONSE_FORMULA = ('{response} ~ C(contrast) + side + C(block_side)'
-                    ' + quiescence + reward + choice_side'
+# `C(contrast):side` lets the side effect scale with contrast, which would
+# otherwise load onto `choice_side`. `wheel_speed` is unsigned: it controls
+# vigor, leaving the turn's direction to `choice_side`.
+RESPONSE_FORMULA = ('{response} ~ C(contrast) + side + C(contrast):side'
+                    ' + C(block_side) + quiescence + reward + choice_side'
                     ' + log_response_time + wheel_speed')
 RESPONSE_DROPPED_TERMS = {
     label: (RESPONSE_FORMULA, [label])
@@ -63,9 +66,10 @@ RESPONSE_TRIAL_CRITERIA = {
 # Each behavioral outcome on baseline activity and the response model's task
 # covariates, the baseline scored by dropping it. No `wheel_speed`: before the
 # stimulus the quiescence requirement holds it near zero, and after it the
-# wheel measures the outcome itself.
-BASELINE_FORMULA = ('{response} ~ C(contrast) + side + C(block_side)'
-                    ' + quiescence + baseline')
+# wheel measures the outcome itself. `C(contrast):side` spans the signed
+# contrast, which the choice outcome depends on.
+BASELINE_FORMULA = ('{response} ~ C(contrast) + side + C(contrast):side'
+                    ' + C(block_side) + quiescence + baseline')
 BASELINE_DROPPED_TERMS = {'baseline': {'baseline': (BASELINE_FORMULA,
                                                     ['baseline'])}}
 for model_table in BASELINE_DROPPED_TERMS.values():

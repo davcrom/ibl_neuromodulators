@@ -16,6 +16,11 @@ def test_response_table_scores_the_three_behavioral_labels():
     assert 'log_reaction_time' not in formula_terms(cosyne.RESPONSE_FORMULA)
 
 
+@pytest.mark.parametrize('formula', ['RESPONSE_FORMULA', 'BASELINE_FORMULA'])
+def test_both_models_let_the_side_effect_scale_with_contrast(formula):
+    assert 'C(contrast):side' in formula_terms(getattr(cosyne, formula))
+
+
 def test_response_fit_returns_the_three_labels_per_recording():
     ps = _add_second_recording(_make_session_for_persession())
     rng = np.random.default_rng(1)
