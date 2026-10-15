@@ -508,6 +508,8 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
                 case 'pooled':
                     artist.set_sizes([9])
                     artist.set_linewidth(0.6)
+                    # Filled gray when not significant, not hollow.
+                    artist.set_facecolors(artist.get_edgecolors())
                 case 'interval':
                     artist.set_linewidth(1.0)
         ax.tick_params(labelsize=TICK_SIZE)
