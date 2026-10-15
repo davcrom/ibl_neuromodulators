@@ -409,6 +409,24 @@ class TestLinkFunctions:
         # Right-hemisphere fiber, so the left stimulus of trial 0 is contra.
         assert list(magnitudes['side']) == ['contra', 'ipsi']
 
+    def test_fit_session_applies_the_criteria_it_is_passed(self):
+        """A caller's own trial selection replaces the module's, still with
+        the wheel-speed control required present on top."""
+        from scripts.responses import MODEL_TRIAL_CRITERIA, fit_session
+        ps = _LinkSession()
+        dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
+        custom = {**MODEL_TRIAL_CRITERIA,
+                  'complete': [*MODEL_TRIAL_CRITERIA['complete'],
+                               'quiescencePeriod']}
+
+        fit_session(ps, RESPONSES['stimulus'], dropped_terms, {},
+                    criteria=custom)
+
+        expected = {**custom,
+                    'complete': [*custom['complete'], 'wheel_speed']}
+        assert ps.fitted[2] == expected
+        assert ps.filtered == expected
+
     def test_fit_session_returns_the_masking_frame_unfiltered(self):
         """The third frame is taken before the mask exists, so it keeps the
         trial the filtered view drops — the trial whose window was masked end

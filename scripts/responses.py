@@ -470,15 +470,15 @@ def _join_trials(magnitudes: pd.DataFrame,
     return task.add_relative_contrast(magnitudes.merge(trials, on='trial'))
 
 
-def fit_session(ps, entry: dict, dropped_terms: dict,
-                donors: dict) -> tuple[pd.DataFrame, pd.DataFrame,
-                                       pd.DataFrame]:
+def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
+                criteria: dict = MODEL_TRIAL_CRITERIA,
+                ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Second pass: fit one session's drop-one models against the donor pool.
 
     Sequences the loading and the measurement the fit reads — the trials with
     their timings, the ``wheel_speed`` control onto the trials table, and every
     fiber's magnitude at the entry's one event — then fits, then re-applies
-    ``MODEL_TRIAL_CRITERIA``, plus the control required present, with no
+    ``criteria``, plus the control required present, with no
     fiber or event named so the
     magnitudes read back span every recording the session holds rather than the
     last combination the loop happened to mask.
@@ -499,6 +499,10 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
     donors : dict
         The whole pass's donor pool, keyed by eid; the session narrows it to
         the sessions its ``donor_scope`` admits.
+    criteria : dict
+        `PhotometrySession.filter_trials` keyword arguments selecting the
+        trials fitted, ``complete`` extended here with ``wheel_speed``.
+        Defaults to ``MODEL_TRIAL_CRITERIA``.
 
     Returns
     -------
@@ -544,9 +548,8 @@ def fit_session(ps, entry: dict, dropped_terms: dict,
     unfiltered = _join_trials(ps.masking_diagnostics(), ps.trials)
     # Required here rather than in the shared criteria, which the donors read:
     # a donor frame never carries the control.
-    criteria = {**MODEL_TRIAL_CRITERIA,
-                'complete': [*MODEL_TRIAL_CRITERIA['complete'],
-                             'wheel_speed']}
+    criteria = {**criteria,
+                'complete': [*criteria['complete'], 'wheel_speed']}
     fits = ps.fit_responses(dropped_terms, donors, **criteria)
     ps.filter_trials(**criteria)
     magnitudes = _join_trials(ps.response_magnitudes, ps.trials)
