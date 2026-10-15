@@ -58,7 +58,7 @@ CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
              'LC-NE': 'DbH-Cre', 'NBM-ACh': 'ChAT-Cre'}
 # Target-NM as the abstract names it: the basal forebrain, not NBM alone.
 DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
-BRAIN_SCALE = 1.6
+BRAIN_SCALE = 1.15
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -76,7 +76,7 @@ _LETTER_BOX = (0, 0, 11, 12)
 DDM_CROPS = {
     'C': ((0.0, 0.0, 190.0, 118.0), (_LETTER_BOX,)),   # its A: state transitions
     # its D; blank: the state legend's box, frame included
-    'D': ((275.0, 131.0, 243.4, 110.0), ((187.6, 49, 56, 61),)),
+    'D': ((275.0, 131.0, 243.4, 110.0), ((186.6, 54, 57, 34),)),
     # its E; blank: the legend frame's left edge, beside the RT axes
     'E': ((0.0, 246.0, 209.0, 114.0), (_LETTER_BOX, (205.0, 0, 4.0, 95))),
 }
@@ -417,27 +417,28 @@ def layout() -> tuple[plt.Figure, dict]:
     coding — the summary before its examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 4.4), layout='constrained',
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 3.95), layout='constrained',
                      facecolor='none')
     # Tight padding: constrained layout's defaults leave the rows far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.01,
                                 wspace=0.03)
-    top, bottom = fig.subfigures(2, 1, height_ratios=[2.7, 1.7], hspace=0.04)
-    strip, ddm = top.subfigures(1, 2, width_ratios=[3.3, 4.1], wspace=0.03)
+    top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
+    strip, ddm = top.subfigures(1, 2, width_ratios=[3.6, 3.8], wspace=0.03)
     g, h, i = bottom.subfigures(1, 3, width_ratios=[2.8, 1.6, 1.6])
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
-    ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[1.0, 1.0])
+    ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 72])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
     params = list(dict.fromkeys(param for *_, param in STATE_ROWS))
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
-            'height_ratios': [3.2, len(ENCODING_EFFECTS),
+            'height_ratios': [1.7, len(ENCODING_EFFECTS),
                               len(PREDICTION_EFFECTS)]}),
         **dict(zip('CE', ce_row.subplots(
             1, 2, gridspec_kw={'width_ratios': ce_widths}))),
-        **dict(zip('DF', df_row.subplots(
-            1, 2, gridspec_kw={'width_ratios': [2.0, 1.0]}))),
+        # Separate subfigures, so E's axis labels do not shrink D's row.
+        **{key: sub.subplots() for key, sub in zip(
+            'DF', df_row.subfigures(1, 2, width_ratios=[2.4, 1.0]))},
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
@@ -445,9 +446,6 @@ def layout() -> tuple[plt.Figure, dict]:
         'I': i.subplots(1, 1, squeeze=False),
     }
     panels['F'] = np.array([[panels['F']]])
-    for letter, subfig in zip('FGH', (g, h, i)):
-        subfig.text(0, 1, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
-                    ha='left', va='top')
     return fig, panels
 
 
@@ -491,6 +489,8 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
                 case 'interval':
                     artist.set_linewidth(1.0)
         ax.tick_params(labelsize=FONT_SIZE - 1)
+        for label in ax.get_yticklabels():
+            label.set_multialignment('center')
         # Two ticks, 0 and the top rounded up to 0.01 with a floor, so a null
         # population's tiny intervals do not zoom to three-decimal ticks.
         low, high = ax.get_xlim()
@@ -526,12 +526,13 @@ def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
     for ax, param in zip(axes[:, 0], dict.fromkeys(params)):
         rows = params == param
         image = ax.imshow(rho[rows].to_numpy(), cmap='RdBu_r', vmin=-1,
-                          vmax=1, aspect='auto')
-        # Inset outlines, so each shows on all four sides against its
-        # neighbours and the axes edge.
+                          vmax=1, aspect='auto', interpolation='nearest')
+        # Outlines on the cell borders, unclipped so the axes edge does not
+        # halve them.
         for row, col in zip(*np.nonzero((q[rows] < STATE_ALPHA).to_numpy())):
-            ax.add_patch(Rectangle((col - 0.44, row - 0.44), 0.88, 0.88,
-                                   fill=False, edgecolor='k', linewidth=1.6))
+            ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
+                                   edgecolor='k', linewidth=1.6,
+                                   clip_on=False))
         ax.set_yticks(range(rows.sum()), [
             f'{FACTOR_LABELS[quantity]}\n@ {measure}'
             for measure, quantity, _ in rho[rows].index],
@@ -709,18 +710,20 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     draw_state_traces(panels['H'], store['traces'])
     draw_contrast_coding(panels['I'][0, 0], values, ranks)
     edge_letters(fig, [('A', strip[1, 0]), ('B', strip[2, 0]),
-                       ('E', panels['F'][0, 0])])
+                       ('E', panels['F'][0, 0]), ('F', panels['G'][0, 0]),
+                       ('G', panels['H'][0, 0]), ('H', panels['I'][0, 0])])
     return fig, slots
 
 
 def edge_letters(fig: plt.Figure, items: list[tuple[str, plt.Axes]]) -> None:
-    """Letter each axes at the left edge of its subfigure, level with the
-    axes' top, without taking layout space — so a panel extends no further
-    left than its tick labels."""
+    """Letter each axes at its decorations' top-left corner (tick and axis
+    labels, title included), without taking layout space — so a panel
+    extends no further left than its labels and no label runs into it."""
     fig.canvas.draw()  # lays the figure out, fixing the positions read here
     for letter, ax in items:
-        x = ax.get_tightbbox().x0 / fig.bbox.width
-        y = ax.get_window_extent().y1 / fig.bbox.height
+        bbox = ax.get_tightbbox()
+        x = bbox.x0 / fig.bbox.width
+        y = max(bbox.y1, ax.get_window_extent().y1) / fig.bbox.height
         fig.text(x, y, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
                  ha='left', va='bottom', in_layout=False)
 
