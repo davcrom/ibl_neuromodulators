@@ -520,22 +520,22 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
 
 
 def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
-    """Every mouse's states in drift gain × bound, colored by PC1, a mouse's
+    """Every mouse's states in drift gain × bias, colored by PC1, a mouse's
     states joined in PC1 order."""
     states = (values.drop_duplicates(['mouse', 'state'])
               .sort_values(['mouse', 'PC1']))
     for _, mouse_states in states.groupby('mouse'):
-        ax.plot(mouse_states['k'], mouse_states['B'], color='0.8',
+        ax.plot(mouse_states['k'], mouse_states['abs_bias'], color='0.8',
                 linewidth=0.5, zorder=1)
     limit = states['PC1'].abs().max()
-    points = ax.scatter(states['k'], states['B'], c=states['PC1'], s=6,
+    points = ax.scatter(states['k'], states['abs_bias'], c=states['PC1'], s=6,
                         cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
                         zorder=2)
     colorbar = ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
     colorbar.ax.set_title('PC1')
     ax.set_box_aspect(1)
     ax.set_xlabel('drift gain (k)', labelpad=1)
-    ax.set_ylabel('bound (B)', labelpad=1)
+    ax.set_ylabel('bias (|a₀ − ½|)', labelpad=1)
     ax.tick_params(pad=1.5)
     ax.set_anchor('W')  # toward D, no gap
 
