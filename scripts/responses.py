@@ -400,7 +400,7 @@ MODEL_TRIAL_CRITERIA = {
 }
 
 
-def prepare_donor(ps) -> DonorFrame:
+def prepare_donor(ps, criteria: dict = MODEL_TRIAL_CRITERIA) -> DonorFrame:
     """First pass: prepare one session's contribution to the swap null.
 
     :func:`fit_session`'s measurement sequence with the photometry left out
@@ -425,6 +425,10 @@ def prepare_donor(ps) -> DonorFrame:
     ----------
     ps : PhotometrySession
         The session to prepare.
+    criteria : dict
+        `PhotometrySession.filter_trials` keyword arguments selecting the
+        donor's trials; the focal fits' criteria without the wheel-speed
+        control. Defaults to ``MODEL_TRIAL_CRITERIA``.
 
     Returns
     -------
@@ -436,7 +440,7 @@ def prepare_donor(ps) -> DonorFrame:
     """
     ps.load_trials()
     ps.extract_trial_timings()
-    ps.filter_trials(**MODEL_TRIAL_CRITERIA)
+    ps.filter_trials(**criteria)
     hemisphere = next(iter(ps.hemisphere), None)
     frame = PhotometrySession.code_predictors(
         task.add_relative_contrast(ps.trials.assign(hemisphere=hemisphere)))

@@ -613,6 +613,21 @@ class TestPrepareDonor:
         assert set(donor.frame['trial']).isdisjoint({0, 2, 3, 4})
         assert 1 in set(donor.frame['trial'])
 
+    def test_donor_frame_applies_the_criteria_it_is_passed(self):
+        """A bound the caller adds drops the trials outside it."""
+        from scripts.responses import MODEL_TRIAL_CRITERIA, prepare_donor
+        from tests.test_data import _donorless_session
+
+        custom = {**MODEL_TRIAL_CRITERIA,
+                  'bounds': {**MODEL_TRIAL_CRITERIA['bounds'],
+                             'trial': ('<', 50)}}
+
+        default = prepare_donor(_donorless_session()).frame['trial']
+        bounded = prepare_donor(_donorless_session(), criteria=custom).frame
+
+        assert (default >= 50).any()
+        assert list(bounded['trial']) == [t for t in default if t < 50]
+
     def test_donor_frame_preserves_trial_order(self):
         from scripts.responses import prepare_donor
         from tests.test_data import _donorless_session
