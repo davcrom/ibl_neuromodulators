@@ -79,13 +79,11 @@ DDM_CROPS = {
 # prediction of behavior, from the joint causal models.
 ENCODING_EFFECTS = [
     ('event', 'stimOnTrigger_times', 'contrast', 'contrast @ stim.'),
-    ('event', 'stimOnTrigger_times', 'side', 'side @ stim.'),
     ('event', 'stimOnTrigger_times', 'log_reaction_time', 'RT @ stim.'),
     ('event', 'feedback_times', 'reward', 'reward @ fb.'),
 ]
 PREDICTION_EFFECTS = [
     ('outcome', 'log_reaction_time', 'baseline', 'baseline → RT'),
-    ('outcome', 'log_reaction_time', 'stimulus_slope', 'slope → RT'),
     ('outcome', 'accuracy', 'baseline', 'baseline → acc.'),
 ]
 CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
@@ -399,20 +397,20 @@ def layout() -> tuple[plt.Figure, dict]:
     examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 4.8), layout='constrained',
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 5.1), layout='constrained',
                      facecolor='none')
     # Tight padding: constrained layout's defaults leave the rows far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.02)
-    strip, ddm, bottom = fig.subfigures(3, 1, height_ratios=[1.8, 1.1, 1.9])
+    top, bottom = fig.subfigures(2, 1, height_ratios=[3.3, 1.8])
+    strip, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
-    # Crops side by side at one height: widths in proportion to aspect.
-    crop_widths = [region[2] / region[3] for region, _ in DDM_CROPS.values()]
+    crop_heights = [region[3] / region[2] for region, _ in DDM_CROPS.values()]
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
             'height_ratios': [2.4, len(ENCODING_EFFECTS),
                               len(PREDICTION_EFFECTS)]}),
         **dict(zip(DDM_CROPS, ddm.subplots(
-            1, len(DDM_CROPS), gridspec_kw={'width_ratios': crop_widths}))),
+            len(DDM_CROPS), 1, gridspec_kw={'height_ratios': crop_heights}))),
         'F': f.subplots(1, 1, squeeze=False),
         'G': g.subplots(2, 1, squeeze=False, gridspec_kw={'height_ratios': [
             sum(param == 'PC1' for *_, param in STATE_ROWS),
