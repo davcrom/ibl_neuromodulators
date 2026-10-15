@@ -55,7 +55,9 @@ FONT_SIZE = 6  # about the DDM-HMM panels' text once scaled into the figure
 TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
                  key=TARGETNM2POSITION.get)
 CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
-             'LC-NE': 'DbH/TH-Cre', 'NBM-ACh': 'ChAT-Cre'}
+             'LC-NE': 'DbH-Cre', 'NBM-ACh': 'ChAT-Cre'}
+# Target-NM as the abstract names it: the basal forebrain, not NBM alone.
+DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -63,15 +65,17 @@ BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
                 'NBM-ACh': 'g31257-8'}
 
 # DDM-HMM panels shown from the published figure, as (x, y, width, height)
-# in points from the page's top left, and the (width, height) in points of its
-# own panel letter, blanked so the composite's letters are the only ones.
-# Inkscape's SVG of the PDF is in px, 96 per inch.
+# in points from the page's top left, and the boxes, in points from that
+# region's top left, blanked to white: the source's own panel letter, so the
+# composite's letters are the only ones, and in D the state legend, which C's
+# transition diagram replaces. Inkscape's SVG of the PDF is in px, 96 per inch.
 DDM_HMM_PDF = PROJECT_ROOT / 'figures/ddm-hmm-k3.pdf'
 PDF_SVG_SCALE = 96 / 72
+_LETTER_BOX = (0, 0, 11, 12)
 DDM_CROPS = {
-    'C': ((0.0, 0.0, 190.0, 104.0), (11, 12)),      # its A: state transitions
-    'D': ((275.0, 131.0, 243.4, 110.0), (0, 0)),    # its D: posterior time course
-    'E': ((0.0, 246.0, 203.0, 114.0), (11, 12)),    # its E, legend cut off
+    'C': ((0.0, 0.0, 190.0, 104.0), (_LETTER_BOX,)),   # its A: state transitions
+    'D': ((275.0, 131.0, 243.4, 110.0), ((187, 51, 56, 32),)),  # its D
+    'E': ((0.0, 246.0, 207.0, 114.0), (_LETTER_BOX,)),  # its E, legend cut off
 }
 
 # Forest-plot rows, (key column, key value, predictor, label), the main
@@ -86,6 +90,7 @@ PREDICTION_EFFECTS = [
     ('outcome', 'log_reaction_time', 'baseline', 'baseline → RT'),
     ('outcome', 'accuracy', 'baseline', 'baseline → acc.'),
 ]
+MIN_FOREST_SPAN = 0.02  # ΔR²
 CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
 UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
 
@@ -109,7 +114,7 @@ STATE_ROWS = [('baseline', 'magnitude', 'PC1'),
               ('feedback', 'side', 'contra_bias')]
 FACTOR_LABELS = {'magnitude': 'mean', 'outcome': 'outcome',
                  'contrast': 'contrast', 'side': 'side'}
-PARAM_LABELS = {'PC1': 'PC1', 'k': 'k', 'contra_bias': 'contra\nbias'}
+PARAM_LABELS = {'PC1': 'PC1', 'k': 'k', 'contra_bias': 'contra. bias'}
 STATE_ALPHA = 0.05
 
 TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
@@ -218,14 +223,15 @@ class Placement(NamedTuple):
     from the top left); ``view_box`` the region of the source shown there, in
     the source's units, or ``None`` for the source's own viewBox; ``prefix``
     keeps the source's ids from colliding with the figure's or another
-    source's; ``blank`` the ``(width, height)`` at the view's top left covered
-    in white, to hide the source's own panel letter.
+    source's; ``blanks`` the ``(x, y, width, height)`` boxes, relative to the
+    view's top left, covered in white, to hide parts of the source (its own
+    panel letter, a legend).
     """
     source: str
     box: tuple
     view_box: tuple | None = None
     prefix: str = 'src'
-    blank: tuple | None = None
+    blanks: tuple = ()
 
 
 def _prefix_ids(svg: str, prefix: str) -> str:
@@ -274,9 +280,9 @@ def embed_svg(host: str, placements: list[Placement]) -> str:
                       f'{{{SVG_NS}}}rect', _box_attrs(view))
         ET.SubElement(nested, f'{{{SVG_NS}}}g',
                       {'clip-path': f'url(#{clip_id})'}).extend(source)
-        if placement.blank:
+        for x, y, width, height in placement.blanks:
             ET.SubElement(nested, f'{{{SVG_NS}}}rect', _box_attrs(
-                (*view[:2], *placement.blank)) | {'fill': 'white'})
+                (view[0] + x, view[1] + y, width, height)) | {'fill': 'white'})
     return ET.tostring(root, encoding='unicode')
 
 
@@ -368,12 +374,13 @@ def vector_slots(panels: dict, vectors: dict[str, str]) -> list[tuple]:
     slots = []
     for ax, target_nm in zip(panels['strip'][0], TARGETS):
         slots.append((ax, Placement(vectors[target_nm], (), prefix=target_nm)))
-    for letter, (region, letter_box) in DDM_CROPS.items():
+    for letter, (region, blanks) in DDM_CROPS.items():
         slots.append((panels[letter], Placement(
             vectors['ddm_hmm'], (),
             view_box=tuple(v * PDF_SVG_SCALE for v in region),
             prefix=f'ddm{letter}',
-            blank=tuple(v * PDF_SVG_SCALE for v in letter_box))))
+            blanks=tuple(tuple(v * PDF_SVG_SCALE for v in box)
+                         for box in blanks))))
     for ax, placement in slots:
         width, height = (placement.view_box or _view_box(placement.source))[2:]
         ax.set_box_aspect(height / width)
@@ -402,24 +409,27 @@ def layout() -> tuple[plt.Figure, dict]:
     # Tight padding: constrained layout's defaults leave the rows far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.01,
                                 wspace=0.0)
-    top, bottom = fig.subfigures(2, 1, height_ratios=[2.4, 1.8])
-    strip, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
+    top, bottom = fig.subfigures(2, 1, height_ratios=[2.4, 1.8], hspace=0.04)
+    strip, ddm = top.subfigures(1, 2, width_ratios=[3.7, 3.7], wspace=0.05)
+    # A and B take the top of their column; the rest stays empty.
+    strip, _ = strip.subfigures(2, 1, height_ratios=[0.8, 0.2])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
     # The state diagram beside the state curves on top, one panel (C), at one
     # height, widths in proportion to aspect; the example session (D) below.
     ce_row, d_row = ddm.subfigures(2, 1, height_ratios=[0.9, 1.4])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
+    params = list(dict.fromkeys(param for *_, param in STATE_ROWS))
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
-            'height_ratios': [3.0, len(ENCODING_EFFECTS),
+            'height_ratios': [2.0, len(ENCODING_EFFECTS),
                               len(PREDICTION_EFFECTS)]}),
         'D': d_row.subplots(),
         **dict(zip('CE', ce_row.subplots(
             1, 2, gridspec_kw={'width_ratios': ce_widths}))),
         'F': f.subplots(1, 1, squeeze=False),
-        'G': g.subplots(2, 1, squeeze=False, gridspec_kw={'height_ratios': [
-            sum(param == 'PC1' for *_, param in STATE_ROWS),
-            sum(param != 'PC1' for *_, param in STATE_ROWS)]}),
+        'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
+            'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
+                              for param in params]}),
         'H': h.subplots(2, 1, sharex=True, squeeze=False),
         'I': i.subplots(1, 1, squeeze=False),
     }
@@ -445,7 +455,8 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
     counts = counts.set_index('target_NM')
     for ax, target_nm in zip(axes, TARGETS):
         row = counts.loc[target_nm]
-        ax.set_title(f"{target_nm}\n{CRE_LINES[target_nm]}\n"
+        ax.set_title(f"{DISPLAY_NAMES.get(target_nm, target_nm)} "
+                     f"({CRE_LINES[target_nm]})\n"
                      f"{row['mice']} mice, {row['sessions']} sess.",
                      color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1,
                      linespacing=1.0, pad=1)
@@ -468,6 +479,10 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
                 case 'interval':
                     artist.set_linewidth(1.0)
         ax.tick_params(labelsize=FONT_SIZE - 1)
+        # A floor on the x-span: a null population's tiny intervals would
+        # otherwise zoom to three-decimal ticks.
+        low, high = ax.get_xlim()
+        ax.set_xlim(low, max(high, low + MIN_FOREST_SPAN))
         ax.locator_params(axis='x', nbins=2)
 
 
@@ -491,11 +506,12 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
 
 def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
                        q: pd.DataFrame) -> None:
-    """ρ heatmaps, PC1 rows above the single-parameter rows, cells with
-    q < ``STATE_ALPHA`` outlined. Each row is labelled ``factor\\n@event`` on
-    the left and by its parameter on the right."""
-    is_pc1 = rho.index.get_level_values('param') == 'PC1'
-    for ax, rows in zip(axes[:, 0], (is_pc1, ~is_pc1)):
+    """ρ heatmaps, one grid per state parameter, titled by it, cells with
+    q < ``STATE_ALPHA`` outlined. Each row is labelled ``factor\\n@ event``
+    on the left."""
+    params = rho.index.get_level_values('param')
+    for ax, param in zip(axes[:, 0], dict.fromkeys(params)):
+        rows = params == param
         image = ax.imshow(rho[rows].to_numpy(), cmap='RdBu_r', vmin=-1,
                           vmax=1, aspect='auto')
         # Inset outlines, so each shows on all four sides against its
@@ -503,24 +519,15 @@ def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
         for row, col in zip(*np.nonzero((q[rows] < STATE_ALPHA).to_numpy())):
             ax.add_patch(Rectangle((col - 0.44, row - 0.44), 0.88, 0.88,
                                    fill=False, edgecolor='k', linewidth=1.6))
-        keys = rho[rows].index
-        ax.set_yticks(range(len(keys)), [
+        ax.set_yticks(range(rows.sum()), [
             f'{FACTOR_LABELS[quantity]}\n@ {measure}'
-            for measure, quantity, _ in keys], multialignment='center')
-        # One parameter for the whole grid is its y-label; several, one per row.
-        params = ax.secondary_yaxis('right')
-        labels = [PARAM_LABELS[param] for *_, param in keys]
-        if len(set(labels)) == 1:
-            params.set_yticks([])
-            params.set_ylabel(labels[0])
-        else:
-            params.set_yticks(range(len(keys)), labels, rotation=90,
-                              va='center', multialignment='center')
-            params.tick_params(length=0)
+            for measure, quantity, _ in rho[rows].index],
+            multialignment='center')
+        ax.set_title(PARAM_LABELS[param], pad=2)
         ax.set_xticks([])
     # Region names only; the population is the tick color.
     axes[-1, 0].set_xticks(range(len(TARGETS)),
-                           [t.split('-')[0] for t in TARGETS], rotation=90)
+                           [t.split('-')[0] for t in TARGETS])
     for tick, target_nm in zip(axes[-1, 0].get_xticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
     colorbar = axes[0, 0].figure.colorbar(
@@ -565,7 +572,8 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                     label=engagement)
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_xlim(TRACE_XLIM)
-        ax.text(0.02, 0.98, target_nm, color=TARGETNM_COLORS[target_nm],
+        ax.text(0.02, 0.98, DISPLAY_NAMES.get(target_nm, target_nm),
+                color=TARGETNM_COLORS[target_nm],
                 transform=ax.transAxes, ha='left', va='top')
     axes[-1, 0].set_xlabel('time from stimulus (s)')
     axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=FONT_SIZE)
@@ -678,6 +686,8 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     panel_letter(strip[1, 0], 'A', x=-0.9)
     panel_letter(strip[2, 0], 'B', x=-0.9)
     strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
+    for letter in 'CE':  # top-aligned: diagram and curves read as one panel
+        panels[letter].set_anchor('N')
     for letter in 'CD':  # the state curves (crop E) belong to panel C
         panel_letter(panels[letter], letter, x=0.0, inside=True)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)

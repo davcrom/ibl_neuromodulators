@@ -139,7 +139,7 @@ _SOURCE = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 20">'
 def test_embed_svg_nests_source_at_box_with_prefixed_ids():
     placement = fig1.Placement(source=_SOURCE, box=(10, 20, 40, 16),
                                view_box=(5, 0, 25, 10), prefix='brain',
-                               blank=(3, 2))
+                               blanks=((0, 0, 3, 2), (10, 4, 6, 5)))
     out = ET.fromstring(fig1.embed_svg(_HOST, [placement]))
     [nested] = out.findall('svg:svg', _SVG_NS)
     # Beneath the figure's own artists, so its panel letters stay visible.
@@ -150,11 +150,12 @@ def test_embed_svg_nests_source_at_box_with_prefixed_ids():
     path = nested.find('.//svg:path[@id="brain-p1"]', _SVG_NS)
     assert path.get('clip-path') == 'url(#brain-clip1)'
     assert nested.find('.//svg:clipPath[@id="brain-clip1"]', _SVG_NS) is not None
-    # The source's own panel letter is covered by a white box at the view's
-    # top left, in the source's units.
-    blank = nested.findall('svg:rect', _SVG_NS)[-1]
-    assert [blank.get(k) for k in ('x', 'y', 'width', 'height', 'fill')] == [
-        '5', '0', '3', '2', 'white']
+    # Unwanted parts of the source (its panel letter, a legend) are covered by
+    # white boxes placed relative to the view's top left, in source units.
+    blanks = nested.findall('svg:rect', _SVG_NS)[-2:]
+    assert [[b.get(k) for k in ('x', 'y', 'width', 'height', 'fill')]
+            for b in blanks] == [['5', '0', '3', '2', 'white'],
+                                 ['15', '4', '6', '5', 'white']]
     # Everything is clipped to the view, which not every renderer does for a
     # nested <svg> on its own.
     view_clip = nested.find('.//svg:clipPath[@id="brain-view"]/svg:rect',
