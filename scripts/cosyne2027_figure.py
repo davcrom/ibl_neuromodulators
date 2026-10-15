@@ -73,26 +73,28 @@ DDM_HMM_PDF = PROJECT_ROOT / 'figures/ddm-hmm-k3.pdf'
 PDF_SVG_SCALE = 96 / 72
 _LETTER_BOX = (0, 0, 11, 12)
 DDM_CROPS = {
-    'C': ((0.0, 0.0, 190.0, 104.0), (_LETTER_BOX,)),   # its A: state transitions
-    'D': ((275.0, 131.0, 243.4, 110.0), ((187, 51, 56, 32),)),  # its D
-    'E': ((0.0, 246.0, 207.0, 114.0), (_LETTER_BOX,)),  # its E, legend cut off
+    'C': ((0.0, 0.0, 190.0, 118.0), (_LETTER_BOX,)),   # its A: state transitions
+    # its D; blank: the state legend's box, frame included
+    'D': ((275.0, 131.0, 243.4, 110.0), ((187.9, 54, 55.6, 34),)),
+    # its E; blank: the legend frame's left edge, beside the RT axes
+    'E': ((0.0, 246.0, 209.0, 114.0), (_LETTER_BOX, (205.0, 0, 4.0, 95))),
 }
 
 # Forest-plot rows, (key column, key value, predictor, label), the main
 # effects the text discusses. A: task encoding, from the response models; B:
 # prediction of behavior, from the joint causal models.
 ENCODING_EFFECTS = [
-    ('event', 'stimOnTrigger_times', 'contrast', 'contrast @ stim.'),
-    ('event', 'stimOnTrigger_times', 'log_reaction_time', 'RT @ stim.'),
-    ('event', 'feedback_times', 'reward', 'reward @ fb.'),
+    ('event', 'stimOnTrigger_times', 'contrast', 'contrast\n@ stim.'),
+    ('event', 'stimOnTrigger_times', 'log_reaction_time', 'RT\n@ stim.'),
+    ('event', 'feedback_times', 'reward', 'reward\n@ fb.'),
 ]
 PREDICTION_EFFECTS = [
-    ('outcome', 'log_reaction_time', 'baseline', 'baseline → RT'),
-    ('outcome', 'accuracy', 'baseline', 'baseline → acc.'),
+    ('outcome', 'log_reaction_time', 'baseline', 'baseline\n→ RT'),
+    ('outcome', 'accuracy', 'baseline', 'baseline\n→ acc.'),
 ]
 MIN_FOREST_SPAN = 0.02  # ΔR²
 CAUSAL_DIR = PROJECT_ROOT / 'results/baseline'
-UNIQUE_VARIANCE_LABEL = 'unique ΔR² above swap null'
+UNIQUE_VARIANCE_LABEL = 'Unique ΔR² above null'
 
 # Engagement rank 1 (most engaged) to 3 (least), in the DDM-HMM figure's state
 # colors, so its key reads for the whole figure.
@@ -408,20 +410,20 @@ def layout() -> tuple[plt.Figure, dict]:
                      facecolor='none')
     # Tight padding: constrained layout's defaults leave the rows far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.01,
-                                wspace=0.0)
+                                wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[2.4, 1.8], hspace=0.04)
-    strip, ddm = top.subfigures(1, 2, width_ratios=[3.7, 3.7], wspace=0.05)
+    strip, ddm = top.subfigures(1, 2, width_ratios=[3.9, 3.5], wspace=0.05)
     # A and B take the top of their column; the rest stays empty.
-    strip, _ = strip.subfigures(2, 1, height_ratios=[0.8, 0.2])
+    _, strip, _ = strip.subfigures(3, 1, height_ratios=[0.12, 0.8, 0.08])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
     # The state diagram beside the state curves on top, one panel (C), at one
     # height, widths in proportion to aspect; the example session (D) below.
-    ce_row, d_row = ddm.subfigures(2, 1, height_ratios=[0.9, 1.4])
+    ce_row, d_row = ddm.subfigures(2, 1, height_ratios=[1.3, 1.0])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
     params = list(dict.fromkeys(param for *_, param in STATE_ROWS))
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
-            'height_ratios': [2.0, len(ENCODING_EFFECTS),
+            'height_ratios': [3.2, len(ENCODING_EFFECTS),
                               len(PREDICTION_EFFECTS)]}),
         'D': d_row.subplots(),
         **dict(zip('CE', ce_row.subplots(
@@ -458,7 +460,7 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
         ax.set_title(f"{DISPLAY_NAMES.get(target_nm, target_nm)} "
                      f"({CRE_LINES[target_nm]})\n"
                      f"{row['mice']} mice, {row['sessions']} sess.",
-                     color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1,
+                     color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
                      linespacing=1.0, pad=1)
 
 
@@ -479,11 +481,12 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
                 case 'interval':
                     artist.set_linewidth(1.0)
         ax.tick_params(labelsize=FONT_SIZE - 1)
-        # A floor on the x-span: a null population's tiny intervals would
-        # otherwise zoom to three-decimal ticks.
+        # Two ticks, 0 and the top rounded up to 0.01 with a floor, so a null
+        # population's tiny intervals do not zoom to three-decimal ticks.
         low, high = ax.get_xlim()
-        ax.set_xlim(low, max(high, low + MIN_FOREST_SPAN))
-        ax.locator_params(axis='x', nbins=2)
+        top = max(np.ceil(high * 100) / 100, MIN_FOREST_SPAN)
+        ax.set_xlim(min(low, -0.1 * top), top)
+        ax.set_xticks([0, top], ['0.00', f'{top:.2f}'])
 
 
 def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
