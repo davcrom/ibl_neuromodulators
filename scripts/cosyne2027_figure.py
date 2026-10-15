@@ -405,9 +405,9 @@ def layout() -> tuple[plt.Figure, dict]:
     top, bottom = fig.subfigures(2, 1, height_ratios=[2.4, 1.8])
     strip, ddm = top.subfigures(1, 2, width_ratios=[4.3, 3.1])
     f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
-    # D on top; C beside E below, at one height, widths in proportion to
-    # aspect.
-    d_row, ce_row = ddm.subfigures(2, 1, height_ratios=[1.4, 0.9])
+    # The state diagram beside the state curves on top, one panel (C), at one
+    # height, widths in proportion to aspect; the example session (D) below.
+    ce_row, d_row = ddm.subfigures(2, 1, height_ratios=[0.9, 1.4])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
@@ -423,7 +423,7 @@ def layout() -> tuple[plt.Figure, dict]:
         'H': h.subplots(2, 1, sharex=True, squeeze=False),
         'I': i.subplots(1, 1, squeeze=False),
     }
-    for letter, subfig in zip('FGHI', (f, g, h, i)):
+    for letter, subfig in zip('EFGH', (f, g, h, i)):
         subfig.text(0, 1, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
                     ha='left', va='top')
     return fig, panels
@@ -678,7 +678,7 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     panel_letter(strip[1, 0], 'A', x=-0.9)
     panel_letter(strip[2, 0], 'B', x=-0.9)
     strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
-    for letter in DDM_CROPS:
+    for letter in 'CD':  # the state curves (crop E) belong to panel C
         panel_letter(panels[letter], letter, x=0.0, inside=True)
     values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
     ranks = engagement_ranks(values)
