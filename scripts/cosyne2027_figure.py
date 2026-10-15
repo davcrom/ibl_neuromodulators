@@ -98,12 +98,12 @@ DDM_CROPS = {
 # behavior; B: each behavior's unique variance from baseline activity.
 ENCODING_EFFECTS = [
     ('event', 'stimOnTrigger_times', 'choice_side', 'choice'),
-    ('event', 'stimOnTrigger_times', 'reward', 'feedback'),
+    ('event', 'stimOnTrigger_times', 'reward', 'outcome'),
     ('event', 'stimOnTrigger_times', 'log_response_time', 'RT'),
 ]
 PREDICTION_EFFECTS = [
     ('outcome', 'choice', 'baseline', 'choice'),
-    ('outcome', 'accuracy', 'baseline', 'feedback'),
+    ('outcome', 'accuracy', 'baseline', 'outcome'),
     ('outcome', 'log_response_time', 'baseline', 'RT'),
 ]
 # Each panel's model (scripts/cosyne2027.py), as (text, tested) segments for
@@ -111,10 +111,10 @@ PREDICTION_EFFECTS = [
 # segment, never lead one: a leading space takes no width when placed.
 _COVARIATES = '+ C(contrast)*side + C(block) + ITI length'
 ENCODING_FORMULA = [('response ~ ', False), ('choice ', True),
-                    ('+ ', False), ('feedback ', True), ('+ ', False),
+                    ('+ ', False), ('outcome ', True), ('+ ', False),
                     ('log(RT) ', True),
                     (f'{_COVARIATES} + movement vigor', False)]
-PREDICTION_FORMULA = [('{choice, feedback, log(RT)} ~ ', False),
+PREDICTION_FORMULA = [('{choice, outcome, log(RT)} ~ ', False),
                       ('baseline activity ', True), (_COVARIATES, False)]
 MIN_FOREST_SPAN = 0.02  # ΔR²
 FORMULA_PAD = 2  # points between A's and B's formula and their axes
