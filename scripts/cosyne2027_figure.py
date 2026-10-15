@@ -520,17 +520,12 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
 
 
 def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
-    """Every mouse's states in drift gain × bias, colored by PC1, a mouse's
-    states joined in PC1 order."""
-    states = (values.drop_duplicates(['mouse', 'state'])
-              .sort_values(['mouse', 'PC1']))
-    for _, mouse_states in states.groupby('mouse'):
-        ax.plot(mouse_states['k'], mouse_states['abs_bias'], color='0.8',
-                linewidth=0.5, zorder=1)
+    """Every mouse's states in drift gain × bias, colored by PC1."""
+    states = values.drop_duplicates(['mouse', 'state'])
     limit = states['PC1'].abs().max()
     points = ax.scatter(states['k'], states['abs_bias'], c=states['PC1'], s=6,
                         cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
-                        zorder=2)
+                        alpha=0.6, linewidths=0)
     ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
     ax.set_title('PC1')
     ax.set_box_aspect(1)
@@ -564,7 +559,8 @@ def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
         ax.set_xticks([])
     # Region names only; the population is the tick color.
     axes[-1, 0].set_xticks(range(len(TARGETS)),
-                           [t.split('-')[0] for t in TARGETS])
+                           [DISPLAY_NAMES.get(t, t).split('-')[0]
+                            for t in TARGETS])
     for tick, target_nm in zip(axes[-1, 0].get_xticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
     colorbar = axes[0, 0].figure.colorbar(
@@ -587,7 +583,7 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
         rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
     ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
     ax.set_xlabel('PC1')
-    ax.set_ylabel('high contrast − low contrast (SD)')
+    ax.set_ylabel('Contrast encoding (SD)')
     ax.set_title('VTA-DA', color=TARGETNM_COLORS['VTA-DA'])
 
 
