@@ -127,7 +127,7 @@ STATE_ROWS = [('baseline', 'magnitude', 'PC1'),
               ('feedback', 'side', 'contra_bias')]
 FACTOR_LABELS = {'magnitude': 'mean', 'outcome': 'outcome',
                  'contrast': 'contrast', 'side': 'side'}
-PARAM_LABELS = {'PC1': 'PC1', 'k': 'drift gain (k)',
+PARAM_LABELS = {'PC1': 'PC1: disengagement', 'k': 'drift gain (k)',
                 'contra_bias': 'contra. bias (a₀ toward contra side)'}
 STATE_ALPHA = 0.05
 
@@ -530,8 +530,8 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     points = ax.scatter(states['k'], states['abs_bias'], c=states['PC1'], s=6,
                         cmap=ENGAGEMENT_CMAP, vmin=-limit, vmax=limit,
                         alpha=0.6, linewidths=0)
-    ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
-    ax.set_title('PC1')
+    ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=20)
+    ax.set_title('PC1: disengagement')
     ax.set_box_aspect(1)
     ax.set_xlabel('drift gain (k)', labelpad=1)
     ax.set_ylabel('bias (|a₀ − ½|)', labelpad=1)
