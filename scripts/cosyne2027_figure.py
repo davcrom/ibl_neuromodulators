@@ -50,7 +50,12 @@ ICONS_SRC = PROJECT_ROOT / 'figures/icons'
 DDM_HMM_VALUES_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_values.parquet'
 
 FIGURE_WIDTH = 7.4  # inches, the abstract's text width
-FONT_SIZE = 6  # about the DDM-HMM panels' text once scaled into the figure
+# Two text sizes, close to the DDM-HMM panels' once scaled into the figure:
+# labels, titles and legends; tick labels and the brains' captions. Panel
+# letters larger.
+LABEL_SIZE = 6
+TICK_SIZE = 5
+LETTER_SIZE = 8
 
 TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
                  key=TARGETNM2POSITION.get)
@@ -58,7 +63,10 @@ CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
              'LC-NE': 'DbH-Cre', 'NBM-ACh': 'ChAT-Cre'}
 # Target-NM as the abstract names it: the basal forebrain, not NBM alone.
 DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
-BRAIN_SCALE = 1.15
+BRAIN_SCALE = 1.15  # fills the column pitch, leaving a few points between
+# Left column rows, top to bottom: spacer, brains, spacer, A, spacer, B,
+# spacer. A and B are 3 and 2 rows tall.
+STRIP_ROWS = [12, 26, 5, 31, 5, 21, 0.01]
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -423,22 +431,22 @@ def layout() -> tuple[plt.Figure, dict]:
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.01,
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
-    strip, ddm = top.subfigures(1, 2, width_ratios=[3.6, 3.8], wspace=0.03)
+    strip, ddm = top.subfigures(1, 2, width_ratios=[3.8, 3.6], wspace=0.03)
     g, h, i = bottom.subfigures(1, 3, width_ratios=[2.8, 1.6, 1.6])
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
-    ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 72])
+    ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
     params = list(dict.fromkeys(param for *_, param in STATE_ROWS))
     panels = {
-        'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
-            'height_ratios': [1.7, len(ENCODING_EFFECTS),
-                              len(PREDICTION_EFFECTS)]}),
+        # Brains, A, B at fixed sizes (row heights in points); the height
+        # left over in the column goes to the empty rows around them.
+        'strip': _spaced_rows(strip, STRIP_ROWS),
         **dict(zip('CE', ce_row.subplots(
             1, 2, gridspec_kw={'width_ratios': ce_widths}))),
         # Separate subfigures, so E's axis labels do not shrink D's row.
         **{key: sub.subplots() for key, sub in zip(
-            'DF', df_row.subfigures(1, 2, width_ratios=[2.4, 1.0]))},
+            'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0]))},
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
@@ -449,13 +457,24 @@ def layout() -> tuple[plt.Figure, dict]:
     return fig, panels
 
 
+def _spaced_rows(subfig, heights: list[float]) -> np.ndarray:
+    """``len(TARGETS)`` columns of axes in rows of the given relative
+    heights, the odd rows (brains, A, B) returned and the even rows left as
+    empty spacers."""
+    axes = subfig.subplots(len(heights), len(TARGETS),
+                           gridspec_kw={'height_ratios': heights})
+    for ax in axes[::2].flat:
+        ax.remove()
+    return axes[1::2]
+
+
 def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1,
                  inside: bool = False) -> None:
     """Bold panel letter at the top left of ``ax``: above it, or ``inside``
     its top-left corner (the DDM-HMM panels, where the source's own letter
     was blanked), which takes no layout space."""
     ax.text(x, 1.0, letter, transform=ax.transAxes, fontweight='bold',
-            fontsize=FONT_SIZE + 2, ha='left' if inside else 'right',
+            fontsize=LETTER_SIZE, ha='left' if inside else 'right',
             va='top' if inside else 'bottom', in_layout=not inside)
 
 
@@ -468,7 +487,7 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
         ax.set_title(f"{DISPLAY_NAMES.get(target_nm, target_nm)} "
                      f"({CRE_LINES[target_nm]})\n"
                      f"{row['mice']} mice, {row['sessions']} sess.",
-                     color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
+                     color=TARGETNM_COLORS[target_nm], fontsize=TICK_SIZE,
                      linespacing=1.0, pad=7)  # clears the enlarged brain
 
 
@@ -488,14 +507,14 @@ def draw_forest_column(axes: np.ndarray, target_nm: str,
                     artist.set_linewidth(0.6)
                 case 'interval':
                     artist.set_linewidth(1.0)
-        ax.tick_params(labelsize=FONT_SIZE - 1)
+        ax.tick_params(labelsize=TICK_SIZE)
         for label in ax.get_yticklabels():
-            label.set_multialignment('center')
+            label.set(multialignment='center', linespacing=0.85)
         # Two ticks, 0 and the top rounded up to 0.01 with a floor, so a null
         # population's tiny intervals do not zoom to three-decimal ticks.
         low, high = ax.get_xlim()
         top = max(np.ceil(high * 100) / 100, MIN_FOREST_SPAN)
-        ax.set_xlim(min(low, -0.1 * top), top)
+        ax.set_xlim(min(low, -0.1 * top), 1.1 * top)  # room past the tick
         ax.set_xticks([0, top], ['0.00', f'{top:.2f}'])
 
 
@@ -513,6 +532,7 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
                         zorder=2)
     colorbar = ax.figure.colorbar(points, ax=ax, shrink=0.8, aspect=30)
     colorbar.ax.set_title('PC1')
+    ax.set_box_aspect(1)
     ax.set_xlabel('drift gain k')
     ax.set_ylabel('bound B')
 
@@ -590,7 +610,7 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                 color=TARGETNM_COLORS[target_nm],
                 transform=ax.transAxes, ha='left', va='top')
     axes[-1, 0].set_xlabel('time from stimulus (s)')
-    axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=FONT_SIZE)
+    axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=LABEL_SIZE)
     axes[-1, 0].legend(frameon=False, loc='lower right', handlelength=1,
                        borderaxespad=0.2)
 
@@ -681,11 +701,11 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     Returns the figure and its vector slots (:func:`vector_slots`), the axes
     left empty for :func:`place_vectors` to fill after saving.
     """
-    plt.rcParams.update({'font.size': FONT_SIZE, 'axes.titlesize': FONT_SIZE,
-                         'axes.labelsize': FONT_SIZE,
-                         'xtick.labelsize': FONT_SIZE - 1,
-                         'ytick.labelsize': FONT_SIZE - 1,
-                         'legend.fontsize': FONT_SIZE - 1,
+    plt.rcParams.update({'font.size': LABEL_SIZE, 'axes.titlesize': LABEL_SIZE,
+                         'axes.labelsize': LABEL_SIZE,
+                         'xtick.labelsize': TICK_SIZE,
+                         'ytick.labelsize': TICK_SIZE,
+                         'legend.fontsize': LABEL_SIZE,
                          'svg.fonttype': 'none', 'pdf.fonttype': 42})
     fig, panels = layout()
     slots = vector_slots(panels, export_vectors())
@@ -697,7 +717,7 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         if c:
             for ax in strip[1:, c]:
                 ax.set_yticklabels([])
-    strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
+    strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=LABEL_SIZE)
     for letter in 'CE':  # top-aligned: diagram and curves read as one panel
         panels[letter].set_anchor('N')
     for letter in 'CD':  # the state curves (crop E) belong to panel C
@@ -724,7 +744,7 @@ def edge_letters(fig: plt.Figure, items: list[tuple[str, plt.Axes]]) -> None:
         bbox = ax.get_tightbbox()
         x = bbox.x0 / fig.bbox.width
         y = max(bbox.y1, ax.get_window_extent().y1) / fig.bbox.height
-        fig.text(x, y, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
+        fig.text(x, y, letter, fontweight='bold', fontsize=LETTER_SIZE,
                  ha='left', va='bottom', in_layout=False)
 
 
