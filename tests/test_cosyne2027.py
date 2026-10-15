@@ -57,6 +57,62 @@ def test_response_target_table_main_terms_fdr_within_target():
             multipletests(rows['p_value'], method='fdr_bh')[1])
 
 
+def test_baseline_formula_holds_the_task_and_baseline_only():
+    terms = set(formula_terms(cosyne.BASELINE_FORMULA))
+    assert {'side', 'C(contrast)', 'C(block_side)', 'quiescence',
+            'baseline'} <= terms
+    assert not terms & {'stimulus_slope', 'wheel_speed', 'relative_contrast',
+                        'C(relative_contrast)'}
+
+
+@pytest.fixture(scope='module')
+def baseline_fits():
+    """Each outcome's fit of the focal two-recording session against a donor
+    mouse recording the same two targets."""
+    from scripts.baseline import fit_session
+    from tests.test_baseline import _causal_session, _donor_pool
+    pool = _donor_pool(_causal_session('donor-eid', 'mouse2', seed=1,
+                                       n_trials=300))
+    return {outcome: fit_session(_causal_session(), outcome,
+                                 {'baseline': pool['baseline']},
+                                 dropped_terms=cosyne.BASELINE_DROPPED_TERMS)
+            for outcome in cosyne.BASELINE_OUTCOMES}
+
+
+@pytest.mark.parametrize('outcome', cosyne.BASELINE_OUTCOMES)
+def test_baseline_fit_scores_the_baseline_per_recording(baseline_fits,
+                                                        outcome):
+    rows = baseline_fits[outcome]
+    assert set(rows['predictor']) == {'baseline'}
+    assert sorted(rows['brain_region']) == ['DR-l', 'VTA-r']
+    assert (rows['n_donors'] == 1).all()
+
+
+def test_baseline_target_table_fdr_within_target_across_outcomes():
+    from statsmodels.stats.multitest import multipletests
+    rng = np.random.default_rng(0)
+    fits = pd.DataFrame([
+        {'eid': f'{target_nm}-e{i}', 'subject': f'{target_nm}-m{i % 3}',
+         'target_NM': target_nm, 'brain_region': target_nm.split('-')[0],
+         'outcome': outcome, 'model': 'baseline', 'predictor': 'baseline',
+         'delta_r2': rng.uniform(0, 0.02),
+         'delta_r2_above_null': rng.uniform(-0.005, 0.015),
+         'likelihood_ratio': rng.chisquare(1),
+         'null': rng.chisquare(1, size=10), 'n_donors': 10}
+        for target_nm in ('VTA-DA', 'DR-5HT') for i in range(6)
+        for outcome in cosyne.BASELINE_OUTCOMES])
+
+    table = cosyne.baseline_target_table(fits)
+
+    assert len(table) == 6
+    assert not table.duplicated(['target_NM', 'outcome']).any()
+    assert (table['term_class'] == 'main').all()
+    for _, rows in table.groupby('target_NM'):
+        assert len(rows) == 3
+        assert rows['q_value'].to_numpy() == pytest.approx(
+            multipletests(rows['p_value'], method='fdr_bh')[1])
+
+
 def test_parse_args_reads_analysis_and_reprocess():
     args = cosyne.parse_args(['response', '--reprocess'])
     assert (args.analysis, args.reprocess) == ('response', True)

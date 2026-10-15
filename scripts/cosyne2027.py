@@ -7,16 +7,26 @@ stimulus-evoked response on the task and the three behavioral variables and
 scores each behavioral term by dropping it. Per-recording drop-one fits run
 through `scripts/responses.py`'s machinery against a cross-session swap null,
 then pool into one test per target, FDR-corrected over a target's three terms.
+The baseline models regress each behavioral variable on pre-stimulus baseline
+activity and the same task covariates, through `scripts/baseline.py`'s
+machinery, and score the baseline; their target table pools every outcome
+fitted, FDR-corrected over a target's three outcomes.
 
 Output:
-    results/cosyne2027/response_ols.parquet  — per-recording fits
-    results/cosyne2027/response_target.csv   — per-target pooled table
+    results/cosyne2027/response_ols.parquet       — per-recording fits
+    results/cosyne2027/response_target.csv        — per-target pooled table
+    results/cosyne2027/baseline_{outcome}.parquet — per-recording fits
+    results/cosyne2027/baseline_target.csv        — per-target, all outcomes
 
 Usage:
     python -m scripts.cosyne2027 response              # read saved fits
     python -m scripts.cosyne2027 response --reprocess  # refit, then save
+    python -m scripts.cosyne2027 accuracy --reprocess  # likewise
+                                                       # log_response_time,
+                                                       # choice
 """
 import argparse
+from pathlib import Path
 
 import pandas as pd
 
@@ -26,12 +36,11 @@ from iblnm.config import (PERSESSION_N_RESAMPLES, PERSESSION_PVAL_SEED,
                           SESSIONS_H5_DIR, validate_dropped_terms)
 from iblnm.data import PhotometrySessionGroup, assemble_pvalue_table
 from iblnm.io import _get_default_connection
+from scripts import baseline
+from scripts.baseline import CAUSAL_CELL_KEYS, CAUSAL_MODEL_COLUMNS
 from scripts.responses import MODEL_TRIAL_CRITERIA, fit_session, prepare_donor
 
 COSYNE2027_RESULTS_DIR = RESULTS_DIR / 'cosyne2027'
-
-# The response model, then the baseline model's three outcomes.
-ANALYSES = ('response', 'log_response_time', 'accuracy', 'choice')
 
 # The stimulus-evoked response on the task and the three behavioral variables,
 # each behavioral term scored by dropping it alone. Reaction time is
@@ -50,6 +59,22 @@ RESPONSE_TRIAL_CRITERIA = {
     'complete': [*MODEL_TRIAL_CRITERIA['complete'], 'quiescencePeriod',
                  'probabilityLeft', 'response_time'],
 }
+
+# Each behavioral outcome on baseline activity and the response model's task
+# covariates, the baseline scored by dropping it. No `wheel_speed`: before the
+# stimulus the quiescence requirement holds it near zero, and after it the
+# wheel measures the outcome itself.
+BASELINE_FORMULA = ('{response} ~ C(contrast) + side + C(block_side)'
+                    ' + quiescence + baseline')
+BASELINE_DROPPED_TERMS = {'baseline': {'baseline': (BASELINE_FORMULA,
+                                                    ['baseline'])}}
+for model_table in BASELINE_DROPPED_TERMS.values():
+    validate_dropped_terms(model_table)
+# `config.CAUSAL_OUTCOMES` keys.
+BASELINE_OUTCOMES = ('log_response_time', 'accuracy', 'choice')
+
+# The response model, then the baseline model's three outcomes.
+ANALYSES = ('response', *BASELINE_OUTCOMES)
 
 
 def response_target_table(fits: pd.DataFrame) -> pd.DataFrame:
@@ -70,8 +95,34 @@ def response_target_table(fits: pd.DataFrame) -> pd.DataFrame:
         ``data.RESPONSE_OLS_PVAL_COLUMNS`` plus ``q_value``, one row per
         (target_NM, event, predictor).
     """
+    return _pool_main_terms(fits)
+
+
+def baseline_target_table(fits: pd.DataFrame) -> pd.DataFrame:
+    """Pool the per-recording baseline fits into one swap test per target
+    and outcome.
+
+    The FDR family is one target's three outcomes, so ``fits`` should hold
+    every outcome fitted.
+
+    Parameters
+    ----------
+    fits : pandas.DataFrame
+        ``baseline.CAUSAL_MODEL_COLUMNS`` rows, any of ``BASELINE_OUTCOMES``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per ``baseline.CAUSAL_CELL_KEYS`` cell, with ``q_value``.
+    """
+    return _pool_main_terms(fits, cell_keys=CAUSAL_CELL_KEYS)
+
+
+def _pool_main_terms(fits: pd.DataFrame, **cell_keys) -> pd.DataFrame:
+    """Every label a main effect, q-values within target."""
     return add_fdr_qvalues(
-        assemble_pvalue_table(fits, term_class=lambda label: 'main',
+        assemble_pvalue_table(fits, **cell_keys,
+                              term_class=lambda label: 'main',
                               n_bootstrap=PERSESSION_N_RESAMPLES,
                               random_state=PERSESSION_PVAL_SEED),
         group_cols=('target_NM',))
@@ -122,25 +173,63 @@ def fit_responses(group: PhotometrySessionGroup) -> pd.DataFrame:
                                if frames is not None])
 
 
+def fit_baselines(group: PhotometrySessionGroup,
+                  outcome: str) -> pd.DataFrame:
+    """Fit every recording's baseline model of one outcome against the
+    recording donor pool, both passes at ``workers=1`` as in
+    :func:`fit_responses`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``baseline.CAUSAL_MODEL_COLUMNS``, one row per recording.
+    """
+    prepared = group.process(baseline.prepare_donor)
+    pool = group.collect_donor_frames(
+        [None if frames is None else frames['baseline']
+         for frames in prepared])
+    return group.collect_fits(
+        group.process(baseline.fit_session, outcome=outcome,
+                      donors={'baseline': pool},
+                      dropped_terms=BASELINE_DROPPED_TERMS),
+        columns=CAUSAL_MODEL_COLUMNS)
+
+
+def fits_path(analysis: str) -> Path:
+    """Where one analysis's per-recording fits are saved."""
+    name = ('response_ols' if analysis == 'response'
+            else f'baseline_{analysis}')
+    return COSYNE2027_RESULTS_DIR / f'{name}.parquet'
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    if args.analysis != 'response':
-        raise SystemExit(f"{args.analysis!r}: baseline models not yet built")
     group = analysis_group(_get_default_connection())
     COSYNE2027_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    fpath = COSYNE2027_RESULTS_DIR / 'response_ols.parquet'
+    fpath = fits_path(args.analysis)
     if args.reprocess:
-        fits = fit_responses(group)
+        fits = (fit_responses(group) if args.analysis == 'response'
+                else fit_baselines(group, args.analysis))
         fits.to_parquet(fpath, index=False)
         print(f"Saved per-recording fits to {fpath}")
     elif not fpath.exists():
         print(f"Error: {fpath} not found. Run `python -m scripts.cosyne2027 "
               f"{args.analysis} --reprocess` first.")
         raise SystemExit(1)
+
+    # The baseline table pools every outcome fitted so far, the FDR family
+    # being one target's outcomes.
+    if args.analysis == 'response':
+        fpaths, target_table, stem = ([fpath], response_target_table,
+                                      'response')
     else:
-        fits = group.filter_to_recordings(pd.read_parquet(fpath))
-    table = response_target_table(fits)
-    table.to_csv(COSYNE2027_RESULTS_DIR / 'response_target.csv', index=False)
+        fpaths = [fits_path(outcome) for outcome in BASELINE_OUTCOMES
+                  if fits_path(outcome).exists()]
+        target_table, stem = baseline_target_table, 'baseline'
+    table = target_table(group.filter_to_recordings(
+        pd.concat([pd.read_parquet(path) for path in fpaths],
+                  ignore_index=True)))
+    table.to_csv(COSYNE2027_RESULTS_DIR / f'{stem}_target.csv', index=False)
     print(table.to_string(index=False))
 
 
