@@ -58,6 +58,7 @@ CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
              'LC-NE': 'DbH-Cre', 'NBM-ACh': 'ChAT-Cre'}
 # Target-NM as the abstract names it: the basal forebrain, not NBM alone.
 DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
+BRAIN_SCALE = 1.6
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -75,7 +76,7 @@ _LETTER_BOX = (0, 0, 11, 12)
 DDM_CROPS = {
     'C': ((0.0, 0.0, 190.0, 118.0), (_LETTER_BOX,)),   # its A: state transitions
     # its D; blank: the state legend's box, frame included
-    'D': ((275.0, 131.0, 243.4, 110.0), ((187.9, 54, 55.6, 34),)),
+    'D': ((275.0, 131.0, 243.4, 110.0), ((187.6, 49, 56, 61),)),
     # its E; blank: the legend frame's left edge, beside the RT axes
     'E': ((0.0, 246.0, 209.0, 114.0), (_LETTER_BOX, (205.0, 0, 4.0, 95))),
 }
@@ -370,20 +371,23 @@ def vector_slots(panels: dict, vectors: dict[str, str]) -> list[tuple]:
     Returns
     -------
     list of tuple
-        ``(axes, Placement without its box)``, the box filled in by
-        :func:`place_vectors` once the figure is laid out.
+        ``(axes, Placement without its box, scale)``, the box filled in by
+        :func:`place_vectors` once the figure is laid out. The brains are
+        drawn ``BRAIN_SCALE`` times their axes, over the gaps between
+        columns, which are otherwise too narrow for them.
     """
     slots = []
     for ax, target_nm in zip(panels['strip'][0], TARGETS):
-        slots.append((ax, Placement(vectors[target_nm], (), prefix=target_nm)))
+        slots.append((ax, Placement(vectors[target_nm], (), prefix=target_nm),
+                      BRAIN_SCALE))
     for letter, (region, blanks) in DDM_CROPS.items():
         slots.append((panels[letter], Placement(
             vectors['ddm_hmm'], (),
             view_box=tuple(v * PDF_SVG_SCALE for v in region),
             prefix=f'ddm{letter}',
             blanks=tuple(tuple(v * PDF_SVG_SCALE for v in box)
-                         for box in blanks))))
-    for ax, placement in slots:
+                         for box in blanks)), 1.0))
+    for ax, placement, _ in slots:
         width, height = (placement.view_box or _view_box(placement.source))[2:]
         ax.set_box_aspect(height / width)
         ax.set_axis_off()
@@ -391,51 +395,57 @@ def vector_slots(panels: dict, vectors: dict[str, str]) -> list[tuple]:
 
 
 def place_vectors(svg: str, slots: list[tuple]) -> str:
-    """Splice every slot's source into the saved figure SVG at its axes."""
-    return embed_svg(svg, [placement._replace(box=svg_box(ax))
-                           for ax, placement in slots])
+    """Splice every slot's source into the saved figure SVG at its axes,
+    scaled by the slot's factor about the axes' top center, growing down."""
+    placements = []
+    for ax, placement, scale in slots:
+        x, y, width, height = svg_box(ax)
+        box = (x - width * (scale - 1) / 2, y,
+               width * scale, height * scale)
+        placements.append(placement._replace(box=box))
+    return embed_svg(svg, placements)
 
 
 def layout() -> tuple[plt.Figure, dict]:
     """The figure and every panel's axes.
 
-    Row 1: the population strip (``'strip'``: one column per population, its
-    brain above the A and B forest plots). Row 2: the DDM-HMM crops C, D, E
-    side by side. Row 3: F state space, G ρ heatmap, H traces (two
-    populations, stacked), I contrast coding — the summary before its
-    examples.
+    Row 1, two columns of one height: the population strip (``'strip'``: one
+    column per population, its brain above the A and B forest plots); and C
+    (state diagram beside the state curves, crops C and E) above D (example
+    session, crop D) beside the state space (``'F'``, under the curves).
+    Row 2: the ρ heatmap, the traces (two populations, stacked), the contrast
+    coding — the summary before its examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
-    fig = plt.figure(figsize=(FIGURE_WIDTH, 4.3), layout='constrained',
+    fig = plt.figure(figsize=(FIGURE_WIDTH, 4.4), layout='constrained',
                      facecolor='none')
     # Tight padding: constrained layout's defaults leave the rows far apart.
     fig.get_layout_engine().set(h_pad=0.01, hspace=0.0, w_pad=0.01,
                                 wspace=0.03)
-    top, bottom = fig.subfigures(2, 1, height_ratios=[2.4, 1.8], hspace=0.04)
-    strip, ddm = top.subfigures(1, 2, width_ratios=[3.9, 3.5], wspace=0.05)
-    # A and B take the top of their column; the rest stays empty.
-    _, strip, _ = strip.subfigures(3, 1, height_ratios=[0.12, 0.8, 0.08])
-    f, g, h, i = bottom.subfigures(1, 4, width_ratios=[2.0, 2.6, 1.4, 1.5])
-    # The state diagram beside the state curves on top, one panel (C), at one
-    # height, widths in proportion to aspect; the example session (D) below.
-    ce_row, d_row = ddm.subfigures(2, 1, height_ratios=[1.3, 1.0])
+    top, bottom = fig.subfigures(2, 1, height_ratios=[2.7, 1.7], hspace=0.04)
+    strip, ddm = top.subfigures(1, 2, width_ratios=[3.3, 4.1], wspace=0.03)
+    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.8, 1.6, 1.6])
+    # Diagram and curves at one height, widths in proportion to aspect; the
+    # example session under the diagram, the state space under the curves.
+    ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[1.0, 1.0])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
     params = list(dict.fromkeys(param for *_, param in STATE_ROWS))
     panels = {
         'strip': strip.subplots(3, len(TARGETS), gridspec_kw={
             'height_ratios': [3.2, len(ENCODING_EFFECTS),
                               len(PREDICTION_EFFECTS)]}),
-        'D': d_row.subplots(),
         **dict(zip('CE', ce_row.subplots(
             1, 2, gridspec_kw={'width_ratios': ce_widths}))),
-        'F': f.subplots(1, 1, squeeze=False),
+        **dict(zip('DF', df_row.subplots(
+            1, 2, gridspec_kw={'width_ratios': [2.0, 1.0]}))),
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
         'H': h.subplots(2, 1, sharex=True, squeeze=False),
         'I': i.subplots(1, 1, squeeze=False),
     }
-    for letter, subfig in zip('EFGH', (f, g, h, i)):
+    panels['F'] = np.array([[panels['F']]])
+    for letter, subfig in zip('FGH', (g, h, i)):
         subfig.text(0, 1, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
                     ha='left', va='top')
     return fig, panels
@@ -461,7 +471,7 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
                      f"({CRE_LINES[target_nm]})\n"
                      f"{row['mice']} mice, {row['sessions']} sess.",
                      color=TARGETNM_COLORS[target_nm], fontsize=FONT_SIZE - 1.5,
-                     linespacing=1.0, pad=1)
+                     linespacing=1.0, pad=7)  # clears the enlarged brain
 
 
 def draw_forest_column(axes: np.ndarray, target_nm: str,
@@ -686,8 +696,6 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         if c:
             for ax in strip[1:, c]:
                 ax.set_yticklabels([])
-    panel_letter(strip[1, 0], 'A', x=-0.9)
-    panel_letter(strip[2, 0], 'B', x=-0.9)
     strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=FONT_SIZE)
     for letter in 'CE':  # top-aligned: diagram and curves read as one panel
         panels[letter].set_anchor('N')
@@ -700,7 +708,21 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
                        *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
     draw_state_traces(panels['H'], store['traces'])
     draw_contrast_coding(panels['I'][0, 0], values, ranks)
+    edge_letters(fig, [('A', strip[1, 0]), ('B', strip[2, 0]),
+                       ('E', panels['F'][0, 0])])
     return fig, slots
+
+
+def edge_letters(fig: plt.Figure, items: list[tuple[str, plt.Axes]]) -> None:
+    """Letter each axes at the left edge of its subfigure, level with the
+    axes' top, without taking layout space — so a panel extends no further
+    left than its tick labels."""
+    fig.canvas.draw()  # lays the figure out, fixing the positions read here
+    for letter, ax in items:
+        x = ax.get_tightbbox().x0 / fig.bbox.width
+        y = ax.get_window_extent().y1 / fig.bbox.height
+        fig.text(x, y, letter, fontweight='bold', fontsize=FONT_SIZE + 2,
+                 ha='left', va='bottom', in_layout=False)
 
 
 def save(fig: plt.Figure, slots: list[tuple], stem) -> None:
