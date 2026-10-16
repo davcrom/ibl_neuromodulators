@@ -145,7 +145,9 @@ PARAM_LABELS = {'PC1': 'PC1: disengagement', 'k': 'drift gain (k)',
                 'contra_bias': 'contra. bias (a₀ toward contra side)'}
 STATE_ALPHA = 0.05
 
-TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
+# Panel G's 2 × 2 grid, row by row: the two populations with both
+# signatures, then NE (response only) and 5HT (neither).
+TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE', 'DR-5HT')
 TRACE_XLIM = (-0.5, 1.0)  # seconds from stimulus onset
 DDM_HMM_STATS_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_stats.csv'
 
@@ -467,7 +469,7 @@ def layout() -> tuple[plt.Figure, dict]:
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
-        'H': h.subplots(2, 1, sharex=True, squeeze=False),
+        'H': h.subplots(2, 2, sharex=True),
         'I': i.subplots(1, 1, squeeze=False),
     }
     panels['F'] = np.array([[panels['F']]])
@@ -653,12 +655,12 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
-    """One stacked axes per ``TRACE_TARGETS``: engaged and disengaged mean ±
-    s.e.m., in the rank colors."""
+    """One axes per ``TRACE_TARGETS``, filling ``axes`` row by row: engaged
+    and disengaged mean ± s.e.m., in the rank colors."""
     colors = {RANK_LABELS[0]: STATE_RANK_COLORS[0],
               RANK_LABELS[-1]: STATE_RANK_COLORS[-1]}
     traces = traces[traces['time'].between(*TRACE_XLIM)]
-    for ax, target_nm in zip(axes[:, 0], TRACE_TARGETS):
+    for ax, target_nm in zip(axes.flat, TRACE_TARGETS):
         for engagement, color in colors.items():
             trace = traces[(traces['target_NM'] == target_nm)
                            & (traces['engagement'] == engagement)
@@ -670,13 +672,15 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                     label=engagement)
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_xlim(TRACE_XLIM)
-        ax.text(0.02, 0.98, DISPLAY_NAMES.get(target_nm, target_nm),
-                color=TARGETNM_COLORS[target_nm],
-                transform=ax.transAxes, ha='left', va='top')
-    axes[-1, 0].set_xlabel('time from stimulus (s)')
+        ax.set_title(DISPLAY_NAMES.get(target_nm, target_nm),
+                     color=TARGETNM_COLORS[target_nm], pad=2)
+    axes[0, 0].figure.supxlabel('time from stimulus (s)', fontsize=LABEL_SIZE)
     axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=LABEL_SIZE)
-    axes[-1, 0].legend(frameon=False, loc='lower right', handlelength=1,
-                       borderaxespad=0.2)
+    # Above the grid, since no corner is empty in all four populations; right,
+    # clear of the panel letter.
+    axes[0, 0].figure.legend(*axes[0, 0].get_legend_handles_labels(),
+                             frameon=False, loc='outside upper right',
+                             ncols=2, handlelength=1, columnspacing=1)
 
 
 # =========================================================================

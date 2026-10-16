@@ -228,6 +228,23 @@ def test_svg_box_is_axes_extent_in_points_from_top_left():
 # label_engagement
 # =========================================================================
 
+def test_draw_state_traces_one_target_per_axes_in_grid_order():
+    time = np.linspace(*fig1.TRACE_XLIM, 5)
+    traces = pd.DataFrame([
+        {'target_NM': target_nm, 'engagement': engagement, 'time': t,
+         'mean': i + (0.5 if engagement == 'disengaged' else 0.0), 'sem': 0.1}
+        for i, target_nm in enumerate(fig1.TRACE_TARGETS)
+        for engagement in ('engaged', 'disengaged') for t in time])
+    _, axes = plt.subplots(2, 2)
+    fig1.draw_state_traces(axes, traces)
+    for i, (ax, target_nm) in enumerate(zip(axes.flat, fig1.TRACE_TARGETS)):
+        assert ax.get_title() == fig1.DISPLAY_NAMES.get(
+            target_nm, target_nm)
+        assert [line.get_ydata()[0] for line in ax.lines
+                if line.get_label() in fig1.RANK_LABELS] == [i, i + 0.5]
+    plt.close('all')
+
+
 def test_label_engagement_keeps_extreme_states_only():
     ranks = pd.DataFrame({'mouse': ['M1'] * 3, 'state': [1, 2, 3],
                           'rank': [3, 1, 2]})
