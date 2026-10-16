@@ -1,8 +1,8 @@
 """DDM-HMM state encoding CCA.
 
 Fits one OLS model of the photometry response per (fiber, DDM-HMM state), with
-a fiber's trials pooled across its sessions, for the stimulus and feedback
-windows. A fiber is one mouse's recording of one target-NM in one hemisphere.
+a fiber's trials pooled across its sessions, for the baseline, stimulus and
+feedback windows. A fiber is one mouse's recording of one target-NM in one hemisphere.
 The model is
 
     response ~ contrast + side + reward + choice_side + log_response_time
@@ -45,8 +45,10 @@ from scripts.responses import MODEL_TRIAL_CRITERIA
 
 K = DDM_HMM_K
 # The `config.RESPONSES` windows fitted, which are also the measure columns of
-# `ddm_hmm_overview.load_session_measures`.
-WINDOWS = ('stimulus', 'feedback')
+# `ddm_hmm_overview.load_session_measures`. Baseline gets the same model: its
+# task slopes precede the stimulus and should sit near zero, so its intercept,
+# the pre-stimulus level, is the feature that carries information.
+WINDOWS = ('baseline', 'stimulus', 'feedback')
 # No contrast:reward term: an engaged state errs only at the hardest contrast,
 # where that term cannot be told apart from the contrast and reward terms.
 FORMULA = ('{response} ~ contrast + side + reward'

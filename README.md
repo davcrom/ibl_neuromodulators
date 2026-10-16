@@ -221,7 +221,7 @@ reaches `min_sessions` sessions. Grouping only labels the sessions —
 |---|---|
 | `responses.py` | Trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run |
 | `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The causal models") |
-| `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
+| `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the baseline, stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
 | `video.py` | Video QC pipeline (timestamps, dropped frames, pin state) |
@@ -1196,7 +1196,7 @@ MODEL_TRIAL_CRITERIA` applied.
 The fit unit is a (fiber, state). A fiber is one mouse's recording of one
 target in one hemisphere, and its trials are pooled over all its sessions
 before they are split by state; a state rarely holds enough trials in one
-session. Per response window (`stimulus`, `feedback`) each (fiber, state) is
+session. Per response window (`baseline`, `stimulus`, `feedback`) each (fiber, state) is
 fitted by OLS:
 
     response ~ contrast + side + reward + choice_side + log_response_time

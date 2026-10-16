@@ -409,19 +409,21 @@ def test_behavioral_pc1_is_the_overviews_pc1_one_row_per_mouse_state():
 
 def test_write_tables_round_trips_each_windows_tables(tmp_path):
     states = pd.DataFrame({
-        'window': ['stimulus', 'stimulus', 'feedback'],
-        'subject': ['m1', 'm1', 'm1'], 'target_NM': ['VTA-DA'] * 3,
-        'hemisphere': ['l', '', 'l'], 'state': [0, 1, 0],
-        'contrast_shrunk': [0.1, 0.2, 0.3], 'neural_score': [1.0, np.nan, 2.0]})
+        'window': ['baseline', 'stimulus', 'stimulus', 'feedback'],
+        'subject': ['m1'] * 4, 'target_NM': ['VTA-DA'] * 4,
+        'hemisphere': ['l', 'l', '', 'l'], 'state': [0, 0, 1, 0],
+        'contrast_shrunk': [0.0, 0.1, 0.2, 0.3],
+        'neural_score': [0.5, 1.0, np.nan, 2.0]})
     cohorts = pd.DataFrame({
-        'window': ['stimulus', 'feedback'], 'target_NM': ['VTA-DA', 'VTA-DA'],
-        'correlation': [0.8, 0.5], 'p_value': [0.01, 0.2], 'n_rows': [12, 11],
-        'w_ddm_k': [0.3, np.nan]})
+        'window': list(cca.WINDOWS), 'target_NM': ['VTA-DA'] * 3,
+        'correlation': [0.3, 0.8, 0.5], 'p_value': [0.4, 0.01, 0.2],
+        'n_rows': [12, 12, 11], 'w_ddm_k': [0.1, 0.3, np.nan]})
     pairs = pd.DataFrame({
-        'window': ['stimulus', 'feedback'], 'target_NM': ['VTA-DA', 'VTA-DA'],
-        'feature': ['contrast', 'side'], 'param': ['k', 'contra_bias'],
-        'rho': [0.6, -0.1], 'p_value': [0.002, 0.7], 'q_value': [0.02, 0.8]})
-    pc1_pairs = pairs.assign(param='PC1', rho=[-0.4, 0.3])
+        'window': list(cca.WINDOWS), 'target_NM': ['VTA-DA'] * 3,
+        'feature': ['Intercept', 'contrast', 'side'],
+        'param': ['B', 'k', 'contra_bias'], 'rho': [-0.5, 0.6, -0.1],
+        'p_value': [0.01, 0.002, 0.7], 'q_value': [0.04, 0.02, 0.8]})
+    pc1_pairs = pairs.assign(param='PC1', rho=[-0.2, -0.4, 0.3])
 
     cca.write_tables(states, cohorts, pairs, pc1_pairs, tmp_path)
 
