@@ -1131,6 +1131,11 @@ TARGETNM_COLORS = {
     'PPT-ACh': '#00974eff',
 }
 
+# DDM-HMM engagement rank 1 (most engaged) to 3 (least), within mouse along
+# PC1 (scripts/ddm_hmm_overview.py → engagement_ranks), in the DDM-HMM
+# figure's state colors.
+STATE_RANK_COLORS = ('#0072b2', '#e69f00', '#009e73')
+
 # Cohorts whose event-triggered averages carry a panel inset. Their responses
 # are small enough that the y-scale shared across cohorts flattens them, so the
 # same traces are drawn again on their own scale.

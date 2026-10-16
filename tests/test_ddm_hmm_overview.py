@@ -833,6 +833,21 @@ def test_param_components_label_each_pc_with_its_signed_loadings():
                    for name in ddm.PCA_PARAMS.values())
 
 
+def test_engagement_ranks_one_row_per_state_lowest_pc1_first():
+    # Two mice x three states, each state repeated once per measure, as
+    # encoding_values.parquet holds them.
+    pc1 = {('M1', 1): 0.5, ('M1', 2): -2.4, ('M1', 3): 2.0,
+           ('M2', 1): -1.0, ('M2', 2): 0.0, ('M2', 3): 1.0}
+    values = pd.DataFrame([
+        {'mouse': mouse, 'state': state, 'PC1': value, 'measure': measure}
+        for (mouse, state), value in pc1.items()
+        for measure in ('baseline', 'stimulus')])
+    ranks = ddm.engagement_ranks(values).set_index(['mouse', 'state'])['rank']
+    assert len(ranks) == 6
+    assert ranks.to_dict() == {('M1', 1): 2, ('M1', 2): 1, ('M1', 3): 3,
+                               ('M2', 1): 1, ('M2', 2): 2, ('M2', 3): 3}
+
+
 def test_save_writes_into_the_sub_folder_its_name_names(monkeypatch, tmp_path):
     monkeypatch.setattr(ddm, 'DDM_HMM_FIGURES_DIR', tmp_path)
 

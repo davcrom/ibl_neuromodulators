@@ -474,7 +474,7 @@ def test_plot_pc1_contrast_plots_each_target_states_colored_by_rank():
     """One axes per CONTRAST_PANEL_TARGETS entry: (PC1, shrunk contrast) per
     state, each point in its within-mouse PC1 rank color."""
     from matplotlib.colors import to_rgba
-    from scripts.cosyne2027_figure import STATE_RANK_COLORS
+    from iblnm.config import STATE_RANK_COLORS
     states = pd.DataFrame({
         'window': 'stimulus',
         'target_NM': ['SNc-DA'] * 3 + ['VTA-DA'] * 3 + ['LC-NE'] * 3,

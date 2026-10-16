@@ -645,6 +645,31 @@ def param_components(params: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, str]
     return params.assign(**dict(zip(pcs, scores.T))), pc_labels
 
 
+def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
+    """Rank each mouse's DDM states from most to least engaged.
+
+    State labels are not aligned across mice, so states are compared by their
+    position on PC1 (the disengagement axis: lower drift gain, higher bound,
+    stronger bias) within the mouse. Rank 1 is the lowest PC1, the most
+    engaged state.
+
+    Parameters
+    ----------
+    values : pandas.DataFrame
+        ``encoding_values.parquet`` rows (or any frame with ``mouse``,
+        ``state`` and ``PC1``); a (mouse, state) may repeat.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per (mouse, state): ``mouse``, ``state``, ``PC1``, ``rank``.
+    """
+    states = values[['mouse', 'state', 'PC1']].drop_duplicates(['mouse', 'state'])
+    return states.assign(
+        rank=states.groupby('mouse')['PC1'].rank(method='first').astype(int)
+    ).reset_index(drop=True)
+
+
 def encoding_stats(cohort: pd.DataFrame, param_labels: dict) -> pd.DataFrame:
     """Within-recording Spearman test of every panel of one encoding figure.
 

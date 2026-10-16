@@ -31,8 +31,8 @@ from iblnm.analysis import (
 )
 from iblnm.config import (
     BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR,
-    MIN_TRIALS_PERSESSION, SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT,
-    TARGETNM_COLORS,
+    MIN_TRIALS_PERSESSION, SESSIONS_FPATH, SESSIONS_H5_DIR, STATE_RANK_COLORS,
+    STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup, trial_mask
 from iblnm.io import _get_default_connection
@@ -40,10 +40,9 @@ from iblnm.vis import (
     draw_state_encoding_panel, plot_cohort_cca_summary, plot_pair_rho_grid,
     plot_pc1_panel,
 )
-from scripts.cosyne2027_figure import STATE_RANK_COLORS, engagement_ranks
 from scripts.ddm_hmm_overview import (
-    MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, load_session_measures,
-    load_session_states, param_components, state_params,
+    MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, engagement_ranks,
+    load_session_measures, load_session_states, param_components, state_params,
 )
 from scripts.responses import MODEL_TRIAL_CRITERIA
 
@@ -389,7 +388,7 @@ def plot_pc1_contrast(states: pd.DataFrame) -> plt.Figure:
 
     Each fiber's states are joined by a line in the cohort's color; each point
     is colored by its state's PC1 rank within the mouse
-    (``cosyne2027_figure.engagement_ranks``), engaged to disengaged.
+    (``ddm_hmm_overview.engagement_ranks``), engaged to disengaged.
 
     Parameters
     ----------
