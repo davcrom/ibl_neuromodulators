@@ -442,7 +442,7 @@ PARALLEL_COLS = ['brain_region', 'hemisphere', 'target_NM']
 
 # Comparison each `(comparison, cutoff)` threshold pair names, kept as strings
 # in config.py so the thresholds stay plain serializable mappings. Shared by
-# `filter_sessions`'s photometry QC cutoffs and `filter_trials`'s bounds.
+# `filter_sessions`'s photometry QC cutoffs and `trial_mask`'s bounds.
 _COMPARISONS = {'>=': operator.ge, '>': operator.gt,
                 '<=': operator.le, '<': operator.lt}
 
@@ -459,6 +459,61 @@ def _clears_thresholds(table: pd.DataFrame, thresholds: dict) -> pd.Series:
     for column, (comparison, cutoff) in thresholds.items():
         passing &= _COMPARISONS[comparison](table[column], cutoff)
     return passing
+
+
+def trial_mask(trials: pd.DataFrame, exclude_nogo: bool = False,
+               min_response_time: float | bool = False,
+               probability_left: float | bool = False,
+               complete: list[str] | bool = False,
+               bounds: dict[str, tuple[str, float]] | bool = False,
+               ) -> pd.Series:
+    """Boolean mask of the `trials` rows clearing every criterion named.
+
+    Every criterion is off by default, so a bare call keeps every trial. This
+    is the mask `PhotometrySession.filter_trials` stores; a frame pooled over
+    sessions, which no one session holds, is masked by calling it directly.
+
+    Parameters
+    ----------
+    trials : pandas.DataFrame
+        Trials table carrying the columns the criteria in force read.
+    exclude_nogo : bool
+        Drop the trials the mouse made no choice on (`choice == 0`).
+    min_response_time : float or False
+        Drop the false starts, `response_time <= min_response_time`, and
+        the trials with no `response_time` at all. Pass
+        `config.MIN_RESPONSE_TIME`.
+    probability_left : float or False
+        Keep only the trials in this block, e.g. `0.5` for the unbiased one.
+    complete : list of str or False
+        Drop the trials that are NaN in any of these columns.
+    bounds : dict of str to (str, float) or False
+        Drop the trials whose value in each named column fails that
+        column's `(comparison, cutoff)` test — the pair `filter_sessions`
+        takes for the photometry QC cutoffs, one of '>=', '>', '<=', '<'.
+        A NaN fails every comparison, so a bounded column needs no entry in
+        `complete`. This is the criterion for a value that is present but
+        unusable, as `code_predictors` takes `log10(reaction_time)` and a
+        reaction time at or below zero codes to NaN downstream.
+
+    Returns
+    -------
+    pandas.Series
+        Boolean, on `trials.index`; True for a kept trial.
+    """
+    keep = pd.Series(True, index=trials.index)
+    if exclude_nogo:
+        keep &= trials['choice'] != 0
+    if min_response_time is not False:
+        keep &= trials['response_time'] > min_response_time
+    if probability_left is not False:
+        keep &= trials['probabilityLeft'] == probability_left
+    if complete is not False:
+        keep &= trials[list(complete)].notna().all(axis=1)
+    if bounds is not False:
+        keep &= _clears_thresholds(trials, bounds)
+    return keep
+
 
 _RESPONSES_RESERVED_KEYS = {'times', 'trials'}
 
@@ -1952,30 +2007,10 @@ class PhotometrySession(PhotometrySessionLoader):
         criterion, each call recomputing the mask from scratch, the selection
         read back through the `trials` property. It diverges in its defaults —
         every criterion is off, so `filter_trials()` clears the mask and the
-        unfiltered table is reachable without a second method.
-
-        Parameters
-        ----------
-        exclude_nogo : bool
-            Drop the trials the mouse made no choice on (`choice == 0`).
-        min_response_time : float or False
-            Drop the false starts, `response_time <= min_response_time`, and
-            the trials with no `response_time` at all. Pass
-            `config.MIN_RESPONSE_TIME`.
-        probability_left : float or False
-            Keep only the trials in this block, e.g. `0.5` for the unbiased one.
-        complete : list of str or False
-            Drop the trials that are NaN in any of these columns. This is how a
-            model's dependent variable enters the selection: the column has to
-            be on the trials table first, which `add_trial_columns` does.
-        bounds : dict of str to (str, float) or False
-            Drop the trials whose value in each named column fails that
-            column's `(comparison, cutoff)` test — the pair `filter_sessions`
-            takes for the photometry QC cutoffs, one of '>=', '>', '<=', '<'.
-            A NaN fails every comparison, so a bounded column needs no entry in
-            `complete`. This is the criterion for a value that is present but
-            unusable, as `code_predictors` takes `log10(reaction_time)` and a
-            reaction time at or below zero codes to NaN downstream.
+        unfiltered table is reachable without a second method. The criteria
+        are `trial_mask`'s, which computes the mask. `complete` is how a
+        model's dependent variable enters the selection: the column has to be
+        on the trials table first, which `add_trial_columns` does.
 
         Returns
         -------
@@ -1988,21 +2023,7 @@ class PhotometrySession(PhotometrySessionLoader):
             'complete': complete,
             'bounds': bounds,
         }
-        trials = self._trials
-        keep = pd.Series(True, index=trials.index)
-        if exclude_nogo:
-            keep &= trials['choice'] != 0
-        if min_response_time is not False:
-            keep &= trials['response_time'] > min_response_time
-        if probability_left is not False:
-            keep &= trials['probabilityLeft'] == probability_left
-        if complete is not False:
-            keep &= trials[list(complete)].notna().all(axis=1)
-        if bounds is not False:
-            for column, (comparison, cutoff) in bounds.items():
-                keep &= _COMPARISONS[comparison](trials[column], cutoff)
-
-        self._trial_mask = keep
+        self._trial_mask = trial_mask(self._trials, **criteria)
         # Only the criteria in force, so the record reads as what was applied
         # rather than as the signature. It is what `fit_region_responses`
         # checks its dependent column against.

@@ -3641,6 +3641,36 @@ class TestFilterTrials:
         assert 'movement_time' in session.trials
 
 
+class TestTrialMask:
+    """Tests for the pure `trial_mask`, the mask `filter_trials` stores."""
+
+    def test_trial_mask_keeps_the_trials_clearing_each_criterion(self):
+        """Each criterion, alone, fails exactly the trial built to fail it."""
+        from iblnm.config import MIN_RESPONSE_TIME
+        from iblnm.data import trial_mask
+        trials = pd.DataFrame({
+            'choice': [1, 0, 1, 1, -1, 1],
+            'response_time': [0.8, 0.9, 0.02, 1.1, 0.7, 0.6],
+            'reaction_time': [0.2, 0.25, 0.1, -0.4, 0.15, 0.3],
+            'probabilityLeft': [0.5, 0.5, 0.5, 0.5, 0.5, 0.8],
+            'contrast': [25.0, 25.0, 25.0, 25.0, np.nan, 25.0],
+        }, index=[10, 11, 12, 13, 14, 15])
+
+        cases = [
+            ({'exclude_nogo': True}, 11),
+            ({'min_response_time': MIN_RESPONSE_TIME}, 12),
+            ({'bounds': {'reaction_time': ('>', 0)}}, 13),
+            ({'complete': ['contrast']}, 14),
+            ({'probability_left': 0.5}, 15),
+        ]
+        for criteria, failing in cases:
+            mask = trial_mask(trials, **criteria)
+            assert list(mask.index) == list(trials.index)
+            assert list(trials.index[~mask]) == [failing], criteria
+
+        assert trial_mask(trials).all()
+
+
 class TestExtractPerformance:
     """Tests for PhotometrySession.extract_performance()."""
 
