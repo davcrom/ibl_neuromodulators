@@ -1240,13 +1240,24 @@ neural rows stay fixed (`analysis.within_group_permutation`). Centering left
 the DDM block only within-mouse variation, so that is the variation the null
 shuffles.
 
+The CCA searches over weightings, so with 15 to 42 rows per cohort a large
+canonical correlation arises from noise alone. Each pair of a shrunk
+coefficient and a DDM parameter is therefore also tested on its own
+(`pair_correlations`): Spearman ρ within fiber, both centered on the fiber's
+mean, p on n − fibers − 1 degrees of freedom
+(`analysis.repeated_measures_spearman`), with Benjamini-Hochberg q-values
+within each (window, cohort), 12 tests per family. Conclusions are drawn
+within a cohort, never by comparing cohorts.
+
 Fitting writes tables and plotting reads only them:
 
 | File | Holds |
 |---|---|
 | `results/ddm-hmm/cca/{window}_states.parquet` | one row per (fiber, state): `subject`, `target_NM`, `hemisphere`, `state`, `n_trials`, each feature's coefficient, `_se` and `_shrunk`, each parameter raw and `_centered`, `neural_score`, `ddm_score` |
-| `results/ddm-hmm/cca/{window}_cohorts.csv` | one row per cohort: `target_NM`, `correlation`, `p_value`, `n_rows`, `w_neural_{feature}`, `w_ddm_{param}` |
-| `figures/ddm-hmm/cca/{window}.svg` | one column per cohort: neural against DDM canonical score, weights beneath |
+| `results/ddm-hmm/cca/{window}_cohorts.csv` | one row per cohort: `target_NM`, `correlation`, `p_value`, `n_rows`, `var_neural`, `var_ddm`, `w_neural_{feature}`, `w_ddm_{param}` |
+| `results/ddm-hmm/cca/{window}_rho.csv` | one row per (cohort, feature, parameter): `target_NM`, `feature`, `param`, `rho`, `p_value`, `q_value` |
+| `figures/ddm-hmm/cca/{window}.svg` | one column per cohort: neural against DDM canonical score, weights beneath, each titled with its block's variance explained |
+| `figures/ddm-hmm/cca/{window}_rho.svg` | ρ per (parameter, feature) row and cohort column, each cell printed with ρ and p, q < 0.05 outlined |
 
 ### `data/qc_photometry.pqt` — one row per (session, brain region)
 
