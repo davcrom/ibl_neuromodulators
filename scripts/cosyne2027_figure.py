@@ -469,7 +469,7 @@ def layout() -> tuple[plt.Figure, dict]:
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
-        'H': h.subplots(2, 2, sharex=True),
+        'H': h.subplots(2, 2, sharex=True, sharey=True),
         'I': i.subplots(1, 1, squeeze=False),
     }
     panels['F'] = np.array([[panels['F']]])
@@ -699,20 +699,20 @@ def analysis_group(one) -> PhotometrySessionGroup:
 def state_traces(group: PhotometrySessionGroup,
                  ranks: pd.DataFrame) -> pd.DataFrame:
     """Stimulus-locked traces of ``TRACE_TARGETS`` in each mouse's most and
-    least engaged state, mean ± within-mouse s.e.m. over recordings.
+    least engaged state, mean ± within-mouse s.e.m. over mice.
 
     Narrows ``group`` to the trace targets. The trials are those the stimulus
     model fitted (its stored magnitude table), each given its DDM state;
     traces are masked past feedback and not baseline-subtracted
-    (:func:`masked_recordings`), averaged within recording × state, then
-    over recordings, the SEM with each mouse's mean over the two states
-    removed (``responses.py``'s default ``subject_centered``).
+    (:func:`masked_recordings`), averaged within mouse × state, then over
+    mice, the SEM with each mouse's mean over the two states removed
+    (``subject_within``).
 
     Returns
     -------
     pandas.DataFrame
         ``target_NM``, ``event``, ``engagement``, ``time``, ``mean``, ``sem``,
-        ``n`` (recordings).
+        ``n`` (mice).
     """
     group.filter_sessions(session_types=('biased', 'ephys'),
                           targetnms=list(TRACE_TARGETS))
@@ -730,7 +730,7 @@ def state_traces(group: PhotometrySessionGroup,
     masking = RESPONSES['stimulus']['masking_events']
     return condition_traces(
         masked_recordings(_cohort_recordings(group, group.recordings), masking),
-        trials, masking, correct=False,
+        trials, masking, mode='subject_within', correct=False,
         group_cols=['target_NM', 'event', 'engagement', 'time'],
         center_across=['engagement'])
 
