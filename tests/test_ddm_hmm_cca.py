@@ -1,0 +1,151 @@
+"""Tests for scripts/ddm_hmm_cca.py."""
+import numpy as np
+import pandas as pd
+import pytest
+
+import scripts.ddm_hmm_cca as cca
+
+
+# =========================================================================
+# prepare_trials
+# =========================================================================
+
+def _session_frame():
+    """Six trials of one session's measured frame, new-format fit.
+
+    Trial 0 is kept; 1 falls in the no-response state; 2 is a nogo; 3 has a
+    0.03 s response time; 4 a negative reaction time; 5 is kept and sits on a
+    midline fiber's blank hemisphere.
+    """
+    return pd.DataFrame({
+        'trial': [0, 1, 2, 3, 4, 5],
+        'stimOnTrigger_times': [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
+        'firstMovement_times': [10.2, 20.3, 30.4, 40.01, 49.9, 60.1],
+        'response_times': [10.5, 20.6, 30.7, 40.03, 50.4, 60.8],
+        'choice': [1, 1, 0, -1, 1, -1],
+        'contrast': [25.0] * 6,
+        'stim_side': ['left'] * 6,
+        'feedbackType': [1, -1, 1, 1, -1, 1],
+        'omission': [0, 1, 0, 0, 0, 0],
+        'viterbi_state': [0, 2, 1, 0, 1, 1],
+        'p_state_0': [0.9, 0.0, 0.1, 0.8, 0.2, 0.1],
+        'p_state_1': [0.1, 0.0, 0.9, 0.2, 0.8, 0.9],
+        'p_state_2': [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        'hemisphere': ['l', 'l', 'l', 'l', 'l', None],
+    })
+
+
+_ATTRS = {'state': np.array([0, 1, 2]),
+          'kind': np.array(['ddm', 'ddm', 'omission'])}
+
+
+def test_prepare_trials_adds_timings_and_applies_the_model_criteria():
+    """No-response, nogo, false-start and negative-RT trials all drop out.
+
+    Both durations are measured from stimulus onset, as
+    `extract_trial_timings` defines them: `reaction_time` to first movement,
+    `response_time` to the choice.
+    """
+    prepared = cca.prepare_trials(_session_frame(), _ATTRS)
+
+    assert list(prepared['trial']) == [0, 5]
+    np.testing.assert_allclose(prepared['reaction_time'], [0.2, 0.1])
+    np.testing.assert_allclose(prepared['response_time'], [0.5, 0.8])
+    assert list(prepared['state']) == [0, 1]
+    assert list(prepared['hemisphere']) == ['l', '']
+
+
+# =========================================================================
+# fit_fiber_states
+# =========================================================================
+
+def _state_trials(rng, state, n, n_errors, log_rt_mean):
+    """`n` prepared trials in one state, `n_errors` of them incorrect."""
+    return pd.DataFrame({
+        'state': state,
+        'contrast': rng.choice([0.0, 6.25, 12.5, 25.0, 100.0], n),
+        'side': rng.choice(['contra', 'ipsi'], n),
+        'choice_side': rng.choice(['contra', 'ipsi'], n),
+        'feedbackType': rng.permutation([-1] * n_errors + [1] * (n - n_errors)),
+        'response_time': 10 ** rng.normal(log_rt_mean, 0.2, n),
+    })
+
+
+def _fiber(slopes, offset_state_rt=0.0, rt_weight=0.0, intercepts=None,
+           extra=()):
+    """One fiber's pooled trials, response built from the fiber-coded design.
+
+    The response is `intercept + slope × contrast + rt_weight × log RT +
+    noise` per state, with contrast and log RT coded over the whole fiber.
+    State 0's response times are shifted by `offset_state_rt` in log10 units.
+    `extra` adds (state, n, n_errors) states with a flat response.
+    """
+    rng = np.random.default_rng(0)
+    intercepts = intercepts or {state: 0.0 for state in slopes}
+    frames = [_state_trials(rng, state, 300, 60,
+                            offset_state_rt if state == 0 else 0.0)
+              for state in slopes]
+    frames += [_state_trials(rng, state, n, n_errors, 0.0)
+               for state, n, n_errors in extra]
+    frame = pd.concat(frames, ignore_index=True)
+    coded = cca.PhotometrySession.code_predictors(frame)
+    frame['stimulus'] = (frame['state'].map(intercepts).fillna(0.0)
+                         + frame['state'].map(slopes).fillna(0.0)
+                         * coded['contrast']
+                         + rt_weight * coded['log_response_time']
+                         + rng.normal(0, 0.1, len(frame)))
+    return frame
+
+
+def test_fit_fiber_states_recovers_each_states_contrast_slope():
+    """Each state's own slope; under-sized states get no row.
+
+    State 3 has only 4 errors and state 4 only 40 trials, both under the
+    thresholds that keep `reward` and `contrast:reward` estimable.
+    """
+    slopes = {0: 1.0, 1: -0.5, 2: 2.0}
+    frame = _fiber(slopes, extra=[(3, 200, 4), (4, 40, 10)])
+
+    fits = cca.fit_fiber_states(frame, 'stimulus')
+
+    assert sorted(fits['state']) == [0, 1, 2]
+    assert (fits['window'] == 'stimulus').all()
+    assert list(fits.set_index('state').loc[[0, 1, 2], 'n_trials']) == [300] * 3
+    recovered = fits.set_index('state')['contrast']
+    for state, slope in slopes.items():
+        assert recovered[state] == pytest.approx(slope, abs=0.05)
+    assert {f'{feature}_se' for feature in cca.FEATURES} <= set(fits.columns)
+    assert (fits['contrast_se'] > 0).all()
+
+
+def test_fit_fiber_states_centers_response_time_over_the_whole_fiber():
+    """A state off the fiber's mean response time keeps its own intercept.
+
+    State 0's response times run 0.3 log10 units long. Coded over the fiber,
+    its intercept is the response at the fiber's mean response time, which is
+    the intercept the response was built with; coded within the state, it
+    would shift by `rt_weight × offset`.
+    """
+    frame = _fiber({0: 1.0, 1: 1.0}, offset_state_rt=0.3, rt_weight=2.0,
+                   intercepts={0: 0.5, 1: -0.5})
+
+    fits = cca.fit_fiber_states(frame, 'stimulus').set_index('state')
+
+    assert fits.loc[0, 'Intercept'] == pytest.approx(0.5, abs=0.05)
+    assert fits.loc[1, 'Intercept'] == pytest.approx(-0.5, abs=0.05)
+
+
+def test_fit_fiber_states_drops_trials_with_no_response_in_the_window():
+    """A trial NaN in the window's column is not counted or fitted."""
+    frame = _fiber({0: 1.0})
+    frame.loc[:9, 'stimulus'] = np.nan
+
+    fits = cca.fit_fiber_states(frame, 'stimulus')
+
+    assert list(fits['n_trials']) == [290]
+
+
+def test_fit_fiber_states_returns_an_empty_frame_when_no_state_fits():
+    frame = _fiber({}, extra=[(4, 40, 10)])
+
+    assert cca.fit_fiber_states(frame, 'stimulus').empty
