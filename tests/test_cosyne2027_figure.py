@@ -6,29 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
-from matplotlib.transforms import Bbox
 
 import scripts.cosyne2027_figure as fig1
 from iblnm.data import PhotometrySession
-
-
-# =========================================================================
-# engagement_ranks
-# =========================================================================
-
-def test_engagement_ranks_one_row_per_state_lowest_pc1_first():
-    # Two mice x three states, each state repeated once per measure, as
-    # encoding_values.parquet holds them.
-    pc1 = {('M1', 1): 0.5, ('M1', 2): -2.4, ('M1', 3): 2.0,
-           ('M2', 1): -1.0, ('M2', 2): 0.0, ('M2', 3): 1.0}
-    values = pd.DataFrame([
-        {'mouse': mouse, 'state': state, 'PC1': value, 'measure': measure}
-        for (mouse, state), value in pc1.items()
-        for measure in ('baseline', 'stimulus')])
-    ranks = fig1.engagement_ranks(values).set_index(['mouse', 'state'])['rank']
-    assert len(ranks) == 6
-    assert ranks.to_dict() == {('M1', 1): 2, ('M1', 2): 1, ('M1', 3): 3,
-                               ('M2', 1): 1, ('M2', 2): 2, ('M2', 3): 3}
 
 
 # =========================================================================
@@ -49,98 +29,6 @@ def test_dataset_counts_unique_mice_and_sessions_per_target():
     assert counts.to_dict('records') == [
         {'target_NM': 'DR-5HT', 'mice': 1, 'sessions': 1},
         {'target_NM': 'VTA-DA', 'mice': 2, 'sessions': 3}]
-
-
-# =========================================================================
-# effect_rows
-# =========================================================================
-
-def test_effect_rows_one_target_in_effect_order():
-    # Two events × two predictors for two targets; the effects ask for three
-    # of VTA-DA's cells, out of table order.
-    table = pd.DataFrame([
-        {'target_NM': t, 'event': e, 'predictor': p,
-         'delta_r2_above_null': i}
-        for i, (t, e, p) in enumerate(
-            (t, e, p) for t in ('VTA-DA', 'DR-5HT')
-            for e in ('stim', 'fb') for p in ('contrast', 'reward'))])
-    effects = [('event', 'fb', 'reward', 'r'), ('event', 'stim', 'contrast', 'c'),
-               ('event', 'stim', 'reward', 'x')]
-    rows = fig1.effect_rows(table, 'VTA-DA', effects)
-    assert rows['delta_r2_above_null'].tolist() == [3, 0, 1]
-
-
-def test_draw_formula_bolds_tested_terms_and_grays_covariates():
-    fig, axes = plt.subplots(1, 3)
-    texts = fig1.draw_formula(axes, [('y ~ ', False), ('choice ', True),
-                                     ('+ side', False)])
-    assert ''.join(t.get_text() for t in texts) == 'y ~ choice + side'
-    styles = [(t.get_fontweight(), t.get_color()) for t in texts]
-    assert styles[1] == ('bold', 'black')
-    assert styles[0] == styles[2] == ('normal', 'gray')
-    plt.close(fig)
-
-
-def test_draw_formula_centers_the_line_over_the_row_of_axes():
-    fig, axes = plt.subplots(1, 3, figsize=(6, 2))
-    texts = fig1.draw_formula(axes, [('response ~ ', False), ('choice ', True),
-                                     ('+ C(contrast)*side', False)])
-    renderer = fig.canvas.get_renderer()
-    fig.canvas.draw()
-    line = Bbox.union([t.get_window_extent(renderer) for t in texts])
-    row = Bbox.union([ax.get_window_extent(renderer) for ax in axes])
-    assert (line.x0 + line.x1) / 2 == pytest.approx((row.x0 + row.x1) / 2,
-                                                    abs=1)
-    assert line.y0 > row.y1
-    plt.close(fig)
-
-
-def test_panels_a_and_b_read_the_same_behaviors_in_the_same_order():
-    # The cosyne2027 tables as written: A keyed on the stimulus event and the
-    # behavioral predictor, B on the behavioral outcome and the baseline. Each
-    # cell's value is its behavior's position in choice, feedback, RT.
-    order = {'choice': 0, 'feedback': 1, 'rt': 2}
-    response = pd.DataFrame([
-        {'target_NM': 'VTA-DA', 'event': event, 'predictor': predictor,
-         'delta_r2_above_null': order[behavior]}
-        for event in ('stimOnTrigger_times', 'feedback_times')
-        for predictor, behavior in [('log_response_time', 'rt'),
-                                    ('reward', 'feedback'),
-                                    ('choice_side', 'choice')]])
-    baseline = pd.DataFrame([
-        {'target_NM': 'VTA-DA', 'outcome': outcome, 'predictor': 'baseline',
-         'delta_r2_above_null': order[behavior]}
-        for outcome, behavior in [('log_response_time', 'rt'),
-                                  ('accuracy', 'feedback'),
-                                  ('choice', 'choice')]])
-    a = fig1.effect_rows(response, 'VTA-DA', fig1.ENCODING_EFFECTS)
-    b = fig1.effect_rows(baseline, 'VTA-DA', fig1.PREDICTION_EFFECTS)
-    assert a['event'].eq('stimOnTrigger_times').all()
-    assert a['delta_r2_above_null'].tolist() == [0, 1, 2]
-    assert b['delta_r2_above_null'].tolist() == [0, 1, 2]
-
-
-# =========================================================================
-# state_rho_matrix
-# =========================================================================
-
-def test_state_rho_matrix_rows_by_property_columns_by_target():
-    # Every (param, measure, quantity) per target, rho encoding its position
-    # so a misplaced cell reads wrong; one extra row the figure does not show.
-    targets = fig1.TARGETS
-    rows = [(param, measure, quantity)
-            for measure, quantity, param in fig1.STATE_ROWS]
-    stats = pd.DataFrame(
-        [{'target_NM': t, 'param': p, 'measure': m, 'quantity': q,
-          'rho': 0.1 * i + 0.01 * j, 'q_value': 0.01 if (i, j) == (0, 1) else 0.5}
-         for j, t in enumerate(targets) for i, (p, m, q) in enumerate(rows)]
-        + [{'target_NM': 'VTA-DA', 'param': 'PC2', 'measure': 'baseline',
-            'quantity': 'magnitude', 'rho': 9.0, 'q_value': 0.0}])
-    rho, q = fig1.state_rho_matrix(stats)
-    assert rho.shape == q.shape == (len(rows), len(targets))
-    assert list(rho.columns) == targets
-    assert rho.iloc[3, 2] == pytest.approx(0.32)
-    assert (q < 0.05).to_numpy().sum() == 1 and q.iloc[0, 1] < 0.05
 
 
 # =========================================================================

@@ -3,12 +3,12 @@ COSYNE 2027 Figure 1
 
 The abstract's one composite figure (`abstracts/COSYNE2027/main.tex`), drawn
 from the stored result tables, the session store and the existing drawers. No
-model is refitted. Panels follow `abstracts/COSYNE2027/figure_requests.md`;
-design in `specs/cosyne2027-figure.md`.
+model is refitted. A is the task schematic and its trial events, B the
+population brains, each over its stimulus-onset average split by contrast;
+C to E the DDM-HMM states; F to H how responses vary with them.
 
 Output:
     abstracts/COSYNE2027/fig/figure1.{svg,pdf}
-    abstracts/COSYNE2027/fig/icons/*.png   — icon crops, exported once
 
 Usage (from the repository root):
     python -m scripts.cosyne2027_figure
@@ -23,22 +23,26 @@ from typing import NamedTuple
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy.stats import gaussian_kde
 
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
-from matplotlib.text import Annotation
-from matplotlib.transforms import Bbox
 
 from iblnm.config import (
-    DDM_HMM_K, PROJECT_ROOT, RESPONSES, RESPONSES_DIR, SESSIONS_FPATH,
-    SESSIONS_H5_DIR, TARGETNM_COLORS, TARGETNM2POSITION,
+    ANALYSIS_CONTRASTS, DDM_HMM_K, NM_CMAPS, PROJECT_ROOT, RESPONSES,
+    RESPONSES_DIR, SESSIONS_FPATH, SESSIONS_H5_DIR, STATE_RANK_COLORS,
+    TARGETNM_COLORS, TARGETNM2POSITION, TRACE_INSET_TARGETNMS,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import (
-    draw_forest, draw_state_encoding_panel,
+from iblnm.vis import _draw_traces, draw_state_encoding_panel
+from scripts.ddm_hmm_overview import (
+    behavioral_frame, engagement_ranks, load_session_states,
 )
-from scripts.ddm_hmm_overview import behavioral_frame, load_session_states
+from scripts.ddm_hmm_cca import (
+    FIBER_KEYS, PANEL_FEATURES, RESULTS_DIR as CCA_DIR, WINDOWS,
+)
 from scripts.responses import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
 )
@@ -67,10 +71,23 @@ CRE_LINES = {'VTA-DA': 'DAT-Cre', 'SNc-DA': 'DAT-Cre', 'DR-5HT': 'SERT-Cre',
 # Target-NM as the abstract names it: the basal forebrain, not NBM alone.
 DISPLAY_NAMES = {'NBM-ACh': 'BF-ACh'}
 BRAIN_SCALE = 1.15  # fills the column pitch, leaving a few points between
-# Left column rows, top to bottom: spacer, brains, spacer, A, spacer, B,
-# spacer. A and B are 3 rows tall each; the spacers above them hold their
-# formulas.
-STRIP_ROWS = [0.7, 26, 18.65, 31, 14.65, 31, 0.01]
+# Left column rows, top to bottom, as (name, relative height), summing to
+# 122; unnamed rows are empty spacers. The task row holds the cartoon and the
+# trial events; the other named rows are one axes per population, the brains
+# and averages. The spacer above the brains holds their captions, the one
+# below their overhang (BRAIN_SCALE).
+STRIP_ROWS = [(None, 0.7), ('task', 50.6), (None, 7), ('brains', 23.4),
+              (None, 4.5), ('etas', 28.8), (None, 7)]
+# The IBL task cartoon (correct and error trial; the eLife 2021 figure), the
+# bitmap image in task.svg's scratch sheet.
+TASK_ID = 'image832'
+TASK_COLUMNS = 2  # of the strip's population columns; the events the rest
+OUTCOME_COLORS = {1: '#2ca02c', -1: '#d62728'}  # the cartoon's green and red
+EVENTS_XLIM = (-0.3, 2.0)  # seconds from stimulus onset
+WATER_COLOR = '#4a90d9'  # the cartoon's water drop
+ETA_XLIM = (-0.2, 0.6)  # seconds from stimulus onset
+ETA_EVENT = RESPONSES['stimulus']['event']
+ETA_INSET = [0.62, 0.58, 0.36, 0.38]  # as vis.plot_mean_response_traces
 
 # Brain -> targets.svg group holding that population's sagittal section.
 BRAIN_GROUPS = {'VTA-DA': 'g162377-0', 'SNc-DA': 'g162389-4',
@@ -93,58 +110,19 @@ DDM_CROPS = {
     'E': ((0.0, 246.0, 209.0, 114.0), (_LETTER_BOX, (205.0, 0, 4.0, 95))),
 }
 
-# Forest-plot rows, (key column, key value, predictor, label), from
-# scripts/cosyne2027.py's tables. The same three behaviors, in the same order,
-# in both panels. A: the stimulus response's unique variance from each
-# behavior; B: each behavior's unique variance from baseline activity.
-ENCODING_EFFECTS = [
-    ('event', 'stimOnTrigger_times', 'choice_side', 'choice'),
-    ('event', 'stimOnTrigger_times', 'reward', 'outcome'),
-    ('event', 'stimOnTrigger_times', 'log_response_time', 'RT'),
-]
-PREDICTION_EFFECTS = [
-    ('outcome', 'choice', 'baseline', 'choice'),
-    ('outcome', 'accuracy', 'baseline', 'outcome'),
-    ('outcome', 'log_response_time', 'baseline', 'RT'),
-]
-# Each panel's model (scripts/cosyne2027.py), as (text, tested) segments for
-# draw_formula: the scored terms bold, the covariates gray. Spaces trail a
-# segment, never lead one: a leading space takes no width when placed.
-_COVARIATES = '+ C(contrast)*side + C(block) + ITI length'
-ENCODING_FORMULA = [('response ~ ', False), ('choice ', True),
-                    ('+ ', False), ('outcome ', True), ('+ ', False),
-                    ('log(RT) ', True),
-                    (f'{_COVARIATES} + movement vigor', False)]
-PREDICTION_FORMULA = [('{choice, outcome, log(RT)} ~ ', False),
-                      ('baseline activity ', True), (_COVARIATES, False)]
-MIN_FOREST_SPAN = 0.02  # ΔR²
-FORMULA_PAD = 2  # points between A's and B's formula and their axes
-COSYNE2027_DIR = PROJECT_ROOT / 'results/cosyne2027'
-UNIQUE_VARIANCE_LABEL = 'ΔR² above null'
 
-# Engagement rank 1 (most engaged) to 3 (least), in the DDM-HMM figure's state
-# colors, so its key reads for the whole figure.
-STATE_RANK_COLORS = ('#0072b2', '#e69f00', '#009e73')
-# PC1 on the same scale: low (engaged) blue through yellow to high
+# PC1 on STATE_RANK_COLORS' scale: low (engaged) blue through yellow to high
 # (disengaged) green.
 ENGAGEMENT_CMAP = LinearSegmentedColormap.from_list('engagement',
                                                     STATE_RANK_COLORS)
 RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 
-# Panel G rows: (measure, quantity, param, label), as encoding_stats.csv keys
-# them; PC1 is the disengagement axis.
-STATE_ROWS = [('baseline', 'magnitude', 'PC1'),
-              ('stimulus', 'magnitude', 'PC1'),
-              ('feedback', 'magnitude', 'PC1'),
-              ('stimulus', 'outcome', 'PC1'),
-              ('stimulus', 'contrast', 'PC1'),
-              ('stimulus', 'magnitude', 'k'),
-              ('feedback', 'side', 'contra_bias')]
-FACTOR_LABELS = {'magnitude': 'mean', 'outcome': 'outcome',
-                 'contrast': 'contrast', 'side': 'side'}
-PARAM_LABELS = {'PC1': 'PC1: disengagement', 'k': 'drift gain (k)',
-                'contra_bias': 'contra. bias (a₀ toward contra side)'}
+# Panel F: each response model term's within-fiber ρ against PC1, the
+# disengagement axis, per window (scripts/ddm_hmm_cca.py's pc1_panel).
 STATE_ALPHA = 0.05
+# Panel H: the stimulus contrast coefficient against PC1 in one cohort
+# (scripts/ddm_hmm_cca.py's pc1_contrast).
+CONTRAST_TARGET = 'SNc-DA'
 
 # Panel G's columns: the two populations with both signatures, then NE
 # (response only). Its rows are the halves of each session's trials, so a
@@ -152,49 +130,6 @@ STATE_ALPHA = 0.05
 TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE')
 SESSION_HALVES = ('early', 'late')
 TRACE_XLIM = (-0.5, 1.0)  # seconds from stimulus onset
-DDM_HMM_STATS_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_stats.csv'
-
-
-def engagement_ranks(values: pd.DataFrame) -> pd.DataFrame:
-    """Rank each mouse's DDM states from most to least engaged.
-
-    State labels are not aligned across mice, so states are compared by their
-    position on PC1 (the disengagement axis: lower drift gain, higher bound,
-    stronger bias) within the mouse. Rank 1 is the lowest PC1, the most
-    engaged state.
-
-    Parameters
-    ----------
-    values : pandas.DataFrame
-        ``encoding_values.parquet`` rows (or any frame with ``mouse``,
-        ``state`` and ``PC1``); a (mouse, state) may repeat.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per (mouse, state): ``mouse``, ``state``, ``PC1``, ``rank``.
-    """
-    states = values[['mouse', 'state', 'PC1']].drop_duplicates(['mouse', 'state'])
-    return states.assign(
-        rank=states.groupby('mouse')['PC1'].rank(method='first').astype(int)
-    ).reset_index(drop=True)
-
-
-def state_rho_matrix(stats: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Panel G's ρ and q-value grids, as ``encoding_stats.csv`` stores them.
-
-    Returns
-    -------
-    rho, q : pandas.DataFrame
-        Rows ``STATE_ROWS``, indexed by (measure, quantity, param); columns
-        ``TARGETS``.
-    """
-    keys = ['measure', 'quantity', 'param']
-    rows = pd.MultiIndex.from_tuples(STATE_ROWS, names=keys)
-    rho, q = (stats.pivot_table(index=keys, columns='target_NM', values=value)
-              .reindex(index=rows, columns=TARGETS)
-              for value in ('rho', 'q_value'))
-    return rho, q
 
 
 def masked_recordings(recordings: Iterable, masking_events: list[str]) -> Iterator:
@@ -351,24 +286,6 @@ def dataset_counts(ols: pd.DataFrame) -> pd.DataFrame:
             .reset_index())
 
 
-def effect_rows(table: pd.DataFrame, target_nm: str,
-                effects: list[tuple]) -> pd.DataFrame:
-    """One target's per-target table rows, one per effect, in effect order.
-
-    Parameters
-    ----------
-    table : pandas.DataFrame
-        Per-target pooled table, keyed on ``target_NM``, ``predictor`` and
-        each effect's key column.
-    effects : list of tuple
-        ``(key column, key value, predictor, label)``.
-    """
-    target = table[table['target_NM'] == target_nm]
-    return pd.concat([
-        target[(target[column] == value) & (target['predictor'] == predictor)]
-        for column, value, predictor, _ in effects], ignore_index=True)
-
-
 # =========================================================================
 # I/O and layout
 # =========================================================================
@@ -377,13 +294,14 @@ def export_vectors() -> dict[str, str]:
     """Export the vector sources once with Inkscape, then read them.
 
     Each brain is its ``targets.svg`` group alone (unused definitions, among
-    them the other brains' bitmaps, dropped); the DDM-HMM figure is its PDF
-    page as SVG, cropped later by viewBox.
+    them the other brains' bitmaps, dropped), and the task cartoon its
+    ``task.svg`` image alone; the DDM-HMM figure is its PDF page as SVG,
+    cropped later by viewBox.
 
     Returns
     -------
     dict of str to str
-        Target-NM, or ``'ddm_hmm'``, -> SVG text.
+        Target-NM, ``'ddm_hmm'`` or ``'task'`` -> SVG text.
     """
     VECTOR_DIR.mkdir(parents=True, exist_ok=True)
     exports = {target_nm: [str(ICONS_SRC / 'targets.svg'),
@@ -391,6 +309,8 @@ def export_vectors() -> dict[str, str]:
                            '--vacuum-defs']
                for target_nm, group_id in BRAIN_GROUPS.items()}
     exports['ddm_hmm'] = [str(DDM_HMM_PDF)]
+    exports['task'] = [str(ICONS_SRC / 'task.svg'), f'--export-id={TASK_ID}',
+                       '--export-id-only', '--vacuum-defs']
     for name, args in exports.items():
         svg = VECTOR_DIR / f'{name}.svg'
         if not svg.exists():
@@ -414,8 +334,9 @@ def vector_slots(panels: dict, vectors: dict[str, str]) -> list[tuple]:
         drawn ``BRAIN_SCALE`` times their axes, over the gaps between
         columns, which are otherwise too narrow for them.
     """
-    slots = []
-    for ax, target_nm in zip(panels['strip'][0], TARGETS):
+    slots = [(panels['task'], Placement(vectors['task'], (), prefix='task'),
+              1.0)]
+    for ax, target_nm in zip(panels['brains'], TARGETS):
         slots.append((ax, Placement(vectors[target_nm], (), prefix=target_nm),
                       BRAIN_SCALE))
     for letter, (region, blanks) in DDM_CROPS.items():
@@ -447,8 +368,9 @@ def place_vectors(svg: str, slots: list[tuple]) -> str:
 def layout() -> tuple[plt.Figure, dict]:
     """The figure and every panel's axes.
 
-    Row 1, two columns of one height: the population strip (``'strip'``: one
-    column per population, its brain above the A and B forest plots); and C
+    Row 1, two columns of one height: the population strip (the task
+    schematic ``'task'`` over one column per population, its brain
+    ``'brains'`` over its stimulus average ``'etas'``); and C
     (state diagram beside the state curves, crops C and E) above D (example
     session, crop D) beside the state space (``'F'``, under the curves).
     Row 2: the ρ heatmap, the traces (populations by session half), the
@@ -467,19 +389,14 @@ def layout() -> tuple[plt.Figure, dict]:
     # example session under the diagram, the state space under the curves.
     ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
     ce_widths = [DDM_CROPS[k][0][2] / DDM_CROPS[k][0][3] for k in 'CE']
-    params = list(dict.fromkeys(param for *_, param in STATE_ROWS))
     panels = {
-        # Brains, A, B at fixed sizes (row heights in points); the height
-        # left over in the column goes to the empty rows around them.
-        'strip': _spaced_rows(strip, STRIP_ROWS),
+        **_spaced_rows(strip, STRIP_ROWS),
         **dict(zip('CE', ce_row.subplots(
             1, 2, gridspec_kw={'width_ratios': ce_widths}))),
         # Separate subfigures, so E's axis labels do not shrink D's row.
         **{key: sub.subplots() for key, sub in zip(
             'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0], wspace=0))},
-        'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
-            'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
-                              for param in params]}),
+        'G': g.subplots(1, len(WINDOWS), sharey=True, squeeze=False),
         'H': h.subplots(len(SESSION_HALVES), len(TRACE_TARGETS), sharex=True,
                         sharey=True),
         'I': i.subplots(1, 1, squeeze=False),
@@ -488,15 +405,30 @@ def layout() -> tuple[plt.Figure, dict]:
     return fig, panels
 
 
-def _spaced_rows(subfig, heights: list[float]) -> np.ndarray:
-    """``len(TARGETS)`` columns of axes in rows of the given relative
-    heights, the odd rows (brains, A, B) returned and the even rows left as
-    empty spacers."""
-    axes = subfig.subplots(len(heights), len(TARGETS),
+def _spaced_rows(subfig, rows: list[tuple]) -> dict:
+    """The strip's axes from ``STRIP_ROWS``, by row name: the ``'task'`` row
+    split into the cartoon (``'task'``, the first ``TASK_COLUMNS`` columns)
+    and the trial-event axes (``'events'``, the rest), the others one row of
+    ``len(TARGETS)`` axes each; spacer rows left empty."""
+    names, heights = zip(*rows)
+    axes = subfig.subplots(len(rows), len(TARGETS),
                            gridspec_kw={'height_ratios': heights})
-    for ax in axes[::2].flat:
-        ax.remove()
-    return axes[1::2]
+    grid = axes[0, 0].get_gridspec()
+    panels = {}
+    for r, (name, row) in enumerate(zip(names, axes)):
+        if name and name != 'task':
+            panels[name] = row
+            continue
+        for ax in row:
+            ax.remove()
+        if name:
+            # A nested grid over the whole row, so the event axes' labels
+            # widen no population column's margin.
+            row_grid = grid[r, :].subgridspec(1, 2, width_ratios=[
+                TASK_COLUMNS, len(TARGETS) - TASK_COLUMNS])
+            panels['task'] = subfig.add_subplot(row_grid[0])
+            panels['events'] = subfig.add_subplot(row_grid[1])
+    return panels
 
 
 def panel_letter(ax: plt.Axes, letter: str, x: float = -0.1,
@@ -519,81 +451,7 @@ def label_brains(axes: np.ndarray, counts: pd.DataFrame) -> None:
                      f"({CRE_LINES[target_nm]})\n"
                      f"{row['mice']} mice, {row['sessions']} sess.",
                      color=TARGETNM_COLORS[target_nm], fontsize=TICK_SIZE,
-                     linespacing=1.0, pad=7)  # clears the enlarged brain
-
-
-def draw_formula(axes: Iterable[plt.Axes],
-                 segments: list[tuple[str, bool]]) -> list:
-    """Write a model formula centered just above a row of axes, the tested
-    terms bold black and the rest gray.
-
-    Each segment is placed at the right end of the one before it, so the
-    styles can differ within one line. The first is anchored to the row's
-    top center, read at draw time so it follows the layout, and offset left
-    by half the line's width, which depends on the fonts alone. Out of the
-    layout, like the letters.
-
-    Parameters
-    ----------
-    axes : iterable of matplotlib.axes.Axes
-        The row the formula spans.
-    segments : list of (str, bool)
-        The formula's pieces in order, each with whether it is tested.
-
-    Returns
-    -------
-    list of matplotlib.text.Annotation
-        One per segment, in order.
-    """
-    axes = list(axes)
-    fig = axes[0].figure
-
-    def row(renderer) -> Bbox:
-        return Bbox.union([ax.get_window_extent(renderer) for ax in axes])
-
-    texts, anchor = [], {'xy': (0.5, 1), 'xycoords': row,
-                         'xytext': (0, FORMULA_PAD),
-                         'textcoords': 'offset points'}
-    for text, tested in segments:
-        texts.append(fig.add_artist(Annotation(
-            text, **anchor, va='bottom', fontsize=TICK_SIZE,
-            fontweight='bold' if tested else 'normal',
-            color='black' if tested else 'gray', annotation_clip=False,
-            in_layout=False)))
-        anchor = {'xy': (1, 0), 'xycoords': texts[-1]}
-    renderer = fig.canvas.get_renderer()
-    width = sum(t.get_window_extent(renderer).width for t in texts)
-    texts[0].xyann = (-width / 2 * 72 / fig.dpi, FORMULA_PAD)
-    return texts
-
-
-def draw_forest_column(axes: np.ndarray, target_nm: str,
-                       tables: tuple[pd.DataFrame, pd.DataFrame]) -> None:
-    """One population's A (encoding) and B (prediction) forest plots, each on
-    its own x-scale, marks scaled to the abstract's figure."""
-    for ax, table, effects in zip(axes, tables,
-                                  (ENCODING_EFFECTS, PREDICTION_EFFECTS)):
-        draw_forest(ax, effect_rows(table, target_nm, effects),
-                    [label for *_, label in effects],
-                    TARGETNM_COLORS[target_nm])
-        for artist in ax.collections:
-            match artist.get_gid():
-                case 'pooled':
-                    artist.set_sizes([9])
-                    artist.set_linewidth(0.6)
-                    # Filled gray when not significant, not hollow.
-                    artist.set_facecolors(artist.get_edgecolors())
-                case 'interval':
-                    artist.set_linewidth(1.0)
-        ax.tick_params(labelsize=TICK_SIZE)
-        for label in ax.get_yticklabels():
-            label.set(multialignment='center', linespacing=0.85)
-        # Two ticks, 0 and the top rounded up to 0.01 with a floor, so a null
-        # population's tiny intervals do not zoom to three-decimal ticks.
-        low, high = ax.get_xlim()
-        top = max(np.ceil(high * 100) / 100, MIN_FOREST_SPAN)
-        ax.set_xlim(min(low, -0.1 * top), 1.1 * top)  # room past the tick
-        ax.set_xticks([0, top], ['0.00', f'{top:.2f}'])
+                     linespacing=1.0, pad=2)
 
 
 def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
@@ -614,56 +472,65 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     ax.set_anchor('SW')  # toward D, no gap, and down
 
 
-def draw_state_heatmap(axes: np.ndarray, rho: pd.DataFrame,
-                       q: pd.DataFrame) -> None:
-    """ρ heatmaps, one grid per state parameter, titled by it, cells with
-    q < ``STATE_ALPHA`` outlined. Each row is labelled ``factor\\n@ event``
-    on the left."""
-    params = rho.index.get_level_values('param')
-    for ax, param in zip(axes[:, 0], dict.fromkeys(params)):
-        rows = params == param
-        image = ax.imshow(rho[rows].to_numpy(), cmap='RdBu_r', vmin=-1,
-                          vmax=1, aspect='auto', interpolation='nearest')
+def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
+    """Within-fiber ρ of each ``PANEL_FEATURES`` model term against PC1, one
+    axes per window in ``WINDOWS``, populations in rows, cells with
+    q < ``STATE_ALPHA`` outlined (``vis.plot_pc1_panel``'s layout, drawn into
+    this figure's axes).
+
+    ``pairs`` is every window's ``{window}_pc1_rho.csv`` from
+    ``scripts/ddm_hmm_cca.py``: ``window``, ``target_NM``, ``feature``,
+    ``rho``, ``q_value``.
+    """
+    for ax, window in zip(axes[0], WINDOWS):
+        rho, q = (pairs[pairs['window'] == window]
+                  .pivot(index='target_NM', columns='feature', values=value)
+                  .reindex(index=list(TARGETS), columns=list(PANEL_FEATURES))
+                  for value in ('rho', 'q_value'))
+        image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
+                          aspect='auto', interpolation='nearest')
         # Outlines on the cell borders, unclipped so the axes edge does not
         # halve them.
-        for row, col in zip(*np.nonzero((q[rows] < STATE_ALPHA).to_numpy())):
+        for row, col in zip(*np.nonzero((q < STATE_ALPHA).to_numpy())):
             ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
                                    edgecolor='k', linewidth=1.6,
                                    clip_on=False))
-        ax.set_yticks(range(rows.sum()), [
-            f'{FACTOR_LABELS[quantity]}\n@ {measure}'
-            for measure, quantity, _ in rho[rows].index],
-            multialignment='center')
-        ax.set_title(PARAM_LABELS[param], pad=2)
-        ax.set_xticks([])
-    # Region names only; the population is the tick color.
-    axes[-1, 0].set_xticks(range(len(TARGETS)),
-                           [DISPLAY_NAMES.get(t, t).split('-')[0]
-                            for t in TARGETS])
-    for tick, target_nm in zip(axes[-1, 0].get_xticklabels(), TARGETS):
+        ax.set_xticks(range(len(PANEL_FEATURES)),
+                      list(PANEL_FEATURES.values()), rotation=45, ha='right')
+        ax.set_title(window, pad=2)
+    # Populations as the strip labels them; the population is the tick color.
+    axes[0, 0].set_yticks(range(len(TARGETS)),
+                          [DISPLAY_NAMES.get(t, t) for t in TARGETS])
+    for tick, target_nm in zip(axes[0, 0].get_yticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
     colorbar = axes[0, 0].figure.colorbar(
-        image, ax=axes[:, 0], shrink=0.8, aspect=30, ticks=[-1, 0, 1])
-    colorbar.ax.set_title('ρ')
+        image, ax=axes[0], shrink=0.8, aspect=30, ticks=[-1, 0, 1])
+    colorbar.ax.set_title('ρ with\nPC1', fontsize=LABEL_SIZE)
 
 
-def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
-                 ranks: pd.DataFrame) -> None:
-    """VTA-DA stimulus contrast coding against PC1, one line per recording,
-    states colored by engagement rank."""
-    cell = values[(values['target_NM'] == 'VTA-DA')
-                  & (values['measure'] == 'stimulus')
-                  & (values['quantity'] == 'contrast')]
-    rank = cell.merge(ranks[['mouse', 'state', 'rank']], on=['mouse', 'state'],
-                      how='left')['rank'].set_axis(cell.index)
+def draw_contrast_coding(ax: plt.Axes, states: pd.DataFrame) -> None:
+    """``CONTRAST_TARGET``'s stimulus contrast coefficient against PC1, one
+    line per fiber, states colored by engagement rank.
+
+    ``states`` is ``scripts/ddm_hmm_cca.py``'s ``stimulus_states.parquet``,
+    one row per (fiber, state), its coefficient shrunk.
+    """
+    cell = states[states['target_NM'] == CONTRAST_TARGET]
+    cell = cell.assign(
+        recording=cell[FIBER_KEYS].astype(str).agg('/'.join, axis=1),
+        value=cell['contrast_shrunk'])
+    ranks = engagement_ranks(cell.rename(columns={'subject': 'mouse'}))
+    rank = cell.merge(ranks.rename(columns={'mouse': 'subject'}),
+                      on=['subject', 'state'], how='left')['rank'].set_axis(
+                          cell.index)
     draw_state_encoding_panel(
-        ax, cell, 'PC1', TARGETNM_COLORS['VTA-DA'],
+        ax, cell, 'PC1', TARGETNM_COLORS[CONTRAST_TARGET],
         dict.fromkeys(cell['recording'], 'o'),
         rank.map(lambda r: STATE_RANK_COLORS[r - 1]))
     ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
     ax.set_xlabel('PC1: disengagement')
-    ax.set_ylabel('Contrast encoding (SD)')
-    ax.set_title('VTA-DA', color=TARGETNM_COLORS['VTA-DA'])
+    ax.set_ylabel('Contrast coefficient')
+    ax.set_title(CONTRAST_TARGET, color=TARGETNM_COLORS[CONTRAST_TARGET])
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
@@ -685,6 +552,12 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                             alpha=0.3, linewidth=0)
             ax.plot(trace['time'], trace['mean'], color=color, linewidth=1,
                     label=engagement)
+        # The modelled response windows aligned to this event (panel F's
+        # baseline and stimulus); feedback's is on another clock.
+        for window in WINDOWS:
+            if RESPONSES[window]['event'] == ETA_EVENT:
+                ax.axvspan(*RESPONSES[window]['window'], color='gray',
+                           alpha=0.15, linewidth=0, zorder=0)
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_xlim(TRACE_XLIM)
     for ax, target_nm in zip(axes[0], TRACE_TARGETS):
@@ -699,6 +572,153 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
     axes[0, 0].figure.legend(*axes[0, 0].get_legend_handles_labels(),
                              frameon=False, loc='outside upper right',
                              ncols=2, handlelength=1, columnspacing=1)
+
+
+def response_time_curves(response_times: pd.DataFrame,
+                         t: np.ndarray) -> dict[int, np.ndarray]:
+    """The response-time distributions of correct and error trials, smoothed:
+    a Gaussian kernel density estimate of log response time (Scott's
+    bandwidth), converted to density over time, and weighted by the
+    outcome's share of trials, so the error curve is smaller as errors are
+    rarer. In log time, because response times are skewed over two orders of
+    magnitude and one bandwidth fits them there.
+
+    Returns
+    -------
+    dict of int to numpy.ndarray
+        ``feedbackType`` -> density over ``t``, the largest scaled to 1.
+    """
+    curves = {}
+    for outcome in OUTCOME_COLORS:
+        is_outcome = response_times['feedbackType'] == outcome
+        kde = gaussian_kde(np.log(response_times.loc[is_outcome,
+                                                     'response_time']))
+        curves[outcome] = is_outcome.mean() * kde(np.log(t)) / t
+    peak = max(curve.max() for curve in curves.values())
+    return {outcome: curve / peak for outcome, curve in curves.items()}
+
+
+def draw_trial_events(ax: plt.Axes, response_times: pd.DataFrame) -> None:
+    """Schematic trial, on a real time axis from stimulus onset: one row
+    each for the stimulus (on until the response), the wheel (turned to
+    threshold) and the feedback, which arrives at the response — water on
+    correct trials, a noise and a timeout on errors. Above them, the
+    response-time distribution of correct and error trials as smooth curves
+    (:func:`response_time_curves`), a caret under each median. The example
+    response is the median
+    correct one. A scale bar instead of a time axis."""
+    t_response = response_times.loc[response_times['feedbackType'] == 1,
+                                    'response_time'].median()
+    rows = {'feedback': 0, 'wheel': 1, 'stimulus': 2, 'RT': 3}
+    t = np.linspace(0.01, EVENTS_XLIM[1], 400)
+    base = rows['RT'] - 0.3
+    for outcome, curve in response_time_curves(response_times, t).items():
+        ax.fill_between(t, base, base + 0.6 * curve,
+                        color=OUTCOME_COLORS[outcome], alpha=0.25,
+                        linewidth=0)
+        ax.plot(t, base + 0.6 * curve, color=OUTCOME_COLORS[outcome],
+                linewidth=0.6)
+        # Caret under the median: the error curve is too flat to read alone.
+        median = response_times.loc[response_times['feedbackType'] == outcome,
+                                    'response_time'].median()
+        ax.plot(median, base - 0.12, marker='^', color=OUTCOME_COLORS[outcome],
+                markersize=2.5, markeredgewidth=0, linestyle='none')
+    ax.add_patch(Rectangle((0, rows['stimulus'] - 0.25), t_response, 0.5,
+                           facecolor='0.6', edgecolor='none'))
+    # The wheel turned smoothly to threshold over the last quarter second.
+    wheel_t = np.linspace(EVENTS_XLIM[0], EVENTS_XLIM[1], 400)
+    ramp = np.clip((wheel_t - t_response + 0.25) / 0.25, 0, 1)
+    ax.plot(wheel_t, rows['wheel'] - 0.25 + 0.5 * ramp ** 2 * (3 - 2 * ramp),
+            color='k', linewidth=0.8)
+    for y, marker, color, text in ((0.18, 'o', WATER_COLOR, 'water'),
+                                   (-0.18, 'x', OUTCOME_COLORS[-1],
+                                    'noise, 2 s timeout')):
+        ax.plot(t_response, rows['feedback'] + y, marker=marker, color=color,
+                markersize=2.5, markeredgewidth=0.8, linestyle='none')
+        ax.text(t_response + 0.07, rows['feedback'] + y, text, color=color,
+                fontsize=TICK_SIZE, va='center')
+    # Labels leaning away from each other: the two lines are close.
+    for x, text, ha in ((0, 'stimulus on', 'right'),
+                        (t_response, 'response', 'left')):
+        ax.axvline(x, color='gray', linestyle='--', linewidth=0.5)
+        ax.text(x, rows['RT'] + 0.6, text, fontsize=TICK_SIZE, ha=ha,
+                va='bottom')
+    ax.plot([1.5, 2.0], [-0.6, -0.6], color='k', linewidth=0.8)
+    ax.text(1.75, -0.65, '0.5 s', fontsize=TICK_SIZE, ha='center', va='top')
+    ax.set_xlim(EVENTS_XLIM)
+    ax.set_ylim(-1.0, rows['RT'] + 0.75)
+    ax.set_yticks(list(rows.values()), list(rows))
+    ax.set_xticks([])
+    ax.tick_params(length=0, pad=1.5)
+    ax.spines[:].set_visible(False)
+
+
+def draw_etas(axes: np.ndarray, etas: pd.DataFrame) -> None:
+    """One axes per population: its stimulus-onset average at each contrast,
+    mean ± s.e.m., shaded by contrast in the population's colormap as
+    ``vis.plot_mean_response_traces`` shades them. One y-scale across
+    populations; ``TRACE_INSET_TARGETNMS`` redrawn on their own scale in an
+    inset. The contrast key, in gray, runs along the row's bottom."""
+    etas = etas[(etas['event'] == ETA_EVENT)
+                & etas['time'].between(*ETA_XLIM)]
+    for ax, target_nm in zip(axes, TARGETS):
+        cmap = NM_CMAPS[target_nm.split('-')[-1]]
+        shades = {c: cmap(0.3 + 0.7 * i / (len(ANALYSIS_CONTRASTS) - 1))
+                  for i, c in enumerate(ANALYSIS_CONTRASTS)}
+        cohort = etas[etas['target_NM'] == target_nm]
+        targets = [ax]
+        if target_nm in TRACE_INSET_TARGETNMS:
+            targets.append(ax.inset_axes(ETA_INSET))
+        for target in targets:
+            _draw_traces(target, cohort, ANALYSIS_CONTRASTS, shades)
+            for line in target.lines:
+                line.set_linewidth(0.8)
+            for band in target.collections:  # outlines read as extra lines
+                band.set_linewidth(0)
+            target.axvline(0, color='gray', linestyle='--', linewidth=0.5)
+            target.set_xlim(ETA_XLIM)
+        if len(targets) > 1:
+            targets[1].set_xticks([])
+            targets[1].tick_params(labelsize=TICK_SIZE * 0.8, pad=1,
+                                   length=1.5)
+            targets[1].spines[['top', 'right']].set_visible(False)
+        ax.set_xticks([0, 0.5])
+        ax.tick_params(pad=1.5)
+        if ax is not axes[0]:
+            ax.tick_params(labelleft=False)
+    # Set, not shared: each inset autoscales, and sharing would rescale it.
+    low = (etas['mean'] - etas['sem']).min()
+    high = (etas['mean'] + etas['sem']).max()
+    pad = 0.05 * (high - low)
+    for ax in axes:
+        ax.set_ylim(low - pad, high + pad)
+    axes[0].set_ylabel('GCaMP (z)', labelpad=1)
+    # Out of the layout: it runs under the next column, and constrained
+    # layout would otherwise widen every column's margin to fit it.
+    axes[0].set_xlabel('time from stimulus (s)', labelpad=1, loc='left')
+    axes[0].xaxis.label.set_in_layout(False)
+
+
+def place_contrast_key(axes: np.ndarray) -> None:
+    """The averages' contrast key, one gray row ending at the last column's
+    right edge, its bottom level with the first column's x label's; gray,
+    since each population has its own hue. Read off the laid-out figure, so
+    call it after :func:`edge_letters` has drawn it; out of the layout."""
+    fig = axes[0].figure.figure  # the root figure, not the strip's subfigure
+    y = axes[0].xaxis.label.get_window_extent().y0 / fig.bbox.height
+    grays = plt.colormaps['Greys']
+    handles = [Line2D([], [], linestyle='none')] + [
+        Line2D([], [], linewidth=0.8,
+               color=grays(0.3 + 0.7 * i / (len(ANALYSIS_CONTRASTS) - 1)))
+        for i in range(len(ANALYSIS_CONTRASTS))]
+    legend = axes[-1].legend(
+        handles, ['contrast (%):'] + [f'{c:g}' for c in ANALYSIS_CONTRASTS],
+        ncol=len(handles), frameon=False, fontsize=TICK_SIZE,
+        handlelength=0.8, handletextpad=0.3, columnspacing=0.6,
+        borderaxespad=0, borderpad=0, loc='lower right',
+        bbox_to_anchor=(axes[-1].get_window_extent().x1 / fig.bbox.width, y),
+        bbox_transform=fig.transFigure)
+    legend.set_in_layout(False)
 
 
 # =========================================================================
@@ -757,10 +777,48 @@ def state_traces(group: PhotometrySessionGroup,
         center_across=['engagement'])
 
 
+def stimulus_magnitudes(group: PhotometrySessionGroup) -> pd.DataFrame:
+    """The stimulus model's stored per-trial table, narrowed to ``group``:
+    the trials it fitted, one row per recording × trial."""
+    return read_result_frames(
+        group, {'magnitudes': result_paths(RESPONSES_DIR / 'stimulus')['magnitudes']}
+    )['magnitudes']
+
+
+def session_response_times(magnitudes: pd.DataFrame) -> pd.DataFrame:
+    """One row per session × trial (a session's fibers share its trials):
+    ``eid``, ``trial``, ``feedbackType``, ``response_time``."""
+    return (magnitudes[['eid', 'trial', 'feedbackType', 'response_time']]
+            .drop_duplicates(['eid', 'trial']).reset_index(drop=True))
+
+
+def stimulus_etas(group: PhotometrySessionGroup,
+                  magnitudes: pd.DataFrame) -> pd.DataFrame:
+    """Every population's stimulus-onset averages by contrast, as the
+    responses pass computes its trace figures (``scripts/responses.py →
+    plot_trace_figures``): the trials the stimulus model fitted
+    (``magnitudes``, :func:`stimulus_magnitudes`), each cut masked past
+    feedback and baseline-subtracted, averaged over mice with a
+    mouse-centered SEM (``subject_within``). Rewarded and unrewarded trials pooled, as the model fits
+    them: masked at feedback, every sample precedes the outcome.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``target_NM``, ``event``, ``contrast``, ``time``, ``mean``, ``sem``,
+        ``n`` (mice).
+    """
+    return condition_traces(
+        _cohort_recordings(group, group.recordings), magnitudes,
+        RESPONSES['stimulus']['masking_events'], mode='subject_within',
+        group_cols=['target_NM', 'event', 'contrast', 'time'],
+        center_across=['contrast'])
+
+
 def load_store_data(one) -> dict:
-    """Everything read from the session store: the population counts and the
-    state-split traces. The slow part of a run; the rest reads result tables
-    and crops."""
+    """Everything read through the analysis group: the population counts,
+    the response times, the stimulus averages and the state-split traces.
+    The slow part of a run; the rest reads result tables and crops."""
     group = analysis_group(one)
     stim_ols = pd.read_parquet(result_paths(RESPONSES_DIR / 'stimulus')['ols'])
     # Counted through the group, so a session counts only if the analysis
@@ -771,7 +829,12 @@ def load_store_data(one) -> dict:
                          f'{counts}\nvs\n{dataset_counts(stim_ols)}')
     print(counts.to_string(index=False))
     ranks = engagement_ranks(pd.read_parquet(DDM_HMM_VALUES_FPATH))
-    return {'counts': counts, 'traces': state_traces(group, ranks)}
+    # Before the state traces, which narrow the group to their targets.
+    magnitudes = stimulus_magnitudes(group)
+    etas = stimulus_etas(group, magnitudes)
+    return {'counts': counts,
+            'response_times': session_response_times(magnitudes),
+            'etas': etas, 'traces': state_traces(group, ranks)}
 
 
 def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
@@ -788,49 +851,45 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
                          'svg.fonttype': 'none', 'pdf.fonttype': 42})
     fig, panels = layout()
     slots = vector_slots(panels, export_vectors())
-    strip = panels['strip']
-    label_brains(strip[0], store['counts'])
-    tables = tuple(pd.read_csv(COSYNE2027_DIR / f'{stem}_target.csv')
-                   for stem in ('response', 'baseline'))
-    for c, target_nm in enumerate(TARGETS):
-        draw_forest_column(strip[1:, c], target_nm, tables)
-        if c:
-            for ax in strip[1:, c]:
-                ax.set_yticklabels([])
-    for row, formula in zip(strip[1:], (ENCODING_FORMULA,
-                                        PREDICTION_FORMULA)):
-        draw_formula(row, formula)
-    strip[0, 0].figure.supxlabel(UNIQUE_VARIANCE_LABEL, fontsize=LABEL_SIZE)
+    draw_trial_events(panels['events'], store['response_times'])
+    label_brains(panels['brains'], store['counts'])
+    draw_etas(panels['etas'], store['etas'])
     for letter in 'CE':  # top-aligned: diagram and curves read as one panel
         panels[letter].set_anchor('N')
     for letter in 'CD':  # the state curves (crop E) belong to panel C
         panel_letter(panels[letter], letter, x=0.0, inside=True)
-    values = pd.read_parquet(DDM_HMM_VALUES_FPATH)
-    ranks = engagement_ranks(values)
-    draw_state_space(panels['F'][0, 0], values)
-    draw_state_heatmap(panels['G'],
-                       *state_rho_matrix(pd.read_csv(DDM_HMM_STATS_FPATH)))
+    draw_state_space(panels['F'][0, 0], pd.read_parquet(DDM_HMM_VALUES_FPATH))
+    draw_pc1_panel(panels['G'], pd.concat(
+        [pd.read_csv(CCA_DIR / f'{window}_pc1_rho.csv') for window in WINDOWS]))
     draw_state_traces(panels['H'], store['traces'])
-    draw_contrast_coding(panels['I'][0, 0], values, ranks)
-    edge_letters(fig, [('A', strip[1, 0]), ('B', strip[2, 0]),
-                       ('E', panels['F'][0, 0], panels['D']),
+    draw_contrast_coding(panels['I'][0, 0],
+                         pd.read_parquet(CCA_DIR / 'stimulus_states.parquet'))
+    edge_letters(fig, [('E', panels['F'][0, 0], panels['D']),
                        ('F', panels['G'][0, 0]), ('G', panels['H'][0, 0]),
                        ('H', panels['I'][0, 0])])
+    # A hangs inside the figure's top edge, where there is no room above it;
+    # A and B in F's column.
+    edge_letters(fig, [('A', panels['task'], panels['task']),
+                       ('B', panels['brains'][0])], x_from=panels['G'][0, 0])
+    place_contrast_key(panels['etas'])
     return fig, slots
 
 
-def edge_letters(fig: plt.Figure, items: list[tuple]) -> None:
+def edge_letters(fig: plt.Figure, items: list[tuple],
+                 x_from: plt.Axes | None = None) -> None:
     """Letter each axes at its decorations' top-left corner (tick and axis
     labels, title included), without taking layout space — so a panel
     extends no further left than its labels and no label runs into it.
 
     An item ``(letter, ax, level_ax)`` instead hangs the letter from
     ``level_ax``'s top, level with a neighbour lettered inside its corner.
+    ``x_from`` sets every item's left edge to that axes' decorations' left
+    edge instead, aligning the letters in a column.
     """
     fig.canvas.draw()  # lays the figure out, fixing the positions read here
     for letter, ax, *level in items:
         bbox = ax.get_tightbbox()
-        x = bbox.x0 / fig.bbox.width
+        x = (x_from or ax).get_tightbbox().x0 / fig.bbox.width
         if level:
             y, va = level[0].get_window_extent().y1, 'top'
         else:
