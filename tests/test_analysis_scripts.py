@@ -16,7 +16,6 @@ ANALYSIS_SCRIPTS = {
     'encoding': ['some-eid', 'SNc'],
     'example_session': [],
     'responses': ['stimulus'],
-    'task_encoding': [],
     'task_performance': [],
 }
 

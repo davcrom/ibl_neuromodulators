@@ -32,7 +32,7 @@ uv pip install -e ".[dev]"
 ```
 
 This installs `iblnm` plus any missing core dependencies (`xarray`,
-`statsmodels`, `cca-zoo`, etc.) and dev tools (`pytest`, `ruff`).
+`statsmodels`, etc.) and dev tools (`pytest`, `ruff`).
 
 ### Verify
 
@@ -221,7 +221,6 @@ reaches `min_sessions` sessions. Grouping only labels the sessions —
 |---|---|
 | `responses.py` | Trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run |
 | `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The causal models") |
-| `task_encoding.py` | Per-session GLM encoding decomposed via PCA/ICA, per-cohort CCA |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
 | `video.py` | Video QC pipeline (timestamps, dropped frames, pin state) |
@@ -1416,7 +1415,7 @@ tests/                      # pytest (synthetic fixtures, no Alyx calls)
 # Generated outputs (gitignored)
 metadata/                   # sessions.pqt, errors.pqt (fibers.csv is tracked)
 data/                       # qc_photometry.pqt, performance.pqt, sessions/*.h5
-results/                    # Analysis outputs (responses/, task_encoding/)
+results/                    # Analysis outputs (responses/, ddm-hmm/)
 figures/                    # Output plots
 exports/                    # One {stem}.zip per export config
 specs/                      # Design specs (gitignored, local working docs)

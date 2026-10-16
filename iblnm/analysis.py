@@ -1240,10 +1240,6 @@ class CCAResult:
         (n_components,) from permutation test, None if no permutation.
     n_recordings : int
     n_permutations : int
-    alpha : float or None
-        Selected regularization strength (sparse CCA only).
-    l1_ratio : float or None
-        L1/L2 mixing ratio (sparse CCA only). 0 = ridge, 1 = lasso.
     x_variance_explained : np.ndarray or None
         (n_components,) variance extracted from the neural block per variate
         (mean squared loading). None if not computed.
@@ -1253,7 +1249,6 @@ class CCAResult:
 
     def __init__(self, x_weights, y_weights, x_scores, y_scores,
                  correlations, p_values, n_recordings, n_permutations,
-                 alpha=None, l1_ratio=None,
                  x_variance_explained=None, y_variance_explained=None):
         self.x_weights = x_weights
         self.y_weights = y_weights
@@ -1263,8 +1258,6 @@ class CCAResult:
         self.p_values = p_values
         self.n_recordings = n_recordings
         self.n_permutations = n_permutations
-        self.alpha = alpha
-        self.l1_ratio = l1_ratio
         self.x_variance_explained = x_variance_explained
         self.y_variance_explained = y_variance_explained
 
@@ -1438,277 +1431,6 @@ def fit_cca(X, Y, n_components=None, n_permutations=0, session_labels=None,
     )
 
 
-def fit_sparse_cca(X, Y, n_components=None, n_permutations=0,
-                   session_labels=None, seed=None, scale=True,
-                   alpha=0.01, l1_ratio=0.0, unit_norm=True):
-    """Fit sparse CCA between neural and behavioral features.
-
-    Uses cca-zoo's ElasticCCA with elastic net regularization. The ``alpha``
-    parameter controls regularization strength (higher = more shrinkage).
-    The ``l1_ratio`` controls the L1/L2 mix (0 = pure ridge, 1 = pure lasso).
-
-    When ``alpha`` or ``l1_ratio`` is a list, performs grid search over all
-    combinations on the full data and selects the pair with the highest
-    canonical correlation.
-
-    Parameters
-    ----------
-    X : pd.DataFrame
-        (n_recordings, K) neural features. NaN rows dropped.
-    Y : pd.DataFrame
-        (n_recordings, P) behavioral features, aligned to X.
-    n_components : int or None
-        Number of canonical variates. Default: min(K, P, n).
-    n_permutations : int
-        If > 0, run permutation test.
-    session_labels : pd.Series or None
-        Session identifier per row. Used for session-level permutation
-        shuffling.
-    seed : int or None
-        RNG seed for reproducibility.
-    scale : bool
-        If True (default), standardize X and Y before fitting.
-    alpha : float or list[float]
-        Regularization strength. When a list, grid-searched.
-    l1_ratio : float or list[float]
-        L1/L2 mixing ratio. 0 = ridge, 1 = lasso. When a list,
-        grid-searched.
-    unit_norm : bool
-        If True (default), rescale weight vectors to unit L2 norm per
-        component, matching sklearn CCA's convention.
-
-    Returns
-    -------
-    CCAResult
-    """
-    try:
-        from cca_zoo.linear import ElasticCCA
-    except ImportError:
-        raise ImportError(
-            "cca-zoo is required for sparse CCA. "
-            "Install with: uv pip install cca-zoo"
-        )
-    from sklearn.preprocessing import StandardScaler
-    from scipy.stats import pearsonr
-
-    # Drop rows with NaN in either X or Y
-    valid = X.notna().all(axis=1) & Y.notna().all(axis=1)
-    X_clean = X.loc[valid].copy()
-    Y_clean = Y.loc[valid].copy()
-
-    n = len(X_clean)
-    if n < 3:
-        raise ValueError(f"Need at least 3 recordings, got {n}")
-
-    # Drop constant Y columns
-    y_std = Y_clean.std()
-    varying = y_std[y_std > 0].index
-    if len(varying) == 0:
-        raise ValueError("Y has no variance — all columns are constant")
-    Y_clean = Y_clean[varying]
-
-    k = X_clean.shape[1]
-    p = Y_clean.shape[1]
-    max_components = min(k, p, n)
-    if n_components is None:
-        n_components = max_components
-    else:
-        n_components = min(n_components, max_components)
-
-    # Standardize
-    if scale:
-        x_scaler = StandardScaler()
-        y_scaler = StandardScaler()
-        X_z = x_scaler.fit_transform(X_clean.values)
-        Y_z = y_scaler.fit_transform(Y_clean.values)
-    else:
-        X_z = X_clean.values
-        Y_z = Y_clean.values
-
-    if session_labels is not None:
-        session_labels_clean = session_labels.loc[valid].values
-
-    # Grid search over alpha × l1_ratio if lists provided
-    alpha_grid = alpha if isinstance(alpha, list) else [alpha]
-    l1_grid = l1_ratio if isinstance(l1_ratio, list) else [l1_ratio]
-
-    if len(alpha_grid) * len(l1_grid) > 1:
-        import itertools
-        best_r, best_alpha, best_l1 = -np.inf, alpha_grid[0], l1_grid[0]
-        best_ecca = None
-        for a, l1 in tqdm(list(itertools.product(alpha_grid, l1_grid)),
-                          desc='Grid search (alpha × l1_ratio)'):
-            ecca_candidate = ElasticCCA(
-                latent_dimensions=n_components,
-                alpha=[a, a],
-                l1_ratio=[l1, l1],
-                center=False,
-                random_state=seed,
-            )
-            try:
-                xs, ys = ecca_candidate.fit_transform([X_z, Y_z])
-                r = pearsonr(xs[:, 0], ys[:, 0])[0]
-            except Exception:
-                r = -np.inf
-            if np.isfinite(r) and r > best_r:
-                best_r = r
-                best_alpha = a
-                best_l1 = l1
-                best_ecca = ecca_candidate
-        alpha = best_alpha
-        l1_ratio = best_l1
-        ecca = best_ecca
-        x_scores, y_scores = ecca.transform([X_z, Y_z])
-    else:
-        alpha = alpha_grid[0]
-        l1_ratio = l1_grid[0]
-        ecca = ElasticCCA(
-            latent_dimensions=n_components,
-            alpha=[alpha, alpha],
-            l1_ratio=[l1_ratio, l1_ratio],
-            center=False,
-            random_state=seed,
-        )
-        x_scores, y_scores = ecca.fit_transform([X_z, Y_z])
-
-    # Canonical correlations
-    correlations = np.array([
-        pearsonr(x_scores[:, i], y_scores[:, i])[0]
-        for i in range(n_components)
-    ])
-
-    # Weights as DataFrames preserving feature names
-    comp_names = [f'CC{i+1}' for i in range(n_components)]
-    x_raw = ecca.weights_[0].copy()
-    y_raw = ecca.weights_[1].copy()
-    if unit_norm:
-        for i in range(n_components):
-            x_n = np.linalg.norm(x_raw[:, i])
-            y_n = np.linalg.norm(y_raw[:, i])
-            if x_n > 0:
-                x_raw[:, i] /= x_n
-            if y_n > 0:
-                y_raw[:, i] /= y_n
-    x_weights = pd.DataFrame(x_raw, index=X_clean.columns,
-                              columns=comp_names)
-    y_weights = pd.DataFrame(y_raw, index=Y_clean.columns,
-                              columns=comp_names)
-
-    # Permutation test
-    p_values = None
-    if n_permutations > 0:
-        rng = np.random.default_rng(seed)
-        perm_corrs = np.zeros((n_permutations, n_components))
-
-        if session_labels is not None:
-            unique_sessions = np.unique(session_labels_clean)
-        else:
-            session_labels_clean = None
-
-        for perm_i in tqdm(range(n_permutations),
-                           desc='Sparse CCA permutations'):
-            if session_labels_clean is not None:
-                shuffled_sessions = rng.permutation(unique_sessions)
-                session_map = dict(zip(unique_sessions, shuffled_sessions))
-                new_labels = np.array([session_map[s]
-                                       for s in session_labels_clean])
-                sort_idx = np.argsort(session_labels_clean)
-                new_sort_idx = np.argsort(new_labels)
-                Y_perm = np.empty_like(Y_z)
-                Y_perm[sort_idx] = Y_z[new_sort_idx]
-            else:
-                perm_idx = rng.permutation(n)
-                Y_perm = Y_z[perm_idx]
-
-            ecca_perm = ElasticCCA(
-                latent_dimensions=n_components,
-                alpha=[alpha, alpha],
-                l1_ratio=[l1_ratio, l1_ratio],
-                center=False,
-                random_state=seed,
-            )
-            try:
-                xs_perm, ys_perm = ecca_perm.fit_transform([X_z, Y_perm])
-                for j in range(n_components):
-                    perm_corrs[perm_i, j] = pearsonr(
-                        xs_perm[:, j], ys_perm[:, j])[0]
-            except Exception:
-                perm_corrs[perm_i, :] = 0.0
-
-        p_values = np.array([
-            (np.sum(perm_corrs[:, j] >= correlations[j]) + 1)
-            / (n_permutations + 1)
-            for j in range(n_components)
-        ])
-
-    return CCAResult(
-        x_weights=x_weights,
-        y_weights=y_weights,
-        x_scores=x_scores,
-        y_scores=y_scores,
-        correlations=correlations,
-        p_values=p_values,
-        n_recordings=n,
-        n_permutations=n_permutations,
-        alpha=alpha,
-        l1_ratio=l1_ratio,
-        x_variance_explained=cca_variance_extracted(X_z, x_scores),
-        y_variance_explained=cca_variance_extracted(Y_z, y_scores),
-    )
-
-
-def select_block_terms(columns, mains) -> list:
-    """Select model-term columns belonging to one category block.
-
-    A coefficient column name is a statsmodels term: a single factor (a main
-    effect, e.g. ``'contrast'``) or factors joined by ``':'`` (an interaction,
-    e.g. ``'contrast:side'``). A column belongs to the block when every one of
-    its ``':'``-split factors is in ``mains``. This keeps the block's main
-    effects and its within-block interactions while excluding the intercept and
-    any interaction that crosses into another category. Variable-agnostic: the
-    caller supplies the block's main effects.
-
-    Parameters
-    ----------
-    columns : iterable of str
-        Coefficient column (model term) names.
-    mains : iterable of str
-        The block's main-effect factor names.
-
-    Returns
-    -------
-    list of str
-        Block columns, in input order.
-    """
-    mains = set(mains)
-    return [col for col in columns if set(col.split(':')) <= mains]
-
-
-def cross_project_cca(X_z, Y_z, target_result):
-    """Cross-project data through another cohort's CCA weights.
-
-    Parameters
-    ----------
-    X_z : np.ndarray
-        (n, K) standardized neural features for the source cohort.
-    Y_z : np.ndarray
-        (n, P) standardized behavioral features for the source cohort.
-    target_result : CCAResult
-        CCA fit from the target cohort whose weights are used.
-
-    Returns
-    -------
-    float
-        Pearson r between projected neural and behavioral CC1 scores.
-    """
-    from scipy.stats import pearsonr
-
-    x_proj = X_z @ target_result.x_weights['CC1'].values
-    y_proj = Y_z @ target_result.y_weights['CC1'].values
-    r, _ = pearsonr(x_proj, y_proj)
-    return r
-
-
 def align_cca_signs(results, reference=None):
     """Align CCA weight signs across cohorts to a reference.
 
@@ -1748,8 +1470,6 @@ def align_cca_signs(results, reference=None):
                 p_values=res.p_values,
                 n_recordings=res.n_recordings,
                 n_permutations=res.n_permutations,
-                alpha=res.alpha,
-                l1_ratio=res.l1_ratio,
                 x_variance_explained=res.x_variance_explained,
                 y_variance_explained=res.y_variance_explained,
             )
@@ -1757,34 +1477,6 @@ def align_cca_signs(results, reference=None):
             aligned[key] = res
 
     return aligned
-
-
-def compare_cca_weights(result_a, result_b):
-    """Cosine similarity between two CCA fits' CC1 weight vectors.
-
-    Parameters
-    ----------
-    result_a, result_b : CCAResult
-
-    Returns
-    -------
-    dict
-        Keys: ``neural_cosine``, ``behavioral_cosine``.
-    """
-    def _cosine(a, b):
-        dot = np.dot(a, b)
-        norm = np.linalg.norm(a) * np.linalg.norm(b)
-        return dot / norm if norm > 0 else 0.0
-
-    w_a_x = result_a.x_weights['CC1'].values
-    w_b_x = result_b.x_weights['CC1'].values
-    w_a_y = result_a.y_weights['CC1'].values
-    w_b_y = result_b.y_weights['CC1'].values
-
-    return {
-        'neural_cosine': _cosine(w_a_x, w_b_x),
-        'behavioral_cosine': _cosine(w_a_y, w_b_y),
-    }
 
 
 # =============================================================================
@@ -2837,63 +2529,6 @@ def permutation_null_likelihood_ratio(
              for predictor, values in null_ratios.items()},
             {predictor: np.asarray(values, dtype=float)
              for predictor, values in null_delta_r2.items()})
-
-
-def compute_feature_dispersion(
-    df: pd.DataFrame,
-    unit_cols: list[str],
-    session_col: str,
-    feature_col: str,
-    value_col: str,
-    standardize_by: str | None = None,
-) -> pd.DataFrame:
-    """Per-unit normalized dispersion of feature values across sessions.
-
-    Variable-agnostic: operates on long-form ``(unit, session, feature, value)``
-    rows. Each feature is first z-scored to a common scale so differently-scaled
-    features contribute equally; the dispersion is then the root-mean-square,
-    over features, of each unit's population variance across its sessions.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Long-form rows; one value per ``(unit, session, feature)``.
-    unit_cols : list[str]
-        Columns identifying a unit (the grouping the dispersion is computed for).
-    session_col : str
-        Column whose distinct values are the sessions a unit varies over.
-    feature_col : str
-        Column naming the feature each value belongs to.
-    value_col : str
-        Column holding the numeric values.
-    standardize_by : str or None
-        If given, z-score within each ``(standardize_by, feature_col)`` group so
-        scaling is per-cohort; if None, z-score per feature over the whole frame.
-        A feature constant within its standardization group has zero spread and
-        is mapped to z = 0 (contributing nothing), not NaN.
-
-    Returns
-    -------
-    pd.DataFrame
-        One row per unit, columns ``unit_cols + ['dispersion', 'n_sessions']``.
-        ``dispersion`` is ``sqrt(mean over features of the population variance
-        (ddof=0) of the z-scored value across the unit's sessions)``;
-        ``n_sessions`` is the unit's distinct ``session_col`` count. Z-scoring
-        uses the full frame passed in, before any downstream session-count
-        filtering.
-    """
-    group_keys = [feature_col] if standardize_by is None \
-        else [standardize_by, feature_col]
-    grouped = df.groupby(group_keys)[value_col]
-    std = grouped.transform('std', ddof=0)
-    z = (df[value_col] - grouped.transform('mean')) / std
-    z = z.where(std != 0, 0.0)
-
-    feature_var = z.groupby([df[c] for c in unit_cols + [feature_col]]).var(ddof=0)
-    dispersion = feature_var.groupby(level=unit_cols).mean().pow(0.5)
-    n_sessions = df.groupby(unit_cols)[session_col].nunique()
-    out = pd.DataFrame({'dispersion': dispersion, 'n_sessions': n_sessions})
-    return out.reset_index()[unit_cols + ['dispersion', 'n_sessions']]
 
 
 def compute_marginal_means(lmm_result, factors):

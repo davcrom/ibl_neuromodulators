@@ -14,7 +14,6 @@ dependencies = [
     "h5py",
     "xarray",
     "statsmodels",
-    "cca-zoo>=3.0",
     "tqdm",
     "PyQt5",
     "opencv-python",

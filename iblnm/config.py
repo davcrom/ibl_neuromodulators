@@ -84,8 +84,6 @@ OLS_PERSESSION_COLUMNS = ['eid', 'subject', 'target_NM', 'brain_region',
                           'delta_r2_above_null', 'coef', 'coef_se',
                           'n_donors']
 # Per-mouse permutation significance — a coarser grain, so its own frame.
-TASK_ENCODING_DIR = RESULTS_DIR / 'task_encoding'
-DISPERSION_FIGURES_DIR = PROJECT_ROOT / 'figures/task_encoding/dispersion'
 SESSIONS_H5_DIR = PROJECT_ROOT / 'data' / 'sessions'
 DDM_HMM_DIR = PROJECT_ROOT / 'data' / 'ddm-hmm'
 DDM_HMM_FIGURES_DIR = PROJECT_ROOT / 'figures' / 'ddm-hmm'
@@ -1047,17 +1045,6 @@ PERSESSION_PVAL_SEED = 0
 FIRTH_TOL = 1e-8
 FIRTH_MAX_ITER = 100
 FIRTH_MAX_HALVINGS = 25
-
-# Coefficient-dispersion-vs-behavior scatter: a (subject, target_NM) unit is
-# plotted only when it has at least this many scorable sessions in both the
-# neural and behavioral dispersion sets.
-MIN_SESSIONS_DISPERSION = 3
-
-# CCA neural-feature blocks: the main effects defining the task and movement
-# categories. select_block_terms uses these to pick each block's coefficient
-# columns (mains plus within-block interactions) from the persession model.
-CCA_TASK_MAINS = ['contrast', 'side', 'reward']
-CCA_MOVEMENT_MAINS = ['choice_side', 'log_reaction_time', 'peak_velocity']
 
 
 # Plotting parameters

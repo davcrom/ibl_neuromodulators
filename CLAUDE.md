@@ -102,7 +102,7 @@ metadata/fibers.csv  # Fiber insertion coordinates (tracked)
 # Generated outputs (gitignored)
 metadata/            # sessions.pqt, errors.pqt
 data/                # qc_photometry.pqt, performance.pqt, sessions/*.h5
-results/             # Analysis CSVs (responses/, task_encoding/)
+results/             # Analysis CSVs (responses/, ddm-hmm/)
 figures/             # Output plots
 exports/             # One {stem}.zip per export config
 
@@ -692,7 +692,7 @@ and initializes list columns (replaces NaN with `[]`). Called when loading
 - **Parquet for tabular data, HDF5 for session data**: `sessions.pqt` is the
   central catalog; signals, trials, and responses live in `data/sessions/{eid}.h5`.
 - **Analysis outputs go in `results/`**: each analysis script writes to its
-  own subdirectory (`results/responses/`, `results/task_encoding/`). Output
+  own subdirectory (`results/responses/`, `results/ddm-hmm/`). Output
   paths are defined in `config.py`.
 - **Error logs**: unified schema `['eid', 'error_type', 'error_message',
   'traceback', 'product']` (`util.LOG_COLUMNS`). Each session's errors live in
@@ -743,7 +743,7 @@ count or figure size that are obvious from reading the code.
 ## Environment
 
 Requires `ibllib` (`photometry-integration` branch) and `ibl-photometry`
-(`develop` branch). Core dependencies (`xarray`, `statsmodels`, `cca-zoo`,
+(`develop` branch). Core dependencies (`xarray`, `statsmodels`,
 etc.) and dev tools (`pytest`, `ruff`) are declared in `pyproject.toml`
 with optional `[ibl]` and `[dev]` groups. See `README.md` for full
 install instructions.
