@@ -1324,8 +1324,8 @@ def cca_variance_extracted(data, scores):
     return (loadings ** 2).mean(axis=0)
 
 
-def fit_cca(X, Y, n_components=None, n_permutations=0, session_labels=None,
-            seed=None, scale=True):
+def fit_cca(X, Y, n_components=None, n_permutations=0, seed=None,
+            scale=True, permute=None):
     """Fit canonical correlation analysis between neural and behavioral features.
 
     Parameters
@@ -1338,14 +1338,17 @@ def fit_cca(X, Y, n_components=None, n_permutations=0, session_labels=None,
         Number of canonical variates. Default: min(K, P, n).
     n_permutations : int
         If > 0, run permutation test.
-    session_labels : pd.Series or None
-        Session identifier per row. When provided, permutations shuffle
-        at the session level (all rows of a session move together).
     seed : int or None
         RNG seed for reproducibility.
     scale : bool
         If True (default), standardize X and Y before fitting. Set to False
         when passing pre-standardized data.
+    permute : callable or None
+        ``rng -> np.ndarray`` of row indices into the rows kept after the
+        NaN drop; each permutation refits on Y reordered by one draw, X
+        fixed. Use it to restrict the null to exchangeable rows, e.g.
+        ``partial(within_group_permutation, units, groups, levels)``.
+        None shuffles all rows.
 
     Returns
     -------
@@ -1412,26 +1415,11 @@ def fit_cca(X, Y, n_components=None, n_permutations=0, session_labels=None,
         rng = np.random.default_rng(seed)
         perm_corrs = np.zeros((n_permutations, n_components))
 
-        if session_labels is not None:
-            session_labels_clean = session_labels.loc[valid].values
-            unique_sessions = np.unique(session_labels_clean)
-        else:
-            session_labels_clean = None
+        if permute is None:
+            permute = lambda rng: rng.permutation(n)  # noqa: E731
 
         for perm_i in tqdm(range(n_permutations), desc='CCA permutations'):
-            if session_labels_clean is not None:
-                # Shuffle at session level
-                shuffled_sessions = rng.permutation(unique_sessions)
-                session_map = dict(zip(unique_sessions, shuffled_sessions))
-                new_labels = np.array([session_map[s] for s in session_labels_clean])
-                # Reorder Y rows according to shuffled session mapping
-                sort_idx = np.argsort(session_labels_clean)
-                new_sort_idx = np.argsort(new_labels)
-                Y_perm = np.empty_like(Y_z)
-                Y_perm[sort_idx] = Y_z[new_sort_idx]
-            else:
-                perm_idx = rng.permutation(n)
-                Y_perm = Y_z[perm_idx]
+            Y_perm = Y_z[permute(rng)]
 
             cca_perm = CCA(n_components=n_components, max_iter=1000)
             try:

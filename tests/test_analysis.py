@@ -1,4 +1,6 @@
 """Tests for iblnm.analysis module."""
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import patsy
@@ -23,6 +25,7 @@ from iblnm.analysis import (
     state_dwell_times,
     switch_indexers,
     transition_traces,
+    within_group_permutation,
 )
 from iblnm.util import contrast_transform
 
@@ -1473,18 +1476,45 @@ class TestCCAPermutation:
         result = fit_cca(X, Y, n_permutations=200, seed=0)
         assert result.p_values[0] < 0.05
 
-    def test_session_level_permutation(self):
-        """When session_labels provided, permutation preserves within-session structure."""
+    @staticmethod
+    def _grouped_cells(within, seed=0):
+        """12 mice × 2 fibers × 3 states, each block with random mouse means.
+        If ``within``, Y tracks X within mice; otherwise Y is independent of
+        X within mice and shares X's mouse means instead."""
+        rng = np.random.default_rng(seed)
+        n_mice, n_fibers, n_states = 12, 2, 3
+        groups = np.repeat(np.arange(n_mice), n_fibers * n_states)
+        units = np.repeat(np.arange(n_mice * n_fibers), n_states)
+        levels = np.tile(np.arange(n_states), n_mice * n_fibers)
+        offset = rng.standard_normal((n_mice, 2))[groups]
+        x_within = rng.standard_normal((len(groups), 2))
+        y_within = x_within if within else rng.standard_normal((len(groups), 2))
+        X = pd.DataFrame(offset + x_within, columns=['x0', 'x1'])
+        Y = pd.DataFrame(rng.standard_normal((n_mice, 2))[groups]
+                         + y_within + 0.3 * rng.standard_normal((len(groups), 2)),
+                         columns=['y0', 'y1'])
+        if not within:
+            Y += offset
+        return X, Y, partial(within_group_permutation, units, groups, levels)
+
+    def test_within_group_permutation_detects_within_group_coupling(self):
+        """Y tracks X within mice, mouse means of Y random: significant."""
         from iblnm.analysis import fit_cca
-        rng = np.random.default_rng(42)
-        n_sessions = 10
-        X = pd.DataFrame(rng.standard_normal((n_sessions * 2, 4)),
-                          columns=[f'x{i}' for i in range(4)])
-        Y_session = rng.standard_normal((n_sessions, 2))
-        Y = pd.DataFrame(np.repeat(Y_session, 2, axis=0), columns=['y0', 'y1'])
-        session_labels = pd.Series(np.repeat(np.arange(n_sessions), 2))
-        result = fit_cca(X, Y, n_permutations=50, session_labels=session_labels, seed=0)
-        assert result.p_values is not None
+        X, Y, permute = self._grouped_cells(within=True)
+        result = fit_cca(X, Y, n_components=1, n_permutations=200,
+                         permute=permute, seed=0)
+        assert result.p_values[0] < 0.05
+
+    def test_within_group_permutation_ignores_between_group_coupling(self):
+        """X and Y share only mouse offsets: a full shuffle calls it
+        significant, the within-mouse permutation does not."""
+        from iblnm.analysis import fit_cca
+        X, Y, permute = self._grouped_cells(within=False)
+        full = fit_cca(X, Y, n_components=1, n_permutations=200, seed=0)
+        grouped = fit_cca(X, Y, n_components=1, n_permutations=200,
+                          permute=permute, seed=0)
+        assert full.p_values[0] < 0.05
+        assert grouped.p_values[0] > 0.01
 
     def test_reproducible_with_seed(self):
         from iblnm.analysis import fit_cca
@@ -1506,7 +1536,6 @@ class TestWithinGroupPermutation:
     LEVELS = np.array([0, 1, 2, 2, 0, 1, 0, 1, 2, 0, 2])
 
     def _draw(self, seed):
-        from iblnm.analysis import within_group_permutation
         return within_group_permutation(
             self.UNITS, self.GROUPS, self.LEVELS, np.random.default_rng(seed))
 
