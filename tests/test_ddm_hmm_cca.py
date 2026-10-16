@@ -62,9 +62,11 @@ def test_prepare_trials_adds_timings_and_applies_the_model_criteria():
 # =========================================================================
 
 def _state_trials(rng, state, n, n_errors, log_rt_mean):
-    """`n` prepared trials in one state, `n_errors` of them incorrect."""
+    """`n` prepared trials in one state, `n_errors` of them incorrect, at
+    random within-session trial indices."""
     return pd.DataFrame({
         'state': state,
+        'trial': rng.integers(0, 900, n),
         'contrast': rng.choice([0.0, 6.25, 12.5, 25.0, 100.0], n),
         'side': rng.choice(['contra', 'ipsi'], n),
         'choice_side': rng.choice(['contra', 'ipsi'], n),
@@ -152,6 +154,27 @@ def test_fit_fiber_states_centers_response_time_over_the_whole_fiber():
 
     assert fits.loc[0, 'Intercept'] == pytest.approx(0.5, abs=0.05)
     assert fits.loc[1, 'Intercept'] == pytest.approx(-0.5, abs=0.05)
+
+
+def test_fit_fiber_states_compares_state_levels_at_the_same_trial_number():
+    """A state sitting late in the session keeps the level it was built with.
+
+    The response drifts with trial number and is otherwise flat, the same in
+    both states; state 0's trials come late, state 1's early. Without a
+    trial-number term the late state's intercept would carry the drift.
+    """
+    rng = np.random.default_rng(0)
+    frame = pd.concat([_state_trials(rng, 0, 300, 60, 0.0).assign(
+                           trial=np.arange(600, 900)),
+                       _state_trials(rng, 1, 300, 60, 0.0).assign(
+                           trial=np.arange(0, 300))], ignore_index=True)
+    frame['stimulus'] = (0.004 * (frame['trial'] - frame['trial'].mean())
+                         + rng.normal(0, 0.1, len(frame)))
+
+    fits = cca.fit_fiber_states(frame, 'stimulus').set_index('state')
+
+    assert fits.loc[0, 'Intercept'] == pytest.approx(0.0, abs=0.1)
+    assert fits.loc[1, 'Intercept'] == pytest.approx(0.0, abs=0.1)
 
 
 def test_fit_fiber_states_drops_trials_with_no_response_in_the_window():

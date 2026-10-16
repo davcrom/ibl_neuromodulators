@@ -1200,11 +1200,15 @@ session. Per response window (`baseline`, `stimulus`, `feedback`) each (fiber, s
 fitted by OLS:
 
     response ~ contrast + side + reward + choice_side + log_response_time
+               + trial_number
 
 Predictors are coded as in the response models (`config.PREDICTOR_TRANSFORMS`),
 once over the whole fiber, so every state's intercept sits at the same
 contrast and response time. `choice_side` and `log_response_time` are
-covariates, because the states are fitted on choices and their timing. The
+covariates, because the states are fitted on choices and their timing.
+`trial_number`, the within-session trial index centered per fiber, is a third:
+disengaged states sit late in sessions, where satiety and signal drift also
+act, so each state's level is read at the same point in the session. The
 timing is `log_response_time`, stimulus onset to choice, which is the `rt` the
 DDM-HMM is fitted on; figures and prose call it "reaction time", though in code
 `reaction_time` means stimulus onset to first movement. `reward` is tested in

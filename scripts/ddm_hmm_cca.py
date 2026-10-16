@@ -51,8 +51,10 @@ K = DDM_HMM_K
 WINDOWS = ('baseline', 'stimulus', 'feedback')
 # No contrast:reward term: an engaged state errs only at the hardest contrast,
 # where that term cannot be told apart from the contrast and reward terms.
+# trial_number: disengaged states sit late in sessions, where satiety and
+# signal drift also act, so each state's level is read at the same point.
 FORMULA = ('{response} ~ contrast + side + reward'
-           ' + choice_side + log_response_time')
+           ' + choice_side + log_response_time + trial_number')
 # The model terms carried forward as neural features; the rest are covariates.
 FEATURES = ['Intercept', 'contrast', 'side', 'reward']
 # Trials a (fiber, state) needs to be fitted, and trials of each outcome.
@@ -108,8 +110,8 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
     """One OLS fit of one window's response per DDM state of one fiber.
 
     The predictors are coded once over the fiber's trials, before the split by
-    state, so centered contrast and ``log_response_time`` mean the same in
-    every state. A state is fitted only with at least ``MIN_TRIALS`` trials and
+    state, so centered contrast, ``log_response_time`` and ``trial_number``
+    (the within-session ``trial`` index) mean the same in every state. A state is fitted only with at least ``MIN_TRIALS`` trials and
     ``MIN_OUTCOME_TRIALS`` of each outcome, which keep the ``reward`` term
     estimable; a state that falls short, or whose
     design ``fit_ols`` rejects, has no row.
@@ -130,7 +132,8 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
         (``{feature}_se``). Empty if no state is fitted.
     """
     measured = frame[frame[window].notna()].assign(response=lambda df: df[window])
-    coded = PhotometrySession.code_predictors(measured)
+    coded = PhotometrySession.code_predictors(measured).assign(
+        trial_number=lambda df: df['trial'] - df['trial'].mean())
     rows = []
     for state, trials in coded.groupby('state'):
         outcomes = trials['feedbackType'].value_counts()
