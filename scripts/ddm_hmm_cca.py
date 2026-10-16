@@ -25,8 +25,9 @@ import pandas as pd
 from matplotlib import pyplot as plt
 
 from iblnm.analysis import (
-    CCAResult, _event_diff, align_cca_signs, fit_cca, fit_ols,
-    shrink_estimates, within_group_permutation,
+    CCAResult, _event_diff, add_fdr_qvalues, align_cca_signs, fit_cca,
+    fit_ols, repeated_measures_spearman, shrink_estimates,
+    within_group_permutation,
 )
 from iblnm.config import (
     DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION,
@@ -212,6 +213,11 @@ def shrink_features(rows: pd.DataFrame) -> pd.DataFrame:
                                 in rows.groupby(['window', 'target_NM'])]))
 
 
+def _fiber_ids(rows: pd.DataFrame) -> pd.Series:
+    """One label per row naming its fiber, ``FIBER_KEYS`` joined by '/'."""
+    return rows[FIBER_KEYS].astype(str).agg('/'.join, axis=1)
+
+
 def _fit_cohort(cohort: pd.DataFrame, seed: int) -> CCAResult:
     """One canonical variate of shrunk features against centered parameters.
 
@@ -219,8 +225,7 @@ def _fit_cohort(cohort: pd.DataFrame, seed: int) -> CCAResult:
     reassignment on each of its fibers, since centering left the DDM block
     only within-mouse variation.
     """
-    fibers = cohort[FIBER_KEYS].astype(str).agg('/'.join, axis=1).to_numpy()
-    permute = partial(within_group_permutation, fibers,
+    permute = partial(within_group_permutation, _fiber_ids(cohort).to_numpy(),
                       cohort['subject'].to_numpy(), cohort['state'].to_numpy())
     return fit_cca(cohort[[f'{f}_shrunk' for f in FEATURES]].set_axis(FEATURES, axis=1),
                    cohort[[f'{p}_centered' for p in PARAMS]].set_axis(PARAMS, axis=1),
@@ -279,16 +284,53 @@ def cohort_cca(rows: pd.DataFrame,
     return scored, pd.DataFrame(summaries)
 
 
+def pair_correlations(rows: pd.DataFrame) -> pd.DataFrame:
+    """Within-fiber Spearman ρ of every (neural feature, DDM parameter) pair.
+
+    Per window and cohort, each shrunk coefficient against each centered
+    parameter through ``repeated_measures_spearman`` grouped by fiber: both
+    centered within fiber, p on n − fibers − 1 degrees of freedom. q is
+    Benjamini–Hochberg within each (window, cohort), the family conclusions
+    are drawn from; cohorts are never compared. Every cohort is tested,
+    whatever its size.
+
+    Parameters
+    ----------
+    rows : pandas.DataFrame
+        (fiber, state) rows carrying ``window``, ``FIBER_KEYS``,
+        ``{feature}_shrunk`` and ``{param}_centered``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per (window, cohort, feature, param): ``window``,
+        ``target_NM``, ``feature``, ``param``, ``rho``, ``p_value``,
+        ``q_value``.
+    """
+    fibers = _fiber_ids(rows)
+    pairs = pd.DataFrame([
+        dict(zip(['window', 'target_NM', 'feature', 'param', 'rho', 'p_value'],
+                 [window, target_nm, feature, param, *repeated_measures_spearman(
+                     cohort[f'{feature}_shrunk'], cohort[f'{param}_centered'],
+                     fibers[cohort.index])]))
+        for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
+        for feature in FEATURES for param in PARAMS])
+    return add_fdr_qvalues(pairs, group_cols=['window', 'target_NM'])
+
+
 def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
-                 results_dir: Path = RESULTS_DIR) -> None:
+                 pairs: pd.DataFrame, results_dir: Path = RESULTS_DIR) -> None:
     """Write each window's tables: ``{window}_states.parquet``, one row per
-    (fiber, state), and ``{window}_cohorts.csv``, one row per cohort."""
+    (fiber, state); ``{window}_cohorts.csv``, one row per cohort CCA; and
+    ``{window}_rho.csv``, one row per (cohort, feature, param) pair."""
     results_dir.mkdir(parents=True, exist_ok=True)
     for window in WINDOWS:
         states[states['window'] == window].to_parquet(
             results_dir / f'{window}_states.parquet', index=False)
         cohorts[cohorts['window'] == window].to_csv(
             results_dir / f'{window}_cohorts.csv', index=False)
+        pairs[pairs['window'] == window].to_csv(
+            results_dir / f'{window}_rho.csv', index=False)
 
 
 def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
@@ -304,15 +346,19 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
         plt.close(fig)
 
 
-def fit_all(group: PhotometrySessionGroup) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Fit, center, shrink and run the CCAs over the group's sessions.
+def fit_all(group: PhotometrySessionGroup
+            ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Fit, center, shrink, then run the CCAs and the pairwise ρ tests over
+    the group's sessions.
 
     A session without a stored K-state fit raises in ``group.process`` and
-    drops out. Returns ``cohort_cca``'s ``(states, cohorts)``.
+    drops out. Returns ``cohort_cca``'s ``(states, cohorts)`` and
+    ``pair_correlations``'s table.
     """
     results = [result for result in group.process(load_session_measures, k=K)
                if result is not None]
-    return cohort_cca(shrink_features(center_params(fiber_state_rows(results))))
+    rows = shrink_features(center_params(fiber_state_rows(results)))
+    return *cohort_cca(rows), pair_correlations(rows)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -337,10 +383,11 @@ def main(one=None, plot_only: bool = False) -> None:
             pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
         group.filter_sessions(session_types=('biased', 'ephys'))
         group.deduplicate()
-        states, cohorts = fit_all(group)
-        write_tables(states, cohorts)
-        print(f"Wrote {len(states)} (window, fiber, state) rows and "
-              f"{len(cohorts)} cohort CCAs to {RESULTS_DIR}")
+        states, cohorts, pairs = fit_all(group)
+        write_tables(states, cohorts, pairs)
+        print(f"Wrote {len(states)} (window, fiber, state) rows, "
+              f"{len(cohorts)} cohort CCAs and {len(pairs)} pairwise ρ tests "
+              f"to {RESULTS_DIR}")
     plot_figures()
     print(f"Wrote figures to {FIGURES_DIR}")
 

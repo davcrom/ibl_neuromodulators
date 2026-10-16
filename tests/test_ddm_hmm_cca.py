@@ -341,6 +341,32 @@ def test_cohort_cca_reports_each_blocks_variance_explained(monkeypatch):
 
 
 # =========================================================================
+# pair_correlations
+# =========================================================================
+
+def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
+    """12 pairs per cohort; the tracking pair stands out; q corrects each
+    cohort's 12 p-values on their own."""
+    from statsmodels.stats.multitest import multipletests
+    rng = np.random.default_rng(2)
+    rows = pd.concat([_cohort_rows(rng, 'VTA-DA', 12, tracking=True),
+                      _cohort_rows(rng, 'LC-NE', 12, tracking=False)],
+                     ignore_index=True)
+
+    pairs = cca.pair_correlations(rows)
+
+    assert len(pairs) == 2 * len(cca.FEATURES) * len(cca.PARAMS)
+    tracking = pairs.set_index(['target_NM', 'feature', 'param']).loc[
+        ('VTA-DA', 'contrast', 'B')]
+    assert tracking['rho'] > 0.9
+    assert tracking['p_value'] < 1e-6
+    for _, cohort in pairs.groupby('target_NM'):
+        np.testing.assert_allclose(
+            cohort['q_value'],
+            multipletests(cohort['p_value'], method='fdr_bh')[1])
+
+
+# =========================================================================
 # write_tables
 # =========================================================================
 
@@ -354,10 +380,17 @@ def test_write_tables_round_trips_each_windows_tables(tmp_path):
         'window': ['stimulus', 'feedback'], 'target_NM': ['VTA-DA', 'VTA-DA'],
         'correlation': [0.8, 0.5], 'p_value': [0.01, 0.2], 'n_rows': [12, 11],
         'w_ddm_k': [0.3, np.nan]})
+    pairs = pd.DataFrame({
+        'window': ['stimulus', 'feedback'], 'target_NM': ['VTA-DA', 'VTA-DA'],
+        'feature': ['contrast', 'side'], 'param': ['k', 'contra_bias'],
+        'rho': [0.6, -0.1], 'p_value': [0.002, 0.7], 'q_value': [0.02, 0.8]})
 
-    cca.write_tables(states, cohorts, tmp_path)
+    cca.write_tables(states, cohorts, pairs, tmp_path)
 
     for window in cca.WINDOWS:
+        pd.testing.assert_frame_equal(
+            pd.read_csv(tmp_path / f'{window}_rho.csv'),
+            pairs[pairs['window'] == window].reset_index(drop=True))
         pd.testing.assert_frame_equal(
             pd.read_parquet(tmp_path / f'{window}_states.parquet'),
             states[states['window'] == window].reset_index(drop=True))
