@@ -1172,6 +1172,35 @@ def random_effects_pooled_value(values, groups) -> float:
     return float(np.average(means, weights=weights))
 
 
+def shrink_estimates(estimates, variances) -> np.ndarray:
+    """Empirical Bayes estimates of a random-effects model.
+
+    Each estimate is pulled toward the random-effects mean μ by the share of
+    its spread that sampling noise explains: x̂ = μ + τ² / (τ² + v) · (x − μ),
+    τ² by :func:`paule_mandel_tau2` and μ weighted by 1 / (v + τ²)
+    (Raudenbush & Bryk 1985; R ``metafor::blup``). A precise estimate barely
+    moves; a noisy one moves most of the way to μ; with τ² = 0 all equal μ.
+
+    Parameters
+    ----------
+    estimates : 1-D array-like, shape (n,)
+        One estimate per unit.
+    variances : 1-D array-like, shape (n,)
+        Sampling variance of each estimate, its squared standard error. Each
+        must be positive.
+
+    Returns
+    -------
+    np.ndarray, shape (n,)
+        Shrunken estimates, in input order.
+    """
+    estimates = np.asarray(estimates, dtype=float)
+    variances = np.asarray(variances, dtype=float)
+    tau2 = paule_mandel_tau2(estimates, variances)
+    mean = np.average(estimates, weights=1 / (variances + tau2))
+    return mean + tau2 / (tau2 + variances) * (estimates - mean)
+
+
 def add_fdr_qvalues(
     df: pd.DataFrame,
     p_col: str = 'p_value',
