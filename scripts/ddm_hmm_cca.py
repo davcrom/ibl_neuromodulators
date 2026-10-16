@@ -5,13 +5,12 @@ a fiber's trials pooled across its sessions, for the stimulus and feedback
 windows. A fiber is one mouse's recording of one target-NM in one hemisphere.
 The model is
 
-    response ~ contrast + side + reward + contrast:reward
-               + choice_side + log_response_time
+    response ~ contrast + side + reward + choice_side + log_response_time
 
 with the predictors coded once per fiber, before the split by state, so every
 state's intercept sits at the same contrast and response time. The neural
 features are the coefficients and standard errors of the intercept and the
-four task terms; ``choice_side`` and ``log_response_time`` are covariates, since
+three task terms; ``choice_side`` and ``log_response_time`` are covariates, since
 the states are fitted on choices and their timing. ``log_response_time`` is
 stimulus onset to choice, the timing the DDM-HMM is fitted on (its ``rt``).
 
@@ -47,10 +46,12 @@ K = DDM_HMM_K
 # The `config.RESPONSES` windows fitted, which are also the measure columns of
 # `ddm_hmm_overview.load_session_measures`.
 WINDOWS = ('stimulus', 'feedback')
-FORMULA = ('{response} ~ contrast + side + reward + contrast:reward'
+# No contrast:reward term: an engaged state errs only at the hardest contrast,
+# where that term cannot be told apart from the contrast and reward terms.
+FORMULA = ('{response} ~ contrast + side + reward'
            ' + choice_side + log_response_time')
 # The model terms carried forward as neural features; the rest are covariates.
-FEATURES = ['Intercept', 'contrast', 'side', 'reward', 'contrast:reward']
+FEATURES = ['Intercept', 'contrast', 'side', 'reward']
 # Trials a (fiber, state) needs to be fitted, and trials of each outcome.
 MIN_TRIALS = MIN_TRIALS_PERSESSION
 # What one fiber is: its trials are pooled across sessions under these keys.
@@ -102,8 +103,8 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
     The predictors are coded once over the fiber's trials, before the split by
     state, so centered contrast and ``log_response_time`` mean the same in
     every state. A state is fitted only with at least ``MIN_TRIALS`` trials and
-    ``MIN_OUTCOME_TRIALS`` of each outcome, which keep the ``reward`` and
-    ``contrast:reward`` terms estimable; a state that falls short, or whose
+    ``MIN_OUTCOME_TRIALS`` of each outcome, which keep the ``reward`` term
+    estimable; a state that falls short, or whose
     design ``fit_ols`` rejects, has no row.
 
     Parameters

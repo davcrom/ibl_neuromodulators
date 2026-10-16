@@ -1199,8 +1199,7 @@ before they are split by state; a state rarely holds enough trials in one
 session. Per response window (`stimulus`, `feedback`) each (fiber, state) is
 fitted by OLS:
 
-    response ~ contrast + side + reward + contrast:reward
-               + choice_side + log_response_time
+    response ~ contrast + side + reward + choice_side + log_response_time
 
 Predictors are coded as in the response models (`config.PREDICTOR_TRANSFORMS`),
 once over the whole fiber, so every state's intercept sits at the same
@@ -1211,9 +1210,11 @@ DDM-HMM is fitted on; figures and prose call it "reaction time", though in code
 `reaction_time` means stimulus onset to first movement. `reward` is tested in
 the stimulus window too, read there as predicting the outcome. A state is
 fitted only with `config.MIN_TRIALS_PERSESSION` (50) trials, 5 of them
-correct and 5 incorrect, so the reward terms stay estimable. The coefficients
-of `Intercept`, `contrast`, `side`, `reward` and `contrast:reward` are the
-neural block of the CCA.
+correct and 5 incorrect, so the reward term stays estimable. There is no
+`contrast:reward` term: an engaged state errs only at the hardest contrast, and
+there the term cannot be separated from the contrast and reward terms. The
+coefficients of `Intercept`, `contrast`, `side` and `reward` are the neural
+block of the CCA.
 
 The DDM block is each state's `B`, `k` and `contra_bias` (`a0`, flipped to
 `1 - a0` for a right fiber so that it pairs with the contra/ipsi `side` slope),

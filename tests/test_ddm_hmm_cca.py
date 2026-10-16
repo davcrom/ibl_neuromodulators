@@ -103,7 +103,7 @@ def test_fit_fiber_states_recovers_each_states_contrast_slope():
     """Each state's own slope; under-sized states get no row.
 
     State 3 has only 4 errors and state 4 only 40 trials, both under the
-    thresholds that keep `reward` and `contrast:reward` estimable.
+    thresholds that keep `reward` estimable.
     """
     slopes = {0: 1.0, 1: -0.5, 2: 2.0}
     frame = _fiber(slopes, extra=[(3, 200, 4), (4, 40, 10)])
@@ -118,6 +118,23 @@ def test_fit_fiber_states_recovers_each_states_contrast_slope():
         assert recovered[state] == pytest.approx(slope, abs=0.05)
     assert {f'{feature}_se' for feature in cca.FEATURES} <= set(fits.columns)
     assert (fits['contrast_se'] > 0).all()
+
+
+def test_fit_fiber_states_fits_a_state_whose_errors_share_one_contrast():
+    """An engaged state errs only at the hardest contrast and is still fitted.
+
+    Correct and error trials then meet at a single contrast level, which is
+    what an engaged state looks like in the data.
+    """
+    frame = _fiber({0: 1.0, 1: 1.0})
+    engaged = frame['state'] == 1
+    frame.loc[engaged, 'feedbackType'] = np.where(
+        frame.loc[engaged, 'contrast'] == 0.0,
+        np.resize([1, -1], engaged.sum()), 1)
+
+    fits = cca.fit_fiber_states(frame, 'stimulus')
+
+    assert sorted(fits['state']) == [0, 1]
 
 
 def test_fit_fiber_states_centers_response_time_over_the_whole_fiber():
@@ -283,7 +300,7 @@ def _cohort_rows(rng, target_nm, n_fibers, tracking):
 def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
     monkeypatch.setattr(cca, 'N_PERMUTATIONS', 200)
     rng = np.random.default_rng(2)
-    rows = pd.concat([_cohort_rows(rng, 'VTA-DA', 8, tracking=True),
+    rows = pd.concat([_cohort_rows(rng, 'VTA-DA', 12, tracking=True),
                       _cohort_rows(rng, 'LC-NE', 8, tracking=False),
                       _cohort_rows(rng, 'DR-5HT', 3, tracking=True)],
                      ignore_index=True)
@@ -296,7 +313,7 @@ def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
             *(f'w_neural_{f}' for f in cca.FEATURES),
             *(f'w_ddm_{p}' for p in cca.PARAMS)} <= set(cohorts.columns)
     assert cohorts.loc['VTA-DA', 'p_value'] < 0.05
-    assert cohorts.loc['VTA-DA', 'n_rows'] == 24
+    assert cohorts.loc['VTA-DA', 'n_rows'] == 36
     in_cca = scored['target_NM'] != 'DR-5HT'
     assert scored.loc[in_cca, ['neural_score', 'ddm_score']].notna().all().all()
     assert scored.loc[~in_cca, ['neural_score', 'ddm_score']].isna().all().all()
