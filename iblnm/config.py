@@ -544,8 +544,9 @@ RESPONSE_MAGNITUDE_WINDOW = (0.01, 0.35)  # averaged for a scalar magnitude
 
 # Contrast-curve aggregation modes as `analysis.aggregate_conditions`
 # arguments: what each mean is taken over, and whether the between-subject
-# offset is removed first. `pool` weights trials, `subject` weights mice, and
-# `subject_centered` weights recordings with each subject's offset removed.
+# offset is removed from the SEM. `pool` weights trials, `subject` weights
+# mice, and `subject_centered` weights recordings with each subject's mean
+# over the compared conditions removed from the SEM (Cousineau-Morey).
 # AGGREGATION_UNITS names what each mode's SEM is taken over, for the figure
 # titles.
 AGGREGATION_MODES = {

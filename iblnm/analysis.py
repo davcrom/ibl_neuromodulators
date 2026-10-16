@@ -1749,16 +1749,17 @@ def aggregate_conditions(
     center_by: str | None = None,
     count_col: str | None = None,
     sumsq_col: str | None = None,
+    center_across: Sequence[str] = (),
 ) -> pd.DataFrame:
     """Reduce a long frame to per-condition means, SEMs and unit counts.
 
     One reduction with two knobs rather than a set of aggregation modes: what
-    each mean is taken over (``unit_cols``) and whether a within-``center_by``
-    correction is applied first (``center_by``). The presets used by the
-    response figures are ``unit_cols=None`` (mean over trials),
-    ``unit_cols=['subject']`` (mean of subject means) and
-    ``unit_cols=['eid', 'brain_region'], center_by='subject'`` (mean over
-    recordings, between-subject offsets removed).
+    each mean is taken over (``unit_cols``) and whether the SEM is
+    within-subject (``center_by``). The presets used by the response figures
+    are ``unit_cols=None`` (mean over trials), ``unit_cols=['subject']``
+    (mean of subject means) and ``unit_cols=['eid', 'brain_region'],
+    center_by='subject'`` (mean over recordings, between-subject offsets
+    removed from the SEM).
 
     Parameters
     ----------
@@ -1774,11 +1775,11 @@ def aggregate_conditions(
         over those unit means, so units are weighted equally regardless of how
         many rows each contributes.
     center_by : str, optional
-        Column over which to center each condition before reducing: each unit
-        has its ``center_by`` group's mean subtracted and the condition's grand
-        mean added back. This is the Cousineau-style within-subject correction,
-        and it leaves each condition's mean unchanged while removing the
-        between-``center_by`` component from its SEM.
+        Column naming the subject for a within-subject SEM
+        (Cousineau-Morey): each unit has its ``center_by`` group's mean over
+        the ``center_across`` conditions subtracted before the SEM is taken,
+        so between-subject offsets leave it while subjects' disagreement about
+        the conditions' differences stays in it. Means are not centered.
     count_col : str, optional
         Trial count behind each row, for a frame of pre-aggregated cells
         rather than one row per trial. Each cell then weights by it, so the
@@ -1790,6 +1791,10 @@ def aggregate_conditions(
         trials, and the cell means alone have averaged their spread away.
         Reducing over units needs no such term, because a unit mean is a mean
         of cell means either way.
+    center_across : Sequence[str]
+        The ``group_cols`` compared within subject, required with
+        ``center_by``; the others (time, target, event) are strata the subject
+        mean is taken within.
 
     Returns
     -------
@@ -1804,9 +1809,12 @@ def aggregate_conditions(
     ------
     ValueError
         Pooling pre-aggregated cells (``count_col`` with no ``unit_cols``)
-        without ``sumsq_col``.
+        without ``sumsq_col``; ``center_by`` without ``center_across``.
     """
     group_cols = list(group_cols)
+    if center_by is not None and not center_across:
+        raise ValueError('center_by needs center_across: the conditions the '
+                         'subject mean is taken over')
     if count_col is not None and unit_cols is None:
         return _pool_cells(df, value_col, group_cols, count_col, sumsq_col)
     units = df
@@ -1814,21 +1822,43 @@ def aggregate_conditions(
         units = _unit_means(
             df, value_col, aggregation_keys(group_cols, unit_cols, center_by),
             count_col)
-    if center_by is not None:
-        by_group = units.groupby(group_cols, dropna=False,
-                                 observed=True)[value_col]
-        by_center = units.groupby(group_cols + [center_by], dropna=False,
-                                  observed=True)[value_col]
-        units = units.assign(**{
-            value_col: units[value_col] - by_center.transform('mean')
-            + by_group.transform('mean')
-        })
-    return (
+    out = (
         units.groupby(group_cols, dropna=False, observed=True)[value_col]
         .agg(mean='mean', sem=lambda vals: scipy_sem(vals, nan_policy='omit'),
              n='count')
         .reset_index()
     )
+    if center_by is not None:
+        deviations = _within_subject_deviations(
+            units, value_col, group_cols, center_by, center_across)
+        out['sem'] = (deviations.groupby(
+            [units[col] for col in group_cols], dropna=False, observed=True)
+            .agg(lambda vals: scipy_sem(vals, nan_policy='omit')).to_numpy())
+    return out
+
+
+def _within_subject_deviations(units: pd.DataFrame, value_col: str,
+                               group_cols: list[str], center_by: str,
+                               center_across: Sequence[str]) -> pd.Series:
+    """Each unit's value minus its ``center_by`` group's mean over the
+    ``center_across`` conditions, with Morey's correction.
+
+    The mean is taken separately within every combination of the other
+    ``group_cols`` (time, target, event), so only the conditions being
+    compared are pooled. Morey's factor ``sqrt(J / (J - 1))``, ``J`` the
+    number of conditions in the stratum, undoes the variance the centering
+    removes.
+    """
+    strata = [col for col in group_cols if col not in center_across]
+    subject_means = units.groupby(
+        strata + [center_by], dropna=False,
+        observed=True)[value_col].transform('mean')
+    condition = units.groupby(list(center_across), dropna=False).ngroup()
+    n_conditions = (condition.groupby([units[col] for col in strata],
+                                      dropna=False).transform('nunique')
+                    if strata else condition.nunique())
+    return ((units[value_col] - subject_means)
+            * np.sqrt(n_conditions / (n_conditions - 1)))
 
 
 def band_ylim(cells: pd.DataFrame,

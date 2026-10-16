@@ -77,6 +77,11 @@ TRACE_GROUP_COLS = ['target_NM', 'event', 'contrast', 'feedbackType', 'time']
 # two panels are the contra and ipsi halves of the curve.
 CONTRAST_GROUP_COLS = ['target_NM', 'event', 'side', 'contrast', 'feedbackType']
 
+# The keys of each that are compared within mouse, for the mouse-centered
+# SEM; the rest (target, event, time) are strata.
+TRACE_CONDITIONS = ['contrast', 'feedbackType']
+CONTRAST_CONDITIONS = ['side', 'contrast', 'feedbackType']
+
 # Columns identifying the recording a trace sample came from, carried through
 # the long frame so the aggregation can average over recordings or subjects.
 _TRACE_KEYS = ['eid', 'subject', 'target_NM', 'brain_region']
@@ -160,7 +165,8 @@ def _recording_cells(rec: pd.Series, ps, trials: pd.DataFrame,
 def condition_traces(recordings, trials: pd.DataFrame,
                      masking_events: list[str],
                      mode: str = 'subject_centered', correct: bool = True,
-                     group_cols=TRACE_GROUP_COLS) -> pd.DataFrame:
+                     group_cols=TRACE_GROUP_COLS,
+                     center_across=TRACE_CONDITIONS) -> pd.DataFrame:
     """Correct, select and condition-average per-trial traces.
 
     The plotting pass's whole computation. Each recording is averaged within
@@ -196,6 +202,9 @@ def condition_traces(recordings, trials: pd.DataFrame,
     group_cols : sequence of str
         Condition keys the means are taken within; ``time`` is one of them, so
         each condition comes back as a trace.
+    center_across : sequence of str
+        The ``group_cols`` compared within mouse, which a centered ``mode``
+        takes each mouse's mean over.
 
     Returns
     -------
@@ -209,6 +218,7 @@ def condition_traces(recordings, trials: pd.DataFrame,
                        for rec, ps in recordings], ignore_index=True)
     return aggregate_conditions(cells, 'value', group_cols,
                                 count_col='n_trials', sumsq_col='sumsq',
+                                center_across=center_across,
                                 **AGGREGATION_MODES[mode])
 
 
@@ -350,6 +360,7 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
     for mode in modes:
         cells = aggregate_conditions(magnitudes, response_col,
                                      CONTRAST_GROUP_COLS,
+                                     center_across=CONTRAST_CONDITIONS,
                                      **AGGREGATION_MODES[mode])
         # One y-range per event, shared by every target's figure.
         ylims = {event: band_ylim(event_cells)

@@ -2184,31 +2184,41 @@ class TestAggregateConditions:
         assert row['n'] == 2
 
     def _two_subject_frame(self):
-        # Recording means 1, 3 (subject A) and 11, 13 (subject B): a large
-        # between-subject offset on top of a small within-subject spread.
+        # Two recordings per subject, one row per recording x contrast.
+        # Subject B sits 10 above A, and the contrast effect is 1 in A and 3
+        # in B; the recordings of a subject differ by 0.2.
         return pd.DataFrame({
             'subject': ['A'] * 4 + ['B'] * 4,
             'eid': ['e1', 'e1', 'e2', 'e2', 'e3', 'e3', 'e4', 'e4'],
             'brain_region': ['VTA'] * 8,
-            'contrast': [0.0] * 8,
-            'response': [0.0, 2.0, 2.0, 4.0, 10.0, 12.0, 12.0, 14.0],
+            'contrast': [0.0, 1.0] * 4,
+            'response': [0.0, 1.0, 0.2, 1.2, 10.0, 13.0, 10.2, 13.2],
         })
 
-    def test_center_by_preserves_mean_and_shrinks_sem(self):
+    def test_center_by_removes_subject_mean_across_conditions(self):
+        """Cousineau-Morey: each recording loses its subject's mean over both
+        contrasts, so the offset leaves the SEM but the subjects' different
+        effects stay in it; the means are the uncentered ones."""
         from iblnm.analysis import aggregate_conditions
-        df = self._two_subject_frame()
-        recordings = ['eid', 'brain_region']
-        centered = aggregate_conditions(
-            df, 'response', ['contrast'], unit_cols=recordings,
-            center_by='subject').iloc[0]
-        uncentered = aggregate_conditions(
-            df, 'response', ['contrast'], unit_cols=recordings).iloc[0]
-        by_subject = aggregate_conditions(
-            df, 'response', ['contrast'], unit_cols=['subject']).iloc[0]
-        assert centered['mean'] == pytest.approx(uncentered['mean'])
-        assert centered['n'] == 4
-        assert centered['sem'] < uncentered['sem']
-        assert centered['sem'] < by_subject['sem']
+        out = aggregate_conditions(
+            self._two_subject_frame(), 'response', ['contrast'],
+            unit_cols=['eid', 'brain_region'], center_by='subject',
+            center_across=['contrast']).set_index('contrast')
+        # Subject means 0.6 (A) and 11.6 (B); two conditions, so the Morey
+        # factor is sqrt(2 / 1).
+        assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
+        assert out.loc[0.0, 'sem'] == pytest.approx(
+            scipy_sem([-0.6, -0.4, -1.6, -1.4]) * np.sqrt(2))
+        assert out.loc[1.0, 'sem'] == pytest.approx(
+            scipy_sem([0.4, 0.6, 1.4, 1.6]) * np.sqrt(2))
+        assert out['n'].tolist() == [4, 4]
+
+    def test_center_by_requires_the_conditions_to_center_across(self):
+        from iblnm.analysis import aggregate_conditions
+        with pytest.raises(ValueError, match='center_across'):
+            aggregate_conditions(
+                self._two_subject_frame(), 'response', ['contrast'],
+                unit_cols=['eid', 'brain_region'], center_by='subject')
 
     def test_all_nan_group_yields_nan(self):
         from iblnm.analysis import aggregate_conditions
@@ -2229,7 +2239,7 @@ class TestAggregateConditions:
         before = df.copy(deep=True)
         aggregate_conditions(df, 'response', ['contrast'],
                              unit_cols=['eid', 'brain_region'],
-                             center_by='subject')
+                             center_by='subject', center_across=['contrast'])
         pd.testing.assert_frame_equal(df, before)
 
 

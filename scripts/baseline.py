@@ -453,6 +453,8 @@ def target_path(outcome: str) -> Path:
 TERCILE_LINE_STYLES = {'high': {'label': 'high baseline'},
                        'low': {'alpha': 0.4, 'label': 'low baseline'}}
 TERCILE_GROUP_COLS = ['target_NM', 'side', 'contrast', 'tercile']
+# The keys compared within mouse, for the mouse-centered SEM.
+TERCILE_CONDITIONS = ['side', 'contrast', 'tercile']
 
 
 def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
@@ -479,6 +481,7 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
     """
     for mode in modes:
         cells = aggregate_conditions(trials, 'outcome', TERCILE_GROUP_COLS,
+                                     center_across=TERCILE_CONDITIONS,
                                      **AGGREGATION_MODES[mode])
         # One y-range over the drawn terciles, shared by every target.
         ylim = band_ylim(cells[cells['tercile'].isin(TERCILE_LINE_STYLES)])
