@@ -1979,6 +1979,51 @@ class TestPlotCohortCCASummary:
         plt.close('all')
 
 
+class TestPlotPairRhoGrid:
+    """Rows (param, feature), columns sorted cohorts; q < alpha outlined."""
+
+    def _grid(self):
+        from iblnm.vis import plot_pair_rho_grid
+        # Rows listed out of order and cohorts unsorted, so placement is tested.
+        pairs = pd.DataFrame([
+            {'target_NM': t, 'feature': f, 'param': p,
+             'rho': rho, 'p_value': pv, 'q_value': q}
+            for t, f, p, rho, pv, q in [
+                ('VTA-DA', 'reward', 'k', 0.9, 0.0001, 0.001),
+                ('VTA-DA', 'contrast', 'k', -0.2, 0.40, 0.60),
+                ('VTA-DA', 'reward', 'B', 0.1, 0.70, 0.70),
+                ('VTA-DA', 'contrast', 'B', 0.3, 0.04, 0.08),
+                ('DR-5HT', 'contrast', 'B', -0.7, 0.002, 0.008),
+                ('DR-5HT', 'contrast', 'k', 0.0, 0.99, 0.99),
+                ('DR-5HT', 'reward', 'B', 0.2, 0.50, 0.66),
+                ('DR-5HT', 'reward', 'k', 0.4, 0.10, 0.20)]])
+        fig = plot_pair_rho_grid(pairs, ['contrast', 'reward'], ['B', 'k'],
+                                 'stimulus')
+        return fig.axes[0]
+
+    def test_cells_hold_rho_by_param_feature_row_and_sorted_cohort(self):
+        ax = self._grid()
+        np.testing.assert_allclose(ax.images[0].get_array(),
+                                   [[-0.7, 0.3], [0.2, 0.1],
+                                    [0.0, -0.2], [0.4, 0.9]])
+        plt.close('all')
+
+    def test_cells_below_alpha_in_q_are_outlined(self):
+        ax = self._grid()
+        outlined = sorted((round(p.get_x() + 0.5), round(p.get_y() + 0.5))
+                          for p in ax.patches)
+        assert outlined == [(0, 0), (1, 3)]  # (column, row)
+        plt.close('all')
+
+    def test_cells_print_rho_and_p(self):
+        ax = self._grid()
+        labels = {(round(t.get_position()[0]), round(t.get_position()[1])):
+                  t.get_text() for t in ax.texts}
+        assert '0.90' in labels[(1, 3)] and '0.0001' in labels[(1, 3)]
+        assert '-0.70' in labels[(0, 0)] and '0.002' in labels[(0, 0)]
+        plt.close('all')
+
+
 # ---------------------------------------------------------------------------
 # plot_rt_by_contrast
 # ---------------------------------------------------------------------------

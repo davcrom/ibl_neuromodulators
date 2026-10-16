@@ -36,7 +36,7 @@ from iblnm.config import (
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup, trial_mask
 from iblnm.io import _get_default_connection
-from iblnm.vis import plot_cohort_cca_summary
+from iblnm.vis import plot_cohort_cca_summary, plot_pair_rho_grid
 from scripts.ddm_hmm_overview import (
     MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, load_session_measures,
     state_params,
@@ -334,16 +334,22 @@ def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
 
 
 def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
-    """Draw each window's figure from its saved tables alone, to
-    ``FIGURES_DIR / '{window}.svg'``."""
+    """Draw each window's figures from its saved tables alone: the CCA summary
+    to ``FIGURES_DIR / '{window}.svg'`` and the pairwise ρ grid to
+    ``FIGURES_DIR / '{window}_rho.svg'``."""
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     for window in WINDOWS:
-        fig = plot_cohort_cca_summary(
-            pd.read_parquet(results_dir / f'{window}_states.parquet'),
-            pd.read_csv(results_dir / f'{window}_cohorts.csv'),
-            FEATURES, PARAMS, window)
-        fig.savefig(FIGURES_DIR / f'{window}.svg', bbox_inches='tight')
-        plt.close(fig)
+        figures = {
+            window: plot_cohort_cca_summary(
+                pd.read_parquet(results_dir / f'{window}_states.parquet'),
+                pd.read_csv(results_dir / f'{window}_cohorts.csv'),
+                FEATURES, PARAMS, window),
+            f'{window}_rho': plot_pair_rho_grid(
+                pd.read_csv(results_dir / f'{window}_rho.csv'),
+                FEATURES, PARAMS, window)}
+        for name, fig in figures.items():
+            fig.savefig(FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
+            plt.close(fig)
 
 
 def fit_all(group: PhotometrySessionGroup

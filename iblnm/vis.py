@@ -7,7 +7,7 @@ import pandas as pd
 from matplotlib import pyplot as plt
 from matplotlib import colors
 from matplotlib.lines import Line2D
-from matplotlib.patches import Patch
+from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
 from sklearn.preprocessing import quantile_transform
 
@@ -3276,6 +3276,59 @@ def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
     axes[2, 0].set_ylabel('DDM weight')
     fig.suptitle(f'{window} window', fontsize=LABELFONTSIZE)
     fig.tight_layout()
+    return fig
+
+
+def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
+                       params: Sequence[str], window: str,
+                       alpha: float = 0.05) -> plt.Figure:
+    """One window's within-fiber ρ for every (feature, parameter) pair.
+
+    Rows run parameter by parameter, each over ``features`` in order; columns
+    are the cohorts, sorted by name, ticks in ``TARGETNM_COLORS``. Each cell is
+    colored by ρ on a diverging scale fixed at ±1, printed with ρ and its
+    uncorrected p, and outlined when its q-value is below ``alpha``.
+
+    Parameters
+    ----------
+    pairs : pandas.DataFrame
+        One window's pair table: ``target_NM``, ``feature``, ``param``,
+        ``rho``, ``p_value``, ``q_value``.
+    features, params : sequence of str
+        Row order: parameters outer, features inner.
+    window : str
+        The response window, for the title.
+    alpha : float
+        q-value threshold for the outline.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    rows = pd.MultiIndex.from_product([params, features],
+                                      names=['param', 'feature'])
+    rho, p, q = (pairs.pivot_table(index=['param', 'feature'],
+                                   columns='target_NM', values=value)
+                 .reindex(index=rows).sort_index(axis=1)
+                 for value in ('rho', 'p_value', 'q_value'))
+    fig, ax = plt.subplots(figsize=(1.4 * rho.shape[1] + 2.5,
+                                    0.5 * len(rows) + 1.5))
+    image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
+                      aspect='auto', interpolation='nearest')
+    for (row, col), value in np.ndenumerate(rho.to_numpy()):
+        ax.text(col, row, f'{value:.2f}\np={p.iat[row, col]:.2g}',
+                ha='center', va='center', fontsize=TICKFONTSIZE - 4)
+    for row, col in zip(*np.nonzero((q < alpha).to_numpy())):
+        ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
+                               edgecolor='k', linewidth=2, clip_on=False))
+    ax.set_yticks(range(len(rows)),
+                  [f'{_coef_label(feature)} ~ {param}' for param, feature in rows])
+    ax.set_xticks(range(rho.shape[1]), rho.columns, rotation=45, ha='right')
+    for tick, target_nm in zip(ax.get_xticklabels(), rho.columns):
+        tick.set_color(TARGETNM_COLORS.get(target_nm, 'gray'))
+    fig.colorbar(image, ax=ax, ticks=[-1, 0, 1]).ax.set_title('ρ')
+    ax.set_title(f'{window} window: within-fiber ρ (outlined: q < {alpha})',
+                 fontsize=LABELFONTSIZE)
     return fig
 
 
