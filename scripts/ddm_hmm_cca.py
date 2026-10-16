@@ -145,6 +145,36 @@ def ddm_block(subject: str, attrs: dict, hemisphere: str) -> pd.DataFrame:
     return params.rename(columns={'mouse': 'subject'})[['subject', 'state', *PARAMS]]
 
 
+def fiber_state_rows(results: list[dict]) -> pd.DataFrame:
+    """Every fiber's per-state fits in both windows, each joined to its DDM block.
+
+    Parameters
+    ----------
+    results : list of dict
+        ``ddm_hmm_overview.load_session_measures`` results. A mouse's sessions
+        all carry the one fit, so its first session's attrs serve the mouse.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per fitted (window, fiber, state): ``fit_fiber_states``'s
+        columns, ``FIBER_KEYS`` and ``PARAMS``. A state with no fit has no row.
+    """
+    trials = pd.concat([prepare_trials(result['trials'], result['attrs'])
+                        for result in results], ignore_index=True)
+    attrs = {}
+    for result in results:
+        attrs.setdefault(result['trials']['subject'].iloc[0], result['attrs'])
+    rows = []
+    for (subject, target_nm, hemisphere), fiber in trials.groupby(FIBER_KEYS):
+        block = ddm_block(subject, attrs[subject], hemisphere)
+        fits = pd.concat([fit_fiber_states(fiber, window) for window in WINDOWS])
+        if not fits.empty:
+            rows.append(fits.merge(block, on='state').assign(
+                target_NM=target_nm, hemisphere=hemisphere))
+    return pd.concat(rows, ignore_index=True)
+
+
 def center_params(rows: pd.DataFrame) -> pd.DataFrame:
     """Add ``{param}_centered``: each ``PARAMS`` value less its fiber's mean.
 

@@ -190,6 +190,37 @@ def test_center_params_centers_over_the_states_each_fiber_has():
 
 
 # =========================================================================
+# fiber_state_rows
+# =========================================================================
+
+def test_fiber_state_rows_joins_each_fibers_ddm_block(monkeypatch):
+    """One mouse, two fibers: trial 0 on fiber `l` (state 0), trial 5 on the
+    blank-hemisphere fiber (state 1), each carrying its own fiber's keys and
+    its state's parameters, bias coded as for a left fiber."""
+    def fake_fit(fiber, window):
+        return pd.DataFrame({'window': window,
+                             'state': sorted(fiber['state'].unique()),
+                             'n_trials': len(fiber)})
+    monkeypatch.setattr(cca, 'fit_fiber_states', fake_fit)
+    attrs = {**_ATTRS, 'B': np.array([1.0, 2.0, np.nan]),
+             'k': np.array([0.5, 1.0, np.nan]),
+             'a0': np.array([0.6, 0.3, np.nan])}
+    frame = _session_frame().assign(subject='m1', target_NM='DR-5HT')
+
+    rows = cca.fiber_state_rows([{'trials': frame, 'attrs': attrs}])
+
+    rows = rows.set_index(['window', 'hemisphere'])
+    assert len(rows) == 2 * len(cca.WINDOWS)
+    for window in cca.WINDOWS:
+        assert rows.loc[(window, 'l'), 'state'] == 0
+        assert rows.loc[(window, ''), 'state'] == 1
+        assert rows.loc[(window, ''), 'B'] == 2.0
+        assert rows.loc[(window, ''), 'contra_bias'] == pytest.approx(0.3)
+    assert (rows['subject'] == 'm1').all()
+    assert (rows['target_NM'] == 'DR-5HT').all()
+
+
+# =========================================================================
 # shrink_features
 # =========================================================================
 
