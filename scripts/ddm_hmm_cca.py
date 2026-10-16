@@ -18,6 +18,7 @@ stimulus onset to choice, the timing the DDM-HMM is fitted on (its ``rt``).
 Spec: ``specs/ddm-hmm-state-cca.md``.
 """
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -26,7 +27,9 @@ from iblnm.analysis import (
     CCAResult, _event_diff, align_cca_signs, fit_cca, fit_ols,
     shrink_estimates, within_group_permutation,
 )
-from iblnm.config import DDM_HMM_K, MIN_TRIALS_PERSESSION, STIM_ONSET_EVENT
+from iblnm.config import (
+    DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION, STIM_ONSET_EVENT,
+)
 from iblnm.data import PhotometrySession, trial_mask
 from scripts.ddm_hmm_overview import (
     MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, state_params,
@@ -51,6 +54,7 @@ PARAMS = ['B', 'k', 'contra_bias']
 MIN_COHORT_ROWS = 10
 N_PERMUTATIONS = 1000
 SEED = 42
+RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
 
 
 def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
@@ -230,3 +234,15 @@ def cohort_cca(rows: pd.DataFrame,
                 **result.x_weights['CC1'].add_prefix('w_neural_'),
                 **result.y_weights['CC1'].reindex(PARAMS).add_prefix('w_ddm_')})
     return scored, pd.DataFrame(summaries)
+
+
+def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
+                 results_dir: Path = RESULTS_DIR) -> None:
+    """Write each window's tables: ``{window}_states.parquet``, one row per
+    (fiber, state), and ``{window}_cohorts.csv``, one row per cohort."""
+    results_dir.mkdir(parents=True, exist_ok=True)
+    for window in WINDOWS:
+        states[states['window'] == window].to_parquet(
+            results_dir / f'{window}_states.parquet', index=False)
+        cohorts[cohorts['window'] == window].to_csv(
+            results_dir / f'{window}_cohorts.csv', index=False)

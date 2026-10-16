@@ -270,3 +270,29 @@ def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
     vta = scored[scored['target_NM'] == 'VTA-DA']
     assert np.corrcoef(vta['neural_score'], vta['ddm_score'])[0, 1] == \
         pytest.approx(cohorts.loc['VTA-DA', 'correlation'])
+
+
+# =========================================================================
+# write_tables
+# =========================================================================
+
+def test_write_tables_round_trips_each_windows_tables(tmp_path):
+    states = pd.DataFrame({
+        'window': ['stimulus', 'stimulus', 'feedback'],
+        'subject': ['m1', 'm1', 'm1'], 'target_NM': ['VTA-DA'] * 3,
+        'hemisphere': ['l', '', 'l'], 'state': [0, 1, 0],
+        'contrast_shrunk': [0.1, 0.2, 0.3], 'neural_score': [1.0, np.nan, 2.0]})
+    cohorts = pd.DataFrame({
+        'window': ['stimulus', 'feedback'], 'target_NM': ['VTA-DA', 'VTA-DA'],
+        'correlation': [0.8, 0.5], 'p_value': [0.01, 0.2], 'n_rows': [12, 11],
+        'w_ddm_k': [0.3, np.nan]})
+
+    cca.write_tables(states, cohorts, tmp_path)
+
+    for window in cca.WINDOWS:
+        pd.testing.assert_frame_equal(
+            pd.read_parquet(tmp_path / f'{window}_states.parquet'),
+            states[states['window'] == window].reset_index(drop=True))
+        pd.testing.assert_frame_equal(
+            pd.read_csv(tmp_path / f'{window}_cohorts.csv'),
+            cohorts[cohorts['window'] == window].reset_index(drop=True))
