@@ -546,7 +546,8 @@ RESPONSE_MAGNITUDE_WINDOW = (0.01, 0.35)  # averaged for a scalar magnitude
 # arguments: what each mean is taken over, and whether the between-subject
 # offset is removed from the SEM. `pool` weights trials, `subject` weights
 # mice, and `subject_centered` weights recordings with each subject's mean
-# over the compared conditions removed from the SEM (Cousineau-Morey).
+# over the compared conditions removed from the SEM (Cousineau-Morey);
+# `subject_within` is the same correction with mice as the units.
 # AGGREGATION_UNITS names what each mode's SEM is taken over, for the figure
 # titles.
 AGGREGATION_MODES = {
@@ -554,9 +555,11 @@ AGGREGATION_MODES = {
     'subject': {'unit_cols': ['subject'], 'center_by': None},
     'subject_centered': {'unit_cols': ['eid', 'brain_region'],
                          'center_by': 'subject'},
+    'subject_within': {'unit_cols': ['subject'], 'center_by': 'subject'},
 }
 AGGREGATION_UNITS = {'pool': 'trials', 'subject': 'mice',
-                     'subject_centered': 'recordings, mouse-centred'}
+                     'subject_centered': 'recordings, mouse-centred',
+                     'subject_within': 'mice, mouse-centred'}
 
 # One entry per analysis window, keyed by the analysis unit downstream. `event`
 # is the trials-table column the cut is aligned to, `window` the interval

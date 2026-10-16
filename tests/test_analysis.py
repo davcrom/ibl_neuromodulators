@@ -2213,6 +2213,22 @@ class TestAggregateConditions:
             scipy_sem([0.4, 0.6, 1.4, 1.6]) * np.sqrt(2))
         assert out['n'].tolist() == [4, 4]
 
+    def test_subject_within_mode_centers_mouse_means(self):
+        """Mice are the units and the SEM is within mouse: the mean is the
+        mean of mouse means, ``n`` counts mice."""
+        from iblnm.analysis import aggregate_conditions
+        from iblnm.config import AGGREGATION_MODES
+        out = aggregate_conditions(
+            self._two_subject_frame(), 'response', ['contrast'],
+            center_across=['contrast'],
+            **AGGREGATION_MODES['subject_within']).set_index('contrast')
+        # Mouse means 0.1, 1.1 (A) and 10.1, 13.1 (B); over both contrasts
+        # 0.6 and 11.6.
+        assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
+        assert out.loc[0.0, 'sem'] == pytest.approx(
+            scipy_sem([-0.5, -1.5]) * np.sqrt(2))
+        assert out['n'].tolist() == [2, 2]
+
     def test_center_by_requires_the_conditions_to_center_across(self):
         from iblnm.analysis import aggregate_conditions
         with pytest.raises(ValueError, match='center_across'):
