@@ -221,6 +221,7 @@ reaches `min_sessions` sessions. Grouping only labels the sessions —
 |---|---|
 | `responses.py` | Trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run |
 | `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The causal models") |
+| `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
 | `video.py` | Video QC pipeline (timestamps, dropped frames, pin state) |
@@ -1173,6 +1174,78 @@ above zero for an unrelated predictor.
   so Benjamini-Hochberg runs over them. Targets and outcomes are not
   corrected against each other, for the reasons given for the response
   models.
+
+### The DDM-HMM state CCA (`scripts/ddm_hmm_cca.py`)
+
+The DDM-HMM splits each mouse's trials into states, each with its own DDM
+parameters. This analysis asks, per target, which weighting of those
+parameters best tracks how a fiber's task encoding changes from one state to
+the next.
+
+```bash
+python -m scripts.ddm_hmm_cca              # fit, write tables, plot
+python -m scripts.ddm_hmm_cca --plot-only  # redraw from the saved tables
+```
+
+Sessions are chosen as for the neural pass of `scripts/ddm_hmm_overview.py`:
+biased and ephys, default QC blockers, target-NM and photometry-QC filters,
+deduplicated. A session without a stored `hmm/ddm-k3` fit drops out. Trials of
+the no-response state are dropped and `scripts/responses.py →
+MODEL_TRIAL_CRITERIA` applied.
+
+The fit unit is a (fiber, state). A fiber is one mouse's recording of one
+target in one hemisphere, and its trials are pooled over all its sessions
+before they are split by state; a state rarely holds enough trials in one
+session. Per response window (`stimulus`, `feedback`) each (fiber, state) is
+fitted by OLS:
+
+    response ~ contrast + side + reward + contrast:reward
+               + choice_side + log_response_time
+
+Predictors are coded as in the response models (`config.PREDICTOR_TRANSFORMS`),
+once over the whole fiber, so every state's intercept sits at the same
+contrast and response time. `choice_side` and `log_response_time` are
+covariates, because the states are fitted on choices and their timing. The
+timing is `log_response_time`, stimulus onset to choice, which is the `rt` the
+DDM-HMM is fitted on; figures and prose call it "reaction time", though in code
+`reaction_time` means stimulus onset to first movement. `reward` is tested in
+the stimulus window too, read there as predicting the outcome. A state is
+fitted only with `config.MIN_TRIALS_PERSESSION` (50) trials, 5 of them
+correct and 5 incorrect, so the reward terms stay estimable. The coefficients
+of `Intercept`, `contrast`, `side`, `reward` and `contrast:reward` are the
+neural block of the CCA.
+
+The DDM block is each state's `B`, `k` and `contra_bias` (`a0`, flipped to
+`1 - a0` for a right fiber so that it pairs with the contra/ipsi `side` slope),
+each centered on the fiber's mean over the states it has. The coefficients are
+not centered.
+
+CCA takes no per-row weights, so a coefficient's standard error enters through
+empirical Bayes shrinkage instead (`analysis.shrink_estimates`). Per window,
+cohort and feature, the coefficients are treated as a random-effects model:
+the between-row variance τ² is estimated by Paule-Mandel
+(`analysis.paule_mandel_tau2`), and each coefficient is pulled toward the
+cohort's precision-weighted mean μ by μ + τ² / (τ² + SE²) · (coefficient − μ).
+A precise fit barely moves; a noisy one moves most of the way to μ.
+Raudenbush SW, Bryk AS (1985). Empirical Bayes meta-analysis. *Journal of
+Educational Statistics* 10:75-98. doi:10.3102/10769986010002075
+
+Each window and cohort with at least 10 rows gets one canonical variate of
+the shrunk coefficients against the centered parameters (`analysis.fit_cca`),
+signs aligned across cohorts (`analysis.align_cca_signs`). Its p-value comes
+from 1000 permutations (seed 42) that reassign DDM rows among each mouse's own
+states, with the same reassignment on each of a mouse's fibers, while the
+neural rows stay fixed (`analysis.within_group_permutation`). Centering left
+the DDM block only within-mouse variation, so that is the variation the null
+shuffles.
+
+Fitting writes tables and plotting reads only them:
+
+| File | Holds |
+|---|---|
+| `results/ddm-hmm/cca/{window}_states.parquet` | one row per (fiber, state): `subject`, `target_NM`, `hemisphere`, `state`, `n_trials`, each feature's coefficient, `_se` and `_shrunk`, each parameter raw and `_centered`, `neural_score`, `ddm_score` |
+| `results/ddm-hmm/cca/{window}_cohorts.csv` | one row per cohort: `target_NM`, `correlation`, `p_value`, `n_rows`, `w_neural_{feature}`, `w_ddm_{param}` |
+| `figures/ddm-hmm/cca/{window}.svg` | one column per cohort: neural against DDM canonical score, weights beneath |
 
 ### `data/qc_photometry.pqt` — one row per (session, brain region)
 
