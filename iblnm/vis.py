@@ -3325,9 +3325,7 @@ def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
     for (row, col), value in np.ndenumerate(rho.to_numpy()):
         ax.text(col, row, f'{value:.2f}\np={p.iat[row, col]:.2g}',
                 ha='center', va='center', fontsize=TICKFONTSIZE - 4)
-    for row, col in zip(*np.nonzero((q < alpha).to_numpy())):
-        ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
-                               edgecolor='k', linewidth=2, clip_on=False))
+    _outline_cells(ax, (q < alpha).to_numpy())
     ax.set_yticks(range(len(rows)),
                   [f'{_coef_label(feature)} ~ {param}' for param, feature in rows])
     ax.set_xticks(range(rho.shape[1]), rho.columns, rotation=45, ha='right')
@@ -3337,6 +3335,61 @@ def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
     ax.set_title(f'{window} window: within-fiber ρ (outlined: q < {alpha})',
                  fontsize=LABELFONTSIZE)
     return fig
+
+
+def plot_pc1_panel(pairs: pd.DataFrame, windows: Sequence[str],
+                   features: Sequence[str], alpha: float = 0.05) -> plt.Figure:
+    """Within-fiber ρ of each feature against one parameter, window by window.
+
+    One block of columns per window, separated by a small gap; within a block,
+    one column per feature, one row per cohort in ``TARGETNM2POSITION`` order,
+    row labels in ``TARGETNM_COLORS``. Cells are colored by ρ on a diverging
+    scale fixed at ±1 and outlined when their q-value is below ``alpha``; the
+    exact values stay in the table.
+
+    Parameters
+    ----------
+    pairs : pandas.DataFrame
+        Every window's pair table for one parameter: ``window``,
+        ``target_NM``, ``feature``, ``rho``, ``q_value``.
+    windows : sequence of str
+        Block order, left to right.
+    features : sequence of str
+        Column order within each block.
+    alpha : float
+        q-value threshold for the outline.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+    """
+    fig, axes = plt.subplots(1, len(windows), sharey=True,
+                             figsize=(0.45 * len(features) * len(windows) + 2, 2.6),
+                             gridspec_kw={'wspace': 0.08})
+    for ax, window in zip(axes, windows):
+        rho, q = (pairs[pairs['window'] == window]
+                  .pivot(index='target_NM', columns='feature', values=value)
+                  .sort_index(key=_target_position).reindex(columns=features)
+                  for value in ('rho', 'q_value'))
+        image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
+                          aspect='auto', interpolation='nearest')
+        _outline_cells(ax, (q < alpha).to_numpy())
+        ax.set_xticks(range(len(features)), [_coef_label(f) for f in features],
+                      rotation=45, ha='right')
+        ax.set_title(window, fontsize=TICKFONTSIZE)
+    axes[0].set_yticks(range(len(rho)), rho.index)
+    for tick, target_nm in zip(axes[0].get_yticklabels(), rho.index):
+        tick.set_color(TARGETNM_COLORS.get(target_nm, 'gray'))
+    fig.colorbar(image, ax=axes, ticks=[-1, 0, 1], shrink=0.8).ax.set_title('ρ')
+    return fig
+
+
+def _outline_cells(ax: plt.Axes, mask: np.ndarray) -> None:
+    """Outline the heatmap cells where ``mask`` is True, unclipped so the axes
+    edge does not halve them."""
+    for row, col in zip(*np.nonzero(mask)):
+        ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
+                               edgecolor='k', linewidth=2, clip_on=False))
 
 
 def _draw_rt_violins(df, ax=None, rt_range=None):

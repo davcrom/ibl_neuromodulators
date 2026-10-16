@@ -463,16 +463,17 @@ def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
                        'rho': 0.1, 'p_value': 0.5, 'q_value': 0.6}
                       for f in cca.FEATURES for p in cca.PARAMS]).to_csv(
             tmp_path / f'{window}_rho.csv', index=False)
-        pd.DataFrame([{'target_NM': 'VTA-DA', 'feature': f, 'param': 'PC1',
-                       'rho': 0.1, 'p_value': 0.5, 'q_value': 0.6}
+        pd.DataFrame([{'window': window, 'target_NM': 'VTA-DA', 'feature': f,
+                       'param': 'PC1', 'rho': 0.1, 'p_value': 0.5,
+                       'q_value': 0.6}
                       for f in cca.FEATURES]).to_csv(
             tmp_path / f'{window}_pc1_rho.csv', index=False)
 
     cca.plot_figures(tmp_path)
 
     assert sorted(p.name for p in (tmp_path / 'figures').iterdir()) == \
-        sorted(f'{window}{suffix}.svg' for window in cca.WINDOWS
-               for suffix in ('', '_rho', '_pc1_rho'))
+        sorted([f'{window}{suffix}.svg' for window in cca.WINDOWS
+                for suffix in ('', '_rho', '_pc1_rho')] + ['pc1_panel.svg'])
 
 
 def test_parse_args_plot_only():

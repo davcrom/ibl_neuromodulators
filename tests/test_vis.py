@@ -2027,6 +2027,44 @@ class TestPlotPairRhoGrid:
         plt.close('all')
 
 
+class TestPlotPC1Panel:
+    """One axes per window; rows cohorts in `TARGETNM2POSITION` order, columns
+    features; q < alpha outlined."""
+
+    def _axes(self):
+        from iblnm.vis import plot_pc1_panel
+        rng = np.random.default_rng(0)
+        # Cohorts listed out of position order, so placement is tested.
+        pairs = pd.DataFrame([
+            {'window': w, 'target_NM': t, 'feature': f, 'param': 'PC1',
+             'rho': rng.uniform(-1, 1), 'p_value': 0.5, 'q_value': 0.5}
+            for w in ['feedback', 'baseline'] for t in ['DR-5HT', 'VTA-DA']
+            for f in ['reward', 'contrast']])
+        hit = ((pairs['window'] == 'feedback') & (pairs['target_NM'] == 'VTA-DA')
+               & (pairs['feature'] == 'reward'))
+        pairs.loc[hit, 'q_value'] = 0.01
+        fig = plot_pc1_panel(pairs, ['baseline', 'feedback'],
+                             ['contrast', 'reward'])
+        return pairs, [ax for ax in fig.axes if ax.images]
+
+    def test_each_window_block_holds_rho_by_cohort_row_and_feature_column(self):
+        pairs, axes = self._axes()
+        for ax, window in zip(axes, ['baseline', 'feedback']):
+            expected = (pairs[pairs['window'] == window]
+                        .pivot(index='target_NM', columns='feature', values='rho')
+                        .loc[['VTA-DA', 'DR-5HT'], ['contrast', 'reward']])
+            np.testing.assert_allclose(ax.images[0].get_array(),
+                                       expected.to_numpy())
+        plt.close('all')
+
+    def test_cells_below_alpha_in_q_are_outlined(self):
+        _, axes = self._axes()
+        assert not axes[0].patches
+        assert [(round(p.get_x() + 0.5), round(p.get_y() + 0.5))
+                for p in axes[1].patches] == [(1, 0)]  # (column, row)
+        plt.close('all')
+
+
 # ---------------------------------------------------------------------------
 # plot_rt_by_contrast
 # ---------------------------------------------------------------------------

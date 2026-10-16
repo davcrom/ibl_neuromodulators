@@ -36,7 +36,7 @@ from iblnm.config import (
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup, trial_mask
 from iblnm.io import _get_default_connection
-from iblnm.vis import plot_cohort_cca_summary, plot_pair_rho_grid
+from iblnm.vis import plot_cohort_cca_summary, plot_pair_rho_grid, plot_pc1_panel
 from scripts.ddm_hmm_overview import (
     MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, load_session_measures,
     load_session_states, param_components, state_params,
@@ -373,21 +373,26 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
     """Draw each window's figures from its saved tables alone: the CCA summary
     to ``FIGURES_DIR / '{window}.svg'`` and the pairwise ρ grids to
     ``{window}_rho.svg`` (DDM parameters) and ``{window}_pc1_rho.svg``
-    (behavioral PC1)."""
+    (behavioral PC1); then every window's PC1 test in one panel,
+    ``pc1_panel.svg``, the model-based counterpart of the COSYNE figure's
+    panel F."""
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    figures = {}
     for window in WINDOWS:
-        figures = {
-            window: plot_cohort_cca_summary(
-                pd.read_parquet(results_dir / f'{window}_states.parquet'),
-                pd.read_csv(results_dir / f'{window}_cohorts.csv'),
-                FEATURES, PARAMS, window),
-            **{f'{window}_{name}': plot_pair_rho_grid(
+        figures[window] = plot_cohort_cca_summary(
+            pd.read_parquet(results_dir / f'{window}_states.parquet'),
+            pd.read_csv(results_dir / f'{window}_cohorts.csv'),
+            FEATURES, PARAMS, window)
+        for name, params in [('rho', PARAMS), ('pc1_rho', ['PC1'])]:
+            figures[f'{window}_{name}'] = plot_pair_rho_grid(
                 pd.read_csv(results_dir / f'{window}_{name}.csv'),
                 FEATURES, params, window)
-               for name, params in [('rho', PARAMS), ('pc1_rho', ['PC1'])]}}
-        for name, fig in figures.items():
-            fig.savefig(FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
-            plt.close(fig)
+    figures['pc1_panel'] = plot_pc1_panel(
+        pd.concat([pd.read_csv(results_dir / f'{window}_pc1_rho.csv')
+                   for window in WINDOWS]), WINDOWS, FEATURES)
+    for name, fig in figures.items():
+        fig.savefig(FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
+        plt.close(fig)
 
 
 def fit_all(group: PhotometrySessionGroup, pc1: pd.DataFrame
