@@ -17,6 +17,7 @@ import re
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Iterator
+from itertools import product
 from typing import NamedTuple
 
 import matplotlib.pyplot as plt
@@ -145,9 +146,11 @@ PARAM_LABELS = {'PC1': 'PC1: disengagement', 'k': 'drift gain (k)',
                 'contra_bias': 'contra. bias (a₀ toward contra side)'}
 STATE_ALPHA = 0.05
 
-# Panel G's 2 × 2 grid, row by row: the two populations with both
-# signatures, then NE (response only) and 5HT (neither).
-TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE', 'DR-5HT')
+# Panel G's columns: the two populations with both signatures, then NE
+# (response only). Its rows are the halves of each session's trials, so a
+# drift over the session cannot pass for a state difference.
+TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE')
+SESSION_HALVES = ('early', 'late')
 TRACE_XLIM = (-0.5, 1.0)  # seconds from stimulus onset
 DDM_HMM_STATS_FPATH = PROJECT_ROOT / 'results/ddm-hmm/encoding_stats.csv'
 
@@ -244,6 +247,14 @@ def label_engagement(trials: pd.DataFrame, ranks: pd.DataFrame) -> pd.DataFrame:
         subset=['engagement']).rename(columns={'mouse': 'subject'})
     return trials.merge(labels[['subject', 'state', 'engagement']],
                         on=['subject', 'state'])
+
+
+def label_session_half(trials: pd.DataFrame) -> pd.DataFrame:
+    """``trials`` plus ``half``: 'early' for the first half of each session's
+    trials (``eid``, ordered by ``trial``), 'late' for the rest; an odd
+    session's middle trial is late."""
+    early = trials.groupby('eid')['trial'].rank(pct=True) <= 0.5
+    return trials.assign(half=np.where(early, *SESSION_HALVES))
 
 
 class Placement(NamedTuple):
@@ -440,8 +451,8 @@ def layout() -> tuple[plt.Figure, dict]:
     column per population, its brain above the A and B forest plots); and C
     (state diagram beside the state curves, crops C and E) above D (example
     session, crop D) beside the state space (``'F'``, under the curves).
-    Row 2: the ρ heatmap, the traces (two populations, stacked), the contrast
-    coding — the summary before its examples.
+    Row 2: the ρ heatmap, the traces (populations by session half), the
+    contrast coding — the summary before its examples.
     """
     # Transparent, because the vector sources are spliced in beneath it.
     fig = plt.figure(figsize=(FIGURE_WIDTH, 3.95), layout='constrained',
@@ -451,7 +462,7 @@ def layout() -> tuple[plt.Figure, dict]:
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
     strip, ddm = top.subfigures(1, 2, width_ratios=[3.8, 3.6], wspace=0.03)
-    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.8, 1.6, 1.6])
+    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.5, 2.2, 1.3])
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
     ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
@@ -469,7 +480,8 @@ def layout() -> tuple[plt.Figure, dict]:
         'G': g.subplots(len(params), 1, squeeze=False, gridspec_kw={
             'height_ratios': [sum(p == param for *_, p in STATE_ROWS)
                               for param in params]}),
-        'H': h.subplots(2, 2, sharex=True, sharey=True),
+        'H': h.subplots(len(SESSION_HALVES), len(TRACE_TARGETS), sharex=True,
+                        sharey=True),
         'I': i.subplots(1, 1, squeeze=False),
     }
     panels['F'] = np.array([[panels['F']]])
@@ -655,14 +667,17 @@ def draw_contrast_coding(ax: plt.Axes, values: pd.DataFrame,
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
-    """One axes per ``TRACE_TARGETS``, filling ``axes`` row by row: engaged
-    and disengaged mean ± s.e.m., in the rank colors."""
+    """One column per ``TRACE_TARGETS``, one row per ``SESSION_HALVES``:
+    engaged and disengaged mean ± s.e.m., in the rank colors."""
     colors = {RANK_LABELS[0]: STATE_RANK_COLORS[0],
               RANK_LABELS[-1]: STATE_RANK_COLORS[-1]}
     traces = traces[traces['time'].between(*TRACE_XLIM)]
-    for ax, target_nm in zip(axes.flat, TRACE_TARGETS):
+    for (r, half), (c, target_nm) in product(enumerate(SESSION_HALVES),
+                                             enumerate(TRACE_TARGETS)):
+        ax = axes[r, c]
         for engagement, color in colors.items():
             trace = traces[(traces['target_NM'] == target_nm)
+                           & (traces['half'] == half)
                            & (traces['engagement'] == engagement)
                            ].sort_values('time')
             ax.fill_between(trace['time'], trace['mean'] - trace['sem'],
@@ -672,11 +687,14 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                     label=engagement)
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_xlim(TRACE_XLIM)
+    for ax, target_nm in zip(axes[0], TRACE_TARGETS):
         ax.set_title(DISPLAY_NAMES.get(target_nm, target_nm),
                      color=TARGETNM_COLORS[target_nm], pad=2)
+    for ax, half in zip(axes[:, 0], SESSION_HALVES):
+        ax.set_ylabel(f'{half} trials')
     axes[0, 0].figure.supxlabel('time from stimulus (s)', fontsize=LABEL_SIZE)
     axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=LABEL_SIZE)
-    # Above the grid, since no corner is empty in all four populations; right,
+    # Above the grid, since no corner is empty in every population; right,
     # clear of the panel letter.
     axes[0, 0].figure.legend(*axes[0, 0].get_legend_handles_labels(),
                              frameon=False, loc='outside upper right',
@@ -699,39 +717,43 @@ def analysis_group(one) -> PhotometrySessionGroup:
 def state_traces(group: PhotometrySessionGroup,
                  ranks: pd.DataFrame) -> pd.DataFrame:
     """Stimulus-locked traces of ``TRACE_TARGETS`` in each mouse's most and
-    least engaged state, mean ± within-mouse s.e.m. over mice.
+    least engaged state, in each half of the session, mean ± within-mouse
+    s.e.m. over mice.
 
     Narrows ``group`` to the trace targets. The trials are those the stimulus
-    model fitted (its stored magnitude table), each given its DDM state;
-    traces are masked past feedback and not baseline-subtracted
-    (:func:`masked_recordings`), averaged within mouse × state, then over
-    mice, the SEM with each mouse's mean over the two states removed
+    model fitted (its stored magnitude table), each given its DDM state and
+    its session half (:func:`label_session_half`); traces are masked past
+    feedback and not baseline-subtracted (:func:`masked_recordings`),
+    averaged within mouse × half × state, then over mice, the SEM with each
+    mouse's mean over the two states in that half removed
     (``subject_within``).
 
     Returns
     -------
     pandas.DataFrame
-        ``target_NM``, ``event``, ``engagement``, ``time``, ``mean``, ``sem``,
-        ``n`` (mice).
+        ``target_NM``, ``event``, ``half``, ``engagement``, ``time``,
+        ``mean``, ``sem``, ``n`` (mice).
     """
     group.filter_sessions(session_types=('biased', 'ephys'),
                           targetnms=list(TRACE_TARGETS))
     group.deduplicate()
     fits = [fit for fit in group.process(load_session_states, k=DDM_HMM_K)
             if fit is not None]
-    states = pd.concat([behavioral_frame(fit['trials'], fit['attrs'])[0]
-                        for fit in fits], ignore_index=True)
+    states = label_session_half(pd.concat(
+        [behavioral_frame(fit['trials'], fit['attrs'])[0] for fit in fits],
+        ignore_index=True))
     magnitudes = read_result_frames(
         group, {'magnitudes': result_paths(RESPONSES_DIR / 'stimulus')['magnitudes']}
     )['magnitudes']
     trials = label_engagement(
-        magnitudes.merge(states[['eid', 'trial', 'state']], on=['eid', 'trial']),
+        magnitudes.merge(states[['eid', 'trial', 'state', 'half']],
+                         on=['eid', 'trial']),
         ranks)
     masking = RESPONSES['stimulus']['masking_events']
     return condition_traces(
         masked_recordings(_cohort_recordings(group, group.recordings), masking),
         trials, masking, mode='subject_within', correct=False,
-        group_cols=['target_NM', 'event', 'engagement', 'time'],
+        group_cols=['target_NM', 'event', 'half', 'engagement', 'time'],
         center_across=['engagement'])
 
 
