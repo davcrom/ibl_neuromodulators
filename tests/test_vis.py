@@ -1922,24 +1922,25 @@ _CCA_PARAMS = ['B', 'k']
 
 def _mock_cohort_cca_tables():
     """One window's (fiber, state) scores and cohort weights for two cohorts,
-    listed out of sorted order."""
+    listed out of `TARGETNM2POSITION` order."""
     states = pd.DataFrame({
-        'target_NM': ['VTA-DA', 'VTA-DA', 'VTA-DA', 'DR-5HT', 'DR-5HT'],
-        'neural_score': [0.1, 0.2, 0.3, -1.0, -2.0],
-        'ddm_score': [1.1, 1.2, 1.3, -3.0, -4.0]})
+        'target_NM': ['DR-5HT', 'DR-5HT', 'VTA-DA', 'VTA-DA', 'VTA-DA'],
+        'neural_score': [-1.0, -2.0, 0.1, 0.2, 0.3],
+        'ddm_score': [-3.0, -4.0, 1.1, 1.2, 1.3]})
     cohorts = pd.DataFrame({
-        'target_NM': ['VTA-DA', 'DR-5HT'],
-        'correlation': [0.8, 0.4], 'p_value': [0.004, 0.3],
-        'var_neural': [0.42, 0.17], 'var_ddm': [0.55, 0.08],
+        'target_NM': ['DR-5HT', 'VTA-DA'],
+        'correlation': [0.4, 0.8], 'p_value': [0.3, 0.004],
+        'var_neural': [0.17, 0.42], 'var_ddm': [0.08, 0.55],
         # Columns out of `features` / `params` order, so the order is tested.
-        'w_neural_reward': [0.3, -0.6], 'w_neural_Intercept': [0.1, -0.4],
-        'w_neural_contrast': [0.2, -0.5],
-        'w_ddm_k': [0.8, -0.9], 'w_ddm_B': [0.7, np.nan]})
+        'w_neural_reward': [-0.6, 0.3], 'w_neural_Intercept': [-0.4, 0.1],
+        'w_neural_contrast': [-0.5, 0.2],
+        'w_ddm_k': [-0.9, 0.8], 'w_ddm_B': [np.nan, 0.7]})
     return states, cohorts
 
 
 class TestPlotCohortCCASummary:
-    """Rows are scatter, neural weights, DDM weights; columns the sorted cohorts."""
+    """Rows are scatter, neural weights, DDM weights; columns the cohorts in
+    `TARGETNM2POSITION` order."""
 
     def _axes(self):
         from iblnm.vis import plot_cohort_cca_summary
@@ -1951,7 +1952,7 @@ class TestPlotCohortCCASummary:
 
     def test_each_column_scatters_its_cohorts_scores(self):
         states, _, axes = self._axes()
-        for ax, target_nm in zip(axes[0], ['DR-5HT', 'VTA-DA']):
+        for ax, target_nm in zip(axes[0], ['VTA-DA', 'DR-5HT']):
             cohort = states[states['target_NM'] == target_nm]
             np.testing.assert_allclose(
                 ax.collections[0].get_offsets(),
@@ -1961,7 +1962,7 @@ class TestPlotCohortCCASummary:
     def test_weight_bars_follow_feature_and_param_order(self):
         _, cohorts, axes = self._axes()
         cohorts = cohorts.set_index('target_NM')
-        for col, target_nm in enumerate(['DR-5HT', 'VTA-DA']):
+        for col, target_nm in enumerate(['VTA-DA', 'DR-5HT']):
             neural = [p.get_height() for p in axes[1, col].patches]
             ddm = [p.get_height() for p in axes[2, col].patches]
             np.testing.assert_allclose(
@@ -1972,55 +1973,57 @@ class TestPlotCohortCCASummary:
 
     def test_weight_panels_are_titled_with_their_blocks_variance_explained(self):
         _, _, axes = self._axes()
-        assert '17%' in axes[1, 0].get_title()  # DR-5HT neural
-        assert '8%' in axes[2, 0].get_title()   # DR-5HT DDM
-        assert '42%' in axes[1, 1].get_title()  # VTA-DA neural
-        assert '55%' in axes[2, 1].get_title()  # VTA-DA DDM
+        assert '42%' in axes[1, 0].get_title()  # VTA-DA neural
+        assert '55%' in axes[2, 0].get_title()  # VTA-DA DDM
+        assert '17%' in axes[1, 1].get_title()  # DR-5HT neural
+        assert '8%' in axes[2, 1].get_title()   # DR-5HT DDM
         plt.close('all')
 
 
 class TestPlotPairRhoGrid:
-    """Rows (param, feature), columns sorted cohorts; q < alpha outlined."""
+    """Rows (param, feature), columns cohorts in `TARGETNM2POSITION` order;
+    q < alpha outlined."""
 
     def _grid(self):
         from iblnm.vis import plot_pair_rho_grid
-        # Rows listed out of order and cohorts unsorted, so placement is tested.
+        # Rows listed out of order and DR-5HT before VTA-DA, so placement is
+        # tested.
         pairs = pd.DataFrame([
             {'target_NM': t, 'feature': f, 'param': p,
              'rho': rho, 'p_value': pv, 'q_value': q}
             for t, f, p, rho, pv, q in [
-                ('VTA-DA', 'reward', 'k', 0.9, 0.0001, 0.001),
-                ('VTA-DA', 'contrast', 'k', -0.2, 0.40, 0.60),
-                ('VTA-DA', 'reward', 'B', 0.1, 0.70, 0.70),
-                ('VTA-DA', 'contrast', 'B', 0.3, 0.04, 0.08),
                 ('DR-5HT', 'contrast', 'B', -0.7, 0.002, 0.008),
                 ('DR-5HT', 'contrast', 'k', 0.0, 0.99, 0.99),
                 ('DR-5HT', 'reward', 'B', 0.2, 0.50, 0.66),
-                ('DR-5HT', 'reward', 'k', 0.4, 0.10, 0.20)]])
+                ('DR-5HT', 'reward', 'k', 0.4, 0.10, 0.20),
+                ('VTA-DA', 'reward', 'k', 0.9, 0.0001, 0.001),
+                ('VTA-DA', 'contrast', 'k', -0.2, 0.40, 0.60),
+                ('VTA-DA', 'reward', 'B', 0.1, 0.70, 0.70),
+                ('VTA-DA', 'contrast', 'B', 0.3, 0.04, 0.08)]])
         fig = plot_pair_rho_grid(pairs, ['contrast', 'reward'], ['B', 'k'],
                                  'stimulus')
         return fig.axes[0]
 
-    def test_cells_hold_rho_by_param_feature_row_and_sorted_cohort(self):
+    def test_cells_hold_rho_by_param_feature_row_and_cohort_position(self):
         ax = self._grid()
         np.testing.assert_allclose(ax.images[0].get_array(),
-                                   [[-0.7, 0.3], [0.2, 0.1],
-                                    [0.0, -0.2], [0.4, 0.9]])
+                                   [[0.3, -0.7], [0.1, 0.2],
+                                    [-0.2, 0.0], [0.9, 0.4]])
         plt.close('all')
 
     def test_cells_below_alpha_in_q_are_outlined(self):
         ax = self._grid()
         outlined = sorted((round(p.get_x() + 0.5), round(p.get_y() + 0.5))
                           for p in ax.patches)
-        assert outlined == [(0, 0), (1, 3)]  # (column, row)
+        assert outlined == [(0, 3), (1, 0)]  # (column, row)
         plt.close('all')
 
     def test_cells_print_rho_and_p(self):
         ax = self._grid()
         labels = {(round(t.get_position()[0]), round(t.get_position()[1])):
                   t.get_text() for t in ax.texts}
-        assert '0.90' in labels[(1, 3)] and '0.0001' in labels[(1, 3)]
-        assert '-0.70' in labels[(0, 0)] and '0.002' in labels[(0, 0)]
+        assert '0.90' in labels[(0, 3)] and '0.0001' in labels[(0, 3)]
+        assert '-0.70' in labels[(1, 0)] and '0.002' in labels[(1, 0)]
         plt.close('all')
 
 

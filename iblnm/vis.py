@@ -3216,12 +3216,18 @@ def plot_movement_r2_bars(summary_df):
     return fig
 
 
+def _target_position(targets: pd.Index) -> pd.Index:
+    """Sort key putting target-NMs in ``TARGETNM2POSITION`` order, unknown last."""
+    return targets.map(lambda target: TARGETNM2POSITION.get(target, 999))
+
+
 def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
                             features: Sequence[str], params: Sequence[str],
                             window: str) -> plt.Figure:
     """One window's per-cohort CCA: scores above, weights beneath.
 
-    One column per cohort, sorted by name and colored by ``TARGETNM_COLORS``.
+    One column per cohort, in ``TARGETNM2POSITION`` order and colored by
+    ``TARGETNM_COLORS``.
     The top row scatters each (fiber, state)'s neural canonical score against
     its DDM canonical score, titled with the canonical correlation and its
     permutation p-value; the rows beneath bar the neural weights in
@@ -3247,7 +3253,7 @@ def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
     -------
     matplotlib.figure.Figure
     """
-    cohorts = cohorts.set_index('target_NM').sort_index()
+    cohorts = cohorts.set_index('target_NM').sort_index(key=_target_position)
     fig, axes = plt.subplots(3, len(cohorts), squeeze=False,
                              figsize=(3 * len(cohorts), 8),
                              gridspec_kw={'height_ratios': [2, 1, 1]})
@@ -3285,7 +3291,8 @@ def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
     """One window's within-fiber ρ for every (feature, parameter) pair.
 
     Rows run parameter by parameter, each over ``features`` in order; columns
-    are the cohorts, sorted by name, ticks in ``TARGETNM_COLORS``. Each cell is
+    are the cohorts in ``TARGETNM2POSITION`` order, ticks in
+    ``TARGETNM_COLORS``. Each cell is
     colored by ρ on a diverging scale fixed at ±1, printed with ρ and its
     uncorrected p, and outlined when its q-value is below ``alpha``.
 
@@ -3309,7 +3316,7 @@ def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
                                       names=['param', 'feature'])
     rho, p, q = (pairs.pivot_table(index=['param', 'feature'],
                                    columns='target_NM', values=value)
-                 .reindex(index=rows).sort_index(axis=1)
+                 .reindex(index=rows).sort_index(axis=1, key=_target_position)
                  for value in ('rho', 'p_value', 'q_value'))
     fig, ax = plt.subplots(figsize=(1.4 * rho.shape[1] + 2.5,
                                     0.5 * len(rows) + 1.5))
