@@ -1916,104 +1916,58 @@ class TestPlotMeanResponseTraces:
 # =============================================================================
 
 
-def _make_mock_cohort_cca_data():
-    """Create mock data for plot_cohort_cca_summary tests."""
-    from iblnm.analysis import CCAResult
+_CCA_FEATURES = ['Intercept', 'contrast', 'reward']
+_CCA_PARAMS = ['B', 'k']
 
-    targets = ['VTA-DA', 'DR-5HT']
-    feature_names = ['contrast', 'side', 'feedback',
-                     'contrast:side', 'contrast:feedback',
-                     'side:feedback']
-    psych_names = ['psych_50_threshold', 'psych_50_bias',
-                   'psych_50_lapse_left', 'psych_50_lapse_right']
 
-    rng = np.random.default_rng(42)
-    results = {}
-    for t in targets:
-        x_w = pd.DataFrame(
-            rng.standard_normal((6, 1)),
-            index=feature_names, columns=['CC1'])
-        y_w = pd.DataFrame(
-            rng.standard_normal((4, 1)),
-            index=psych_names, columns=['CC1'])
-        results[t] = CCAResult(
-            x_weights=x_w, y_weights=y_w,
-            x_scores=rng.standard_normal((50, 1)),
-            y_scores=rng.standard_normal((50, 1)),
-            correlations=np.array([rng.uniform(0.3, 0.8)]),
-            p_values=np.array([rng.uniform(0, 0.05)]),
-            n_recordings=50, n_permutations=100,
-        )
-
-    cross_projections = pd.DataFrame([
-        {'data_cohort': 'VTA-DA', 'weight_cohort': 'VTA-DA', 'correlation': 0.7},
-        {'data_cohort': 'VTA-DA', 'weight_cohort': 'DR-5HT', 'correlation': 0.3},
-        {'data_cohort': 'DR-5HT', 'weight_cohort': 'VTA-DA', 'correlation': 0.25},
-        {'data_cohort': 'DR-5HT', 'weight_cohort': 'DR-5HT', 'correlation': 0.65},
-    ])
-
-    weight_sims = pd.DataFrame([
-        {'cohort_a': 'VTA-DA', 'cohort_b': 'VTA-DA',
-         'neural_cosine': 1.0, 'behavioral_cosine': 1.0},
-        {'cohort_a': 'VTA-DA', 'cohort_b': 'DR-5HT',
-         'neural_cosine': 0.5, 'behavioral_cosine': 0.6},
-        {'cohort_a': 'DR-5HT', 'cohort_b': 'VTA-DA',
-         'neural_cosine': 0.5, 'behavioral_cosine': 0.6},
-        {'cohort_a': 'DR-5HT', 'cohort_b': 'DR-5HT',
-         'neural_cosine': 1.0, 'behavioral_cosine': 1.0},
-    ])
-
-    return results, cross_projections, weight_sims
+def _mock_cohort_cca_tables():
+    """One window's (fiber, state) scores and cohort weights for two cohorts,
+    listed out of sorted order."""
+    states = pd.DataFrame({
+        'target_NM': ['VTA-DA', 'VTA-DA', 'VTA-DA', 'DR-5HT', 'DR-5HT'],
+        'neural_score': [0.1, 0.2, 0.3, -1.0, -2.0],
+        'ddm_score': [1.1, 1.2, 1.3, -3.0, -4.0]})
+    cohorts = pd.DataFrame({
+        'target_NM': ['VTA-DA', 'DR-5HT'],
+        'correlation': [0.8, 0.4], 'p_value': [0.004, 0.3],
+        # Columns out of `features` / `params` order, so the order is tested.
+        'w_neural_reward': [0.3, -0.6], 'w_neural_Intercept': [0.1, -0.4],
+        'w_neural_contrast': [0.2, -0.5],
+        'w_ddm_k': [0.8, -0.9], 'w_ddm_B': [0.7, np.nan]})
+    return states, cohorts
 
 
 class TestPlotCohortCCASummary:
+    """Rows are scatter, neural weights, DDM weights; columns the sorted cohorts."""
 
-    def test_returns_figure(self):
+    def _axes(self):
         from iblnm.vis import plot_cohort_cca_summary
-        results, cp, ws = _make_mock_cohort_cca_data()
-        fig = plot_cohort_cca_summary(results, cp, ws)
-        assert isinstance(fig, plt.Figure)
-        plt.close(fig)
+        states, cohorts = _mock_cohort_cca_tables()
+        fig = plot_cohort_cca_summary(states, cohorts, _CCA_FEATURES,
+                                      _CCA_PARAMS, 'stimulus')
+        axes = np.array(fig.axes).reshape(3, 2)
+        return states, cohorts, axes
 
-    def test_has_six_panels(self):
-        from iblnm.vis import plot_cohort_cca_summary
-        results, cp, ws = _make_mock_cohort_cca_data()
-        fig = plot_cohort_cca_summary(results, cp, ws)
-        # 6 content panels: bar, cross-proj, delta-r, weights,
-        # neural cosine sim, behavioral cosine sim
-        titled = [ax for ax in fig.axes if ax.get_title() != '']
-        assert len(titled) >= 6
-        plt.close(fig)
-
-    def test_delta_r_diagonal_is_zero(self):
-        from iblnm.vis import plot_cohort_cca_summary
-        results, cp, ws = _make_mock_cohort_cca_data()
-        fig = plot_cohort_cca_summary(results, cp, ws)
-        # axes[2] is the delta-r heatmap (axes[0]=bars, [1]=raw, [2]=delta,
-        # but colorbars add extra axes; the imshow axes are the first 4)
-        delta_ax = fig.axes[2]
-        im = delta_ax.images[0]
-        delta_data = im.get_array()
-        n = len(results)
-        for i in range(n):
-            np.testing.assert_allclose(delta_data[i, i], 0.0, atol=1e-10)
-        plt.close(fig)
-
-    def test_bar_colors_match_config(self):
-        import matplotlib as mpl
-        from iblnm.vis import plot_cohort_cca_summary
-        from iblnm.config import TARGETNM_COLORS
-        results, cp, ws = _make_mock_cohort_cca_data()
-        fig = plot_cohort_cca_summary(results, cp, ws)
-        ax = fig.axes[0]
-        targets = sorted(results.keys())
-        bars = [p for p in ax.patches
-                if isinstance(p, mpl.patches.Rectangle) and p.get_height() != 0]
-        for bar, target in zip(bars, targets):
-            expected = mpl.colors.to_rgba(TARGETNM_COLORS[target])
+    def test_each_column_scatters_its_cohorts_scores(self):
+        states, _, axes = self._axes()
+        for ax, target_nm in zip(axes[0], ['DR-5HT', 'VTA-DA']):
+            cohort = states[states['target_NM'] == target_nm]
             np.testing.assert_allclose(
-                bar.get_facecolor(), expected, atol=0.01)
-        plt.close(fig)
+                ax.collections[0].get_offsets(),
+                cohort[['neural_score', 'ddm_score']].to_numpy())
+        plt.close('all')
+
+    def test_weight_bars_follow_feature_and_param_order(self):
+        _, cohorts, axes = self._axes()
+        cohorts = cohorts.set_index('target_NM')
+        for col, target_nm in enumerate(['DR-5HT', 'VTA-DA']):
+            neural = [p.get_height() for p in axes[1, col].patches]
+            ddm = [p.get_height() for p in axes[2, col].patches]
+            np.testing.assert_allclose(
+                neural, cohorts.loc[target_nm, [f'w_neural_{f}' for f in _CCA_FEATURES]])
+            np.testing.assert_allclose(
+                ddm, cohorts.loc[target_nm, [f'w_ddm_{p}' for p in _CCA_PARAMS]])
+        plt.close('all')
 
 
 # ---------------------------------------------------------------------------

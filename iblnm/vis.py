@@ -3216,147 +3216,63 @@ def plot_movement_r2_bars(summary_df):
     return fig
 
 
-def plot_cohort_cca_summary(cohort_results, cross_projections, weight_sims,
-                            fig=None):
-    """Three-panel summary of per-cohort CCA results.
+def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
+                            features: Sequence[str], params: Sequence[str],
+                            window: str) -> plt.Figure:
+    """One window's per-cohort CCA: scores above, weights beneath.
+
+    One column per cohort, sorted by name and colored by ``TARGETNM_COLORS``.
+    The top row scatters each (fiber, state)'s neural canonical score against
+    its DDM canonical score, titled with the canonical correlation and its
+    permutation p-value; the rows beneath bar the neural weights in
+    ``features`` order and the DDM weights in ``params`` order. A weight left
+    NaN (a parameter constant over the cohort) draws no bar.
 
     Parameters
     ----------
-    cohort_results : dict[str, CCAResult]
-        Per-cohort CCA fits.
-    cross_projections : pd.DataFrame
-        Columns: ``data_cohort``, ``weight_cohort``, ``correlation``.
-    weight_sims : pd.DataFrame
-        Columns: ``cohort_a``, ``cohort_b``, ``neural_cosine``,
-        ``behavioral_cosine``.
-    fig : matplotlib.figure.Figure, optional
+    states : pandas.DataFrame
+        One window's (fiber, state) rows: ``target_NM``, ``neural_score``,
+        ``ddm_score``.
+    cohorts : pandas.DataFrame
+        One window's cohort rows: ``target_NM``, ``correlation``,
+        ``p_value``, ``w_neural_{feature}``, ``w_ddm_{param}``.
+    features, params : sequence of str
+        The neural features and DDM parameters, in bar order.
+    window : str
+        The response window, for the figure title.
 
     Returns
     -------
     matplotlib.figure.Figure
     """
-    import matplotlib.pyplot as plt
-
-    targets = sorted(cohort_results.keys())
-
-    if fig is None:
-        fig, axes = plt.subplots(1, 6, figsize=(28, 4))
-    else:
-        axes = fig.subplots(1, 6)
-
-    # Panel 1: per-cohort canonical correlations
-    ax = axes[0]
-    colors = [TARGETNM_COLORS.get(t, 'gray') for t in targets]
-    corrs = [cohort_results[t].correlations[0] for t in targets]
-    ax.bar(range(len(targets)), corrs, color=colors)
-    ax.set_xticks(range(len(targets)))
-    ax.set_xticklabels(targets, rotation=45, ha='right')
-    ax.set_ylim(0, 1)
-    ax.set_ylabel('Canonical correlation')
-    ax.set_title('Per-cohort CC1')
-
-    # Annotate significance stars
-    for i, t in enumerate(targets):
-        pv = cohort_results[t].p_values
-        if pv is not None:
-            stars = _pval_to_stars(pv[0])
-            if stars:
-                ax.text(i, corrs[i] + 0.01, stars,
-                        ha='center', va='bottom', fontsize=TICKFONTSIZE)
-
-    # Panel 2: cross-projection heatmap
-    ax = axes[1]
-    matrix = cross_projections.pivot(
-        index='data_cohort', columns='weight_cohort', values='correlation')
-    matrix = matrix.reindex(index=targets, columns=targets)
-    im = ax.imshow(matrix.values, cmap='RdBu_r', vmin=-1, vmax=1)
-    ax.set_xticks(range(len(targets)))
-    ax.set_xticklabels(targets, rotation=45, ha='right')
-    ax.set_yticks(range(len(targets)))
-    ax.set_yticklabels(targets)
-    ax.set_xlabel('Weight source')
-    ax.set_ylabel('Data source')
-    ax.set_title('Cross-projection')
-    fig.colorbar(im, ax=ax, shrink=0.8)
-
-    # Panel 3: delta-r cross-projection (relative to within-cohort diagonal)
-    ax = axes[2]
-    diag = np.diag(matrix.values)  # within-cohort correlations
-    delta_matrix = matrix.values - diag[:, np.newaxis]  # subtract row baseline (own data, different weights)
-    im2 = ax.imshow(delta_matrix, cmap='RdBu_r', vmin=-1, vmax=1)
-    ax.set_xticks(range(len(targets)))
-    ax.set_xticklabels(targets, rotation=45, ha='right')
-    ax.set_yticks(range(len(targets)))
-    ax.set_yticklabels(targets)
-    ax.set_xlabel('Weight source')
-    ax.set_ylabel('Data source')
-    ax.set_title(r'$\Delta r$ (vs within-cohort)')
-    fig.colorbar(im2, ax=ax, shrink=0.8)
-
-    # Panel 4: weight profiles (neural + behavioral combined)
-    _plot_weight_heatmap_pair(cohort_results, targets, axes[3])
-
-    # Panels 5-6: cosine similarity heatmaps (neural, behavioral)
-    cohorts = sorted(weight_sims['cohort_a'].unique())
-    for ax, col, title in [
-        (axes[4], 'neural_cosine', 'Neural cosine similarity'),
-        (axes[5], 'behavioral_cosine', 'Behavioral cosine similarity'),
-    ]:
-        sim_matrix = weight_sims.pivot(
-            index='cohort_a', columns='cohort_b', values=col)
-        sim_matrix = sim_matrix.reindex(index=cohorts, columns=cohorts)
-        im = ax.imshow(sim_matrix.values, cmap='RdBu_r', vmin=-1, vmax=1)
-        ax.set_xticks(range(len(cohorts)))
-        ax.set_xticklabels(cohorts, rotation=45, ha='right')
-        ax.set_yticks(range(len(cohorts)))
-        ax.set_yticklabels(cohorts)
-        ax.set_title(title)
-        fig.colorbar(im, ax=ax, shrink=0.8)
-
+    cohorts = cohorts.set_index('target_NM').sort_index()
+    fig, axes = plt.subplots(3, len(cohorts), squeeze=False,
+                             figsize=(3 * len(cohorts), 8),
+                             gridspec_kw={'height_ratios': [2, 1, 1]})
+    for col, (target_nm, cohort) in zip(axes.T, cohorts.iterrows()):
+        color = TARGETNM_COLORS.get(target_nm, 'gray')
+        scores = states[states['target_NM'] == target_nm]
+        col[0].scatter(scores['neural_score'], scores['ddm_score'],
+                       color=color, s=12)
+        col[0].set_title(f"{target_nm}\nr = {cohort['correlation']:.2f}, "
+                         f"p = {cohort['p_value']:.3f}"
+                         f"{_pval_to_stars(cohort['p_value'])}",
+                         fontsize=LABELFONTSIZE)
+        col[0].set_xlabel('Neural score')
+        for ax, prefix, names, labels in [
+                (col[1], 'w_neural_', features, [_coef_label(f) for f in features]),
+                (col[2], 'w_ddm_', params, params)]:
+            ax.bar(range(len(names)), cohort[[prefix + n for n in names]],
+                   color=color)
+            ax.set_xticks(range(len(names)), labels, rotation=45, ha='right',
+                          fontsize=TICKFONTSIZE)
+            ax.axhline(0, color='gray', lw=0.5)
+    axes[0, 0].set_ylabel('DDM score')
+    axes[1, 0].set_ylabel('Neural weight')
+    axes[2, 0].set_ylabel('DDM weight')
+    fig.suptitle(f'{window} window', fontsize=LABELFONTSIZE)
     fig.tight_layout()
     return fig
-
-
-def _plot_weight_heatmap_pair(cohort_results, targets, ax):
-    """Draw a split heatmap of neural|behavioral CC1 weights on a single axis.
-
-    Features on y-axis (neural on top, behavioral on bottom, separated by a
-    line), cohorts on x-axis. Shared diverging colormap.
-    """
-    neural_names = cohort_results[targets[0]].x_weights.index.tolist()
-    behav_names = cohort_results[targets[0]].y_weights.index.tolist()
-
-    neural_mat = np.column_stack(
-        [cohort_results[t].x_weights['CC1'].values for t in targets])
-    behav_mat = np.column_stack(
-        [cohort_results[t].y_weights['CC1'].values for t in targets])
-
-    # Stack: neural rows on top, behavioral below
-    combined = np.vstack([neural_mat, behav_mat])
-    all_names = neural_names + behav_names
-    n_neural = len(neural_names)
-
-    vmax = np.max(np.abs(combined))
-    im = ax.imshow(combined, cmap='RdBu_r', vmin=-vmax, vmax=vmax,
-                   aspect='auto')
-
-    ax.set_xticks(range(len(targets)))
-    ax.set_xticklabels(targets, rotation=45, ha='right')
-    ax.set_yticks(range(len(all_names)))
-    ax.set_yticklabels([_coef_label(n) for n in all_names])
-
-    # Separator between neural and behavioral
-    ax.axhline(n_neural - 0.5, color='black', linewidth=1.5)
-
-    # Label the two sections
-    ax.text(-0.7, (n_neural - 1) / 2, 'Neural', ha='right', va='center',
-            fontsize=TICKFONTSIZE, fontweight='bold', transform=ax.get_yaxis_transform())
-    ax.text(-0.7, n_neural + (len(behav_names) - 1) / 2, 'Behav.',
-            ha='right', va='center', fontsize=TICKFONTSIZE, fontweight='bold',
-            transform=ax.get_yaxis_transform())
-
-    ax.set_title('CC1 weight profiles')
-    ax.figure.colorbar(im, ax=ax, shrink=0.8, label='Weight')
 
 
 def _draw_rt_violins(df, ax=None, rt_range=None):
