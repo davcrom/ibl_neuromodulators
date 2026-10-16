@@ -249,7 +249,9 @@ def cohort_cca(rows: pd.DataFrame,
         small for a CCA.
     cohorts : pandas.DataFrame
         One row per fitted (window, cohort): ``window``, ``target_NM``,
-        ``correlation``, ``p_value``, ``n_rows``, ``w_neural_{feature}`` and
+        ``correlation``, ``p_value``, ``n_rows``, each block's share of
+        variance its variate captures (``var_neural``, ``var_ddm``),
+        ``w_neural_{feature}`` and
         ``w_ddm_{param}`` (NaN for a parameter constant over the cohort).
     """
     scored = rows.assign(neural_score=np.nan, ddm_score=np.nan)
@@ -270,6 +272,8 @@ def cohort_cca(rows: pd.DataFrame,
                 'window': window, 'target_NM': target_nm,
                 'correlation': result.correlations[0],
                 'p_value': result.p_values[0], 'n_rows': result.n_recordings,
+                'var_neural': result.x_variance_explained[0],
+                'var_ddm': result.y_variance_explained[0],
                 **result.x_weights['CC1'].add_prefix('w_neural_'),
                 **result.y_weights['CC1'].reindex(PARAMS).add_prefix('w_ddm_')})
     return scored, pd.DataFrame(summaries)

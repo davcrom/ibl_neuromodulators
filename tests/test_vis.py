@@ -1930,6 +1930,7 @@ def _mock_cohort_cca_tables():
     cohorts = pd.DataFrame({
         'target_NM': ['VTA-DA', 'DR-5HT'],
         'correlation': [0.8, 0.4], 'p_value': [0.004, 0.3],
+        'var_neural': [0.42, 0.17], 'var_ddm': [0.55, 0.08],
         # Columns out of `features` / `params` order, so the order is tested.
         'w_neural_reward': [0.3, -0.6], 'w_neural_Intercept': [0.1, -0.4],
         'w_neural_contrast': [0.2, -0.5],
@@ -1967,6 +1968,14 @@ class TestPlotCohortCCASummary:
                 neural, cohorts.loc[target_nm, [f'w_neural_{f}' for f in _CCA_FEATURES]])
             np.testing.assert_allclose(
                 ddm, cohorts.loc[target_nm, [f'w_ddm_{p}' for p in _CCA_PARAMS]])
+        plt.close('all')
+
+    def test_weight_panels_are_titled_with_their_blocks_variance_explained(self):
+        _, _, axes = self._axes()
+        assert '17%' in axes[1, 0].get_title()  # DR-5HT neural
+        assert '8%' in axes[2, 0].get_title()   # DR-5HT DDM
+        assert '42%' in axes[1, 1].get_title()  # VTA-DA neural
+        assert '55%' in axes[2, 1].get_title()  # VTA-DA DDM
         plt.close('all')
 
 

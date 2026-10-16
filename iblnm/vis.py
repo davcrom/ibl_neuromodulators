@@ -3225,7 +3225,8 @@ def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
     The top row scatters each (fiber, state)'s neural canonical score against
     its DDM canonical score, titled with the canonical correlation and its
     permutation p-value; the rows beneath bar the neural weights in
-    ``features`` order and the DDM weights in ``params`` order. A weight left
+    ``features`` order and the DDM weights in ``params`` order, each titled
+    with the share of its block's variance the variate captures. A weight left
     NaN (a parameter constant over the cohort) draws no bar.
 
     Parameters
@@ -3235,7 +3236,8 @@ def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
         ``ddm_score``.
     cohorts : pandas.DataFrame
         One window's cohort rows: ``target_NM``, ``correlation``,
-        ``p_value``, ``w_neural_{feature}``, ``w_ddm_{param}``.
+        ``p_value``, ``var_neural``, ``var_ddm``, ``w_neural_{feature}``,
+        ``w_ddm_{param}``.
     features, params : sequence of str
         The neural features and DDM parameters, in bar order.
     window : str
@@ -3259,11 +3261,13 @@ def plot_cohort_cca_summary(states: pd.DataFrame, cohorts: pd.DataFrame,
                          f"{_pval_to_stars(cohort['p_value'])}",
                          fontsize=LABELFONTSIZE)
         col[0].set_xlabel('Neural score')
-        for ax, prefix, names, labels in [
-                (col[1], 'w_neural_', features, [_coef_label(f) for f in features]),
-                (col[2], 'w_ddm_', params, params)]:
+        for ax, prefix, names, labels, variance in [
+                (col[1], 'w_neural_', features, [_coef_label(f) for f in features],
+                 cohort['var_neural']),
+                (col[2], 'w_ddm_', params, params, cohort['var_ddm'])]:
             ax.bar(range(len(names)), cohort[[prefix + n for n in names]],
                    color=color)
+            ax.set_title(f'{variance:.0%} of variance', fontsize=TICKFONTSIZE)
             ax.set_xticks(range(len(names)), labels, rotation=45, ha='right',
                           fontsize=TICKFONTSIZE)
             ax.axhline(0, color='gray', lw=0.5)

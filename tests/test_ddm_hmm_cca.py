@@ -322,6 +322,24 @@ def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
         pytest.approx(cohorts.loc['VTA-DA', 'correlation'])
 
 
+def test_cohort_cca_reports_each_blocks_variance_explained(monkeypatch):
+    """Each block's share of variance its variate captures: the mean squared
+    correlation of the block's columns with their score."""
+    monkeypatch.setattr(cca, 'N_PERMUTATIONS', 10)
+    rows = _cohort_rows(np.random.default_rng(2), 'VTA-DA', 12, tracking=True)
+
+    scored, cohorts = cca.cohort_cca(rows)
+
+    def mean_squared_loading(columns, score):
+        return np.mean([np.corrcoef(scored[c], scored[score])[0, 1] ** 2
+                        for c in columns])
+
+    assert cohorts.loc[0, 'var_neural'] == pytest.approx(mean_squared_loading(
+        [f'{f}_shrunk' for f in cca.FEATURES], 'neural_score'))
+    assert cohorts.loc[0, 'var_ddm'] == pytest.approx(mean_squared_loading(
+        [f'{p}_centered' for p in cca.PARAMS], 'ddm_score'))
+
+
 # =========================================================================
 # write_tables
 # =========================================================================
@@ -360,7 +378,7 @@ def test_plot_figures_writes_one_svg_per_window(tmp_path, monkeypatch):
                       'ddm_score': rng.normal(size=4)}).to_parquet(
             tmp_path / f'{window}_states.parquet')
         pd.DataFrame({'target_NM': ['VTA-DA'], 'correlation': [0.5],
-                      'p_value': [0.1],
+                      'p_value': [0.1], 'var_neural': [0.3], 'var_ddm': [0.4],
                       **{f'w_neural_{f}': [0.1] for f in cca.FEATURES},
                       **{f'w_ddm_{p}': [0.2] for p in cca.PARAMS}}).to_csv(
             tmp_path / f'{window}_cohorts.csv', index=False)
