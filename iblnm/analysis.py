@@ -1460,6 +1460,46 @@ def fit_cca(X, Y, n_components=None, n_permutations=0, session_labels=None,
     )
 
 
+def within_group_permutation(
+    units: np.ndarray, groups: np.ndarray, levels: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Draw one permutation of rows that reassigns levels within each group.
+
+    Rows are (unit, level) cells, each pair at most once. Per group, one
+    permutation π of the group's distinct levels is drawn, and every row
+    (u, s) maps to the row of the same unit u at level π(s), so all units of
+    a group share one reassignment. A unit lacking some of its group's levels
+    draws its own permutation of the levels it has.
+
+    Parameters
+    ----------
+    units, groups, levels : np.ndarray
+        1-D, aligned per row. A unit belongs to one group.
+    rng : np.random.Generator
+
+    Returns
+    -------
+    np.ndarray
+        Row indices: row ``i`` takes the values of row ``idx[i]``.
+    """
+    row_of = {(u, s): i for i, (u, s) in enumerate(zip(units, levels))}
+    idx = np.empty(len(units), dtype=int)
+    for group in np.unique(groups):
+        in_group = groups == group
+        group_levels = np.unique(levels[in_group])
+        group_map = dict(zip(group_levels, rng.permutation(group_levels)))
+        for unit in np.unique(units[in_group]):
+            rows = np.flatnonzero(units == unit)
+            unit_levels = np.unique(levels[rows])
+            if len(unit_levels) == len(group_levels):
+                level_map = group_map
+            else:
+                level_map = dict(zip(unit_levels, rng.permutation(unit_levels)))
+            idx[rows] = [row_of[(unit, level_map[s])] for s in levels[rows]]
+    return idx
+
+
 def align_cca_signs(results, reference=None):
     """Align CCA weight signs across cohorts to a reference.
 

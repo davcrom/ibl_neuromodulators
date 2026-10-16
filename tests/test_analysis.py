@@ -1496,6 +1496,42 @@ class TestCCAPermutation:
         np.testing.assert_array_equal(r1.p_values, r2.p_values)
 
 
+class TestWithinGroupPermutation:
+    """Rows are (unit, level) cells; a draw reassigns levels within groups."""
+
+    # mouse m1 has fibers a and b, both with states 0-2; fiber c of mouse m2
+    # has states 0 and 1, fiber d of m2 lacks state 1
+    UNITS = np.array(['a', 'a', 'a', 'b', 'b', 'b', 'c', 'c', 'c', 'd', 'd'])
+    GROUPS = np.array(['m1'] * 6 + ['m2'] * 5)
+    LEVELS = np.array([0, 1, 2, 2, 0, 1, 0, 1, 2, 0, 2])
+
+    def _draw(self, seed):
+        from iblnm.analysis import within_group_permutation
+        return within_group_permutation(
+            self.UNITS, self.GROUPS, self.LEVELS, np.random.default_rng(seed))
+
+    def test_output_is_permutation_within_units(self):
+        for seed in range(20):
+            idx = self._draw(seed)
+            np.testing.assert_array_equal(np.sort(idx), np.arange(len(self.UNITS)))
+            np.testing.assert_array_equal(self.UNITS[idx], self.UNITS)
+
+    def test_units_of_a_group_share_the_level_mapping(self):
+        for seed in range(20):
+            mapped = self.LEVELS[self._draw(seed)]
+            a = dict(zip(self.LEVELS[:3], mapped[:3]))
+            b = dict(zip(self.LEVELS[3:6], mapped[3:6]))
+            assert a == b
+
+    def test_unit_missing_a_level_maps_among_its_own(self):
+        draws = [self.LEVELS[self._draw(seed)][9:] for seed in range(20)]
+        assert all(set(d) == {0, 2} for d in draws)
+        assert any(d[0] == 2 for d in draws)
+
+    def test_same_seed_same_output(self):
+        np.testing.assert_array_equal(self._draw(3), self._draw(3))
+
+
 # =============================================================================
 # fit_cca scale parameter
 # =============================================================================
