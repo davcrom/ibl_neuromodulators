@@ -22,7 +22,9 @@ import pandas as pd
 from iblnm.analysis import _event_diff, fit_ols
 from iblnm.config import DDM_HMM_K, MIN_TRIALS_PERSESSION, STIM_ONSET_EVENT
 from iblnm.data import PhotometrySession, trial_mask
-from scripts.ddm_hmm_overview import MIN_OUTCOME_TRIALS, behavioral_frame
+from scripts.ddm_hmm_overview import (
+    MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, state_params,
+)
 from scripts.responses import MODEL_TRIAL_CRITERIA
 
 K = DDM_HMM_K
@@ -37,6 +39,8 @@ FEATURES = ['Intercept', 'contrast', 'side', 'reward', 'contrast:reward']
 MIN_TRIALS = MIN_TRIALS_PERSESSION
 # What one fiber is: its trials are pooled across sessions under these keys.
 FIBER_KEYS = ['subject', 'target_NM', 'hemisphere']
+# The DDM block of the CCA, each centered over the fiber's states.
+PARAMS = ['B', 'k', 'contra_bias']
 
 
 def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
@@ -110,3 +114,28 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
                      **fit.params[FEATURES].to_dict(),
                      **fit.bse[FEATURES].add_suffix('_se').to_dict()})
     return pd.DataFrame(rows)
+
+
+def ddm_block(subject: str, attrs: dict, hemisphere: str) -> pd.DataFrame:
+    """One fiber's per-state DDM parameters, bias made fiber-relative.
+
+    ``ddm_hmm_overview.state_params`` drops the no-response state and
+    ``contra_bias`` flips a right fiber's ``a0`` to ``1 − a0``.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per DDM state: ``subject``, ``state`` and ``PARAMS``.
+    """
+    params = contra_bias(state_params(subject, attrs), hemisphere)
+    return params.rename(columns={'mouse': 'subject'})[['subject', 'state', *PARAMS]]
+
+
+def center_params(rows: pd.DataFrame) -> pd.DataFrame:
+    """Add ``{param}_centered``: each ``PARAMS`` value less its fiber's mean.
+
+    The mean is over the states the fiber has rows for in that window, so a
+    fiber missing a state is centered over the states it has.
+    """
+    fiber_means = rows.groupby(['window', *FIBER_KEYS])[PARAMS].transform('mean')
+    return rows.join((rows[PARAMS] - fiber_means).add_suffix('_centered'))

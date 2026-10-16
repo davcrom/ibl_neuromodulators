@@ -149,3 +149,41 @@ def test_fit_fiber_states_returns_an_empty_frame_when_no_state_fits():
     frame = _fiber({}, extra=[(4, 40, 10)])
 
     assert cca.fit_fiber_states(frame, 'stimulus').empty
+
+
+# =========================================================================
+# ddm_block, center_params
+# =========================================================================
+
+_FIT_ATTRS = {'state': np.array([0, 1, 2, 3]),
+              'kind': np.array(['ddm', 'ddm', 'ddm', 'omission']),
+              'B': np.array([1.0, 2.0, 3.0, np.nan]),
+              'k': np.array([0.5, 1.0, 1.5, np.nan]),
+              'a0': np.array([0.6, 0.5, 0.3, np.nan])}
+
+
+def test_ddm_block_flips_a_right_fibers_bias_and_drops_no_response_state():
+    block = cca.ddm_block('m1', _FIT_ATTRS, 'r')
+
+    assert list(block['state']) == [0, 1, 2]
+    assert (block['subject'] == 'm1').all()
+    np.testing.assert_allclose(block['contra_bias'], [0.4, 0.5, 0.7])
+    np.testing.assert_allclose(block['B'], [1.0, 2.0, 3.0])
+
+
+def test_center_params_centers_over_the_states_each_fiber_has():
+    """Fiber `l` has all three states, fiber `r` only states 0 and 2."""
+    rows = pd.concat([
+        cca.ddm_block('m1', _FIT_ATTRS, 'l').assign(hemisphere='l'),
+        cca.ddm_block('m1', _FIT_ATTRS, 'r').assign(hemisphere='r')
+        .query('state != 1'),
+    ], ignore_index=True).assign(window='stimulus', target_NM='VTA-DA')
+
+    centered = cca.center_params(rows)
+
+    sums = centered.groupby('hemisphere')[
+        [f'{p}_centered' for p in cca.PARAMS]].sum()
+    np.testing.assert_allclose(sums.values, 0.0, atol=1e-12)
+    right = centered[centered['hemisphere'] == 'r']
+    np.testing.assert_allclose(right['B_centered'], [-1.0, 1.0])
+    np.testing.assert_allclose(right['contra_bias_centered'], [-0.15, 0.15])
