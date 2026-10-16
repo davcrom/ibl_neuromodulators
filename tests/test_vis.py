@@ -2044,8 +2044,18 @@ class TestPlotPC1Panel:
                & (pairs['feature'] == 'reward'))
         pairs.loc[hit, 'q_value'] = 0.01
         fig = plot_pc1_panel(pairs, ['baseline', 'feedback'],
-                             ['contrast', 'reward'])
+                             {'contrast': 'contrast', 'reward': 'outcome'})
         return pairs, [ax for ax in fig.axes if ax.images]
+
+    def test_only_the_named_features_are_drawn_under_their_labels(self):
+        from iblnm.vis import plot_pc1_panel
+        pairs, _ = self._axes()
+        fig = plot_pc1_panel(pairs, ['baseline', 'feedback'],
+                             {'reward': 'outcome'})
+        for ax in [ax for ax in fig.axes if ax.images]:
+            assert ax.images[0].get_array().shape == (2, 1)
+            assert [t.get_text() for t in ax.get_xticklabels()] == ['outcome']
+        plt.close('all')
 
     def test_each_window_block_holds_rho_by_cohort_row_and_feature_column(self):
         pairs, axes = self._axes()

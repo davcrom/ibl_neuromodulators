@@ -65,6 +65,10 @@ PARAMS = ['B', 'k', 'contra_bias']
 MIN_COHORT_ROWS = 10
 N_PERMUTATIONS = 1000
 SEED = 42
+# The PC1 panel's columns and their labels: the intercept is the response
+# level on a balanced average trial, not the raw mean. Side is left out.
+PANEL_FEATURES = {'Intercept': 'level', 'contrast': 'contrast',
+                  'reward': 'outcome'}
 RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
 FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 
@@ -389,7 +393,7 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
                 FEATURES, params, window)
     figures['pc1_panel'] = plot_pc1_panel(
         pd.concat([pd.read_csv(results_dir / f'{window}_pc1_rho.csv')
-                   for window in WINDOWS]), WINDOWS, FEATURES)
+                   for window in WINDOWS]), WINDOWS, PANEL_FEATURES)
     for name, fig in figures.items():
         fig.savefig(FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
         plt.close(fig)

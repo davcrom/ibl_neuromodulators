@@ -3338,7 +3338,7 @@ def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
 
 
 def plot_pc1_panel(pairs: pd.DataFrame, windows: Sequence[str],
-                   features: Sequence[str], alpha: float = 0.05) -> plt.Figure:
+                   features: dict[str, str], alpha: float = 0.05) -> plt.Figure:
     """Within-fiber ρ of each feature against one parameter, window by window.
 
     One block of columns per window, separated by a small gap; within a block,
@@ -3354,8 +3354,9 @@ def plot_pc1_panel(pairs: pd.DataFrame, windows: Sequence[str],
         ``target_NM``, ``feature``, ``rho``, ``q_value``.
     windows : sequence of str
         Block order, left to right.
-    features : sequence of str
-        Column order within each block.
+    features : dict of str to str
+        Feature → column label, in column order within each block; features
+        not named are not drawn.
     alpha : float
         q-value threshold for the outline.
 
@@ -3369,12 +3370,12 @@ def plot_pc1_panel(pairs: pd.DataFrame, windows: Sequence[str],
     for ax, window in zip(axes, windows):
         rho, q = (pairs[pairs['window'] == window]
                   .pivot(index='target_NM', columns='feature', values=value)
-                  .sort_index(key=_target_position).reindex(columns=features)
+                  .sort_index(key=_target_position).reindex(columns=list(features))
                   for value in ('rho', 'q_value'))
         image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
                           aspect='auto', interpolation='nearest')
         _outline_cells(ax, (q < alpha).to_numpy())
-        ax.set_xticks(range(len(features)), [_coef_label(f) for f in features],
+        ax.set_xticks(range(len(features)), list(features.values()),
                       rotation=45, ha='right')
         ax.set_title(window, fontsize=TICKFONTSIZE)
     axes[0].set_yticks(range(len(rho)), rho.index)
