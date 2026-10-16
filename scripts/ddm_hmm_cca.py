@@ -17,9 +17,15 @@ stimulus onset to choice, the timing the DDM-HMM is fitted on (its ``rt``).
 
 Spec: ``specs/ddm-hmm-state-cca.md``.
 """
+from functools import partial
+
+import numpy as np
 import pandas as pd
 
-from iblnm.analysis import _event_diff, fit_ols, shrink_estimates
+from iblnm.analysis import (
+    CCAResult, _event_diff, align_cca_signs, fit_cca, fit_ols,
+    shrink_estimates, within_group_permutation,
+)
 from iblnm.config import DDM_HMM_K, MIN_TRIALS_PERSESSION, STIM_ONSET_EVENT
 from iblnm.data import PhotometrySession, trial_mask
 from scripts.ddm_hmm_overview import (
@@ -41,6 +47,10 @@ MIN_TRIALS = MIN_TRIALS_PERSESSION
 FIBER_KEYS = ['subject', 'target_NM', 'hemisphere']
 # The DDM block of the CCA, each centered over the fiber's states.
 PARAMS = ['B', 'k', 'contra_bias']
+# A (window, cohort) needs this many (fiber, state) rows for a CCA.
+MIN_COHORT_ROWS = 10
+N_PERMUTATIONS = 1000
+SEED = 42
 
 
 def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
@@ -157,3 +167,66 @@ def shrink_features(rows: pd.DataFrame) -> pd.DataFrame:
 
     return rows.join(pd.concat([shrink(cohort) for _, cohort
                                 in rows.groupby(['window', 'target_NM'])]))
+
+
+def _fit_cohort(cohort: pd.DataFrame, seed: int) -> CCAResult:
+    """One canonical variate of shrunk features against centered parameters.
+
+    The null reassigns DDM rows among each mouse's own states, the same
+    reassignment on each of its fibers, since centering left the DDM block
+    only within-mouse variation.
+    """
+    fibers = cohort[FIBER_KEYS].astype(str).agg('/'.join, axis=1).to_numpy()
+    permute = partial(within_group_permutation, fibers,
+                      cohort['subject'].to_numpy(), cohort['state'].to_numpy())
+    return fit_cca(cohort[[f'{f}_shrunk' for f in FEATURES]].set_axis(FEATURES, axis=1),
+                   cohort[[f'{p}_centered' for p in PARAMS]].set_axis(PARAMS, axis=1),
+                   n_components=1, n_permutations=N_PERMUTATIONS, seed=seed,
+                   permute=permute)
+
+
+def cohort_cca(rows: pd.DataFrame,
+               seed: int = SEED) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """One CCA per (window, cohort) with at least ``MIN_COHORT_ROWS`` rows.
+
+    Signs are aligned across a window's cohorts by ``align_cca_signs``.
+
+    Parameters
+    ----------
+    rows : pandas.DataFrame
+        (fiber, state) rows carrying ``window``, ``FIBER_KEYS``, ``state``,
+        ``{feature}_shrunk`` and ``{param}_centered``.
+    seed : int
+        Seed of every cohort's permutation draws.
+
+    Returns
+    -------
+    scored : pandas.DataFrame
+        ``rows`` plus ``neural_score`` and ``ddm_score``, NaN in a cohort too
+        small for a CCA.
+    cohorts : pandas.DataFrame
+        One row per fitted (window, cohort): ``window``, ``target_NM``,
+        ``correlation``, ``p_value``, ``n_rows``, ``w_neural_{feature}`` and
+        ``w_ddm_{param}`` (NaN for a parameter constant over the cohort).
+    """
+    scored = rows.assign(neural_score=np.nan, ddm_score=np.nan)
+    summaries = []
+    for window, window_rows in rows.groupby('window'):
+        cohorts = {target_nm: cohort for target_nm, cohort
+                   in window_rows.groupby('target_NM')
+                   if len(cohort) >= MIN_COHORT_ROWS}
+        if not cohorts:
+            continue
+        results = align_cca_signs({target_nm: _fit_cohort(cohort, seed)
+                                   for target_nm, cohort in cohorts.items()})
+        for target_nm, result in results.items():
+            index = cohorts[target_nm].index
+            scored.loc[index, 'neural_score'] = result.x_scores[:, 0]
+            scored.loc[index, 'ddm_score'] = result.y_scores[:, 0]
+            summaries.append({
+                'window': window, 'target_NM': target_nm,
+                'correlation': result.correlations[0],
+                'p_value': result.p_values[0], 'n_rows': result.n_recordings,
+                **result.x_weights['CC1'].add_prefix('w_neural_'),
+                **result.y_weights['CC1'].reindex(PARAMS).add_prefix('w_ddm_')})
+    return scored, pd.DataFrame(summaries)

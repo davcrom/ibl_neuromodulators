@@ -219,3 +219,54 @@ def test_shrink_features_shrinks_within_window_and_cohort_only():
     np.testing.assert_allclose(
         cca.shrink_features(other).loc[cell, 'contrast_shrunk'], expected)
     assert {f'{f}_shrunk' for f in cca.FEATURES} <= set(shrunk.columns)
+
+
+# =========================================================================
+# cohort_cca
+# =========================================================================
+
+def _cohort_rows(rng, target_nm, n_fibers, tracking):
+    """`n_fibers` one-fiber mice × 3 states of shrunk features and DDM block.
+
+    With `tracking`, `B_centered` follows the state's `contrast_shrunk` less
+    the fiber's mean; otherwise the DDM block is noise.
+    """
+    rows = pd.DataFrame([
+        {'window': 'stimulus', 'target_NM': target_nm,
+         'subject': f'{target_nm}-{fiber}', 'hemisphere': 'l', 'state': state,
+         **{f'{f}_shrunk': rng.normal() + fiber for f in cca.FEATURES}}
+        for fiber in range(n_fibers) for state in range(3)])
+    noise = {p: rng.normal(0, 1, len(rows)) for p in cca.PARAMS}
+    if tracking:
+        within = rows['contrast_shrunk'] - rows.groupby('subject')[
+            'contrast_shrunk'].transform('mean')
+        noise['B'] = within + rng.normal(0, 0.1, len(rows))
+    for p in cca.PARAMS:
+        rows[f'{p}_centered'] = noise[p] - pd.Series(noise[p]).groupby(
+            rows['subject']).transform('mean')
+    return rows
+
+
+def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
+    monkeypatch.setattr(cca, 'N_PERMUTATIONS', 200)
+    rng = np.random.default_rng(2)
+    rows = pd.concat([_cohort_rows(rng, 'VTA-DA', 8, tracking=True),
+                      _cohort_rows(rng, 'LC-NE', 8, tracking=False),
+                      _cohort_rows(rng, 'DR-5HT', 3, tracking=True)],
+                     ignore_index=True)
+
+    scored, cohorts = cca.cohort_cca(rows)
+
+    cohorts = cohorts.set_index('target_NM')
+    assert set(cohorts.index) == {'VTA-DA', 'LC-NE'}
+    assert {'window', 'correlation', 'p_value', 'n_rows',
+            *(f'w_neural_{f}' for f in cca.FEATURES),
+            *(f'w_ddm_{p}' for p in cca.PARAMS)} <= set(cohorts.columns)
+    assert cohorts.loc['VTA-DA', 'p_value'] < 0.05
+    assert cohorts.loc['VTA-DA', 'n_rows'] == 24
+    in_cca = scored['target_NM'] != 'DR-5HT'
+    assert scored.loc[in_cca, ['neural_score', 'ddm_score']].notna().all().all()
+    assert scored.loc[~in_cca, ['neural_score', 'ddm_score']].isna().all().all()
+    vta = scored[scored['target_NM'] == 'VTA-DA']
+    assert np.corrcoef(vta['neural_score'], vta['ddm_score'])[0, 1] == \
+        pytest.approx(cohorts.loc['VTA-DA', 'correlation'])
