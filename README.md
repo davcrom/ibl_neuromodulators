@@ -1247,7 +1247,10 @@ coefficient and a DDM parameter is therefore also tested on its own
 mean, p on n − fibers − 1 degrees of freedom
 (`analysis.repeated_measures_spearman`), with Benjamini-Hochberg q-values
 within each (window, cohort), 12 tests per family. Conclusions are drawn
-within a cohort, never by comparing cohorts.
+within a cohort, never by comparing cohorts. The same test runs against the
+overview's behavioral PC1 alone (4 tests per family), `behavioral_pc1`
+computing it with `ddm_hmm_overview.param_components` over the overview's
+behavioral scope, so it is the PC1 of the overview's population figures.
 
 Fitting writes tables and plotting reads only them:
 
@@ -1257,7 +1260,9 @@ Fitting writes tables and plotting reads only them:
 | `results/ddm-hmm/cca/{window}_cohorts.csv` | one row per cohort: `target_NM`, `correlation`, `p_value`, `n_rows`, `var_neural`, `var_ddm`, `w_neural_{feature}`, `w_ddm_{param}` |
 | `results/ddm-hmm/cca/{window}_rho.csv` | one row per (cohort, feature, parameter): `target_NM`, `feature`, `param`, `rho`, `p_value`, `q_value` |
 | `figures/ddm-hmm/cca/{window}.svg` | one column per cohort: neural against DDM canonical score, weights beneath, each titled with its block's variance explained |
+| `results/ddm-hmm/cca/{window}_pc1_rho.csv` | the same, against behavioral `PC1` |
 | `figures/ddm-hmm/cca/{window}_rho.svg` | ρ per (parameter, feature) row and cohort column, each cell printed with ρ and p, q < 0.05 outlined |
+| `figures/ddm-hmm/cca/{window}_pc1_rho.svg` | the same, against behavioral `PC1` |
 
 ### `data/qc_photometry.pqt` — one row per (session, brain region)
 
