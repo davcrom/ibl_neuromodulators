@@ -540,7 +540,7 @@ PHOTOMETRY_QC_THRESHOLDS = {
 # Event-based analyses
 RESPONSE_WINDOW = (-1, 1)          # the stored peri-event cut
 BASELINE_WINDOW = (-0.1, 0)        # pre-event baseline, subtracted per trial
-RESPONSE_MAGNITUDE_WINDOW = (0.01, 0.35)  # averaged for a scalar magnitude
+RESPONSE_MAGNITUDE_WINDOW = (0.1, 0.35)  # averaged for a scalar magnitude
 
 # Contrast-curve aggregation modes as `analysis.aggregate_conditions`
 # arguments: what each mean is taken over, and whether the between-subject

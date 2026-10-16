@@ -22,7 +22,7 @@ def test_response_windows_are_distinct_constants():
     the post-event interval a magnitude is averaged over, and must lie inside it.
     """
     assert config.RESPONSE_WINDOW == (-1, 1)
-    assert config.RESPONSE_MAGNITUDE_WINDOW == (0.01, 0.35)
+    assert config.RESPONSE_MAGNITUDE_WINDOW == (0.1, 0.35)
 
 
 def test_responses_table():
