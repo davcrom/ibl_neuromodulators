@@ -699,18 +699,20 @@ def analysis_group(one) -> PhotometrySessionGroup:
 def state_traces(group: PhotometrySessionGroup,
                  ranks: pd.DataFrame) -> pd.DataFrame:
     """Stimulus-locked traces of ``TRACE_TARGETS`` in each mouse's most and
-    least engaged state, mean ± s.e.m. over mice.
+    least engaged state, mean ± within-mouse s.e.m. over recordings.
 
     Narrows ``group`` to the trace targets. The trials are those the stimulus
     model fitted (its stored magnitude table), each given its DDM state;
     traces are masked past feedback and not baseline-subtracted
-    (:func:`masked_recordings`), averaged within mouse × state, then over mice.
+    (:func:`masked_recordings`), averaged within recording × state, then
+    over recordings, the SEM with each mouse's mean over the two states
+    removed (``responses.py``'s default ``subject_centered``).
 
     Returns
     -------
     pandas.DataFrame
         ``target_NM``, ``event``, ``engagement``, ``time``, ``mean``, ``sem``,
-        ``n`` (mice).
+        ``n`` (recordings).
     """
     group.filter_sessions(session_types=('biased', 'ephys'),
                           targetnms=list(TRACE_TARGETS))
@@ -728,8 +730,9 @@ def state_traces(group: PhotometrySessionGroup,
     masking = RESPONSES['stimulus']['masking_events']
     return condition_traces(
         masked_recordings(_cohort_recordings(group, group.recordings), masking),
-        trials, masking, mode='subject', correct=False,
-        group_cols=['target_NM', 'event', 'engagement', 'time'])
+        trials, masking, correct=False,
+        group_cols=['target_NM', 'event', 'engagement', 'time'],
+        center_across=['engagement'])
 
 
 def load_store_data(one) -> dict:
