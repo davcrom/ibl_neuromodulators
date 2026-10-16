@@ -187,3 +187,35 @@ def test_center_params_centers_over_the_states_each_fiber_has():
     right = centered[centered['hemisphere'] == 'r']
     np.testing.assert_allclose(right['B_centered'], [-1.0, 1.0])
     np.testing.assert_allclose(right['contra_bias_centered'], [-0.15, 0.15])
+
+
+# =========================================================================
+# shrink_features
+# =========================================================================
+
+def _feature_rows(rng, n=6):
+    """Feature rows for two windows × two cohorts, `n` rows each."""
+    cells = [(window, target_nm) for window in cca.WINDOWS
+             for target_nm in ('VTA-DA', 'LC-NE')]
+    return pd.DataFrame([
+        {'window': window, 'target_NM': target_nm,
+         **{f: rng.normal() for f in cca.FEATURES},
+         **{f'{f}_se': rng.uniform(0.2, 1.0) for f in cca.FEATURES}}
+        for window, target_nm in cells for _ in range(n)])
+
+
+def test_shrink_features_shrinks_within_window_and_cohort_only():
+    rng = np.random.default_rng(1)
+    rows = _feature_rows(rng)
+    cell = (rows['window'] == 'stimulus') & (rows['target_NM'] == 'VTA-DA')
+    expected = cca.shrink_estimates(rows.loc[cell, 'contrast'],
+                                    rows.loc[cell, 'contrast_se'] ** 2)
+
+    shrunk = cca.shrink_features(rows)
+    np.testing.assert_allclose(shrunk.loc[cell, 'contrast_shrunk'], expected)
+
+    other = rows.copy()
+    other.loc[~cell, cca.FEATURES] *= 10
+    np.testing.assert_allclose(
+        cca.shrink_features(other).loc[cell, 'contrast_shrunk'], expected)
+    assert {f'{f}_shrunk' for f in cca.FEATURES} <= set(shrunk.columns)

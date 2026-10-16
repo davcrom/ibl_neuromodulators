@@ -19,7 +19,7 @@ Spec: ``specs/ddm-hmm-state-cca.md``.
 """
 import pandas as pd
 
-from iblnm.analysis import _event_diff, fit_ols
+from iblnm.analysis import _event_diff, fit_ols, shrink_estimates
 from iblnm.config import DDM_HMM_K, MIN_TRIALS_PERSESSION, STIM_ONSET_EVENT
 from iblnm.data import PhotometrySession, trial_mask
 from scripts.ddm_hmm_overview import (
@@ -139,3 +139,21 @@ def center_params(rows: pd.DataFrame) -> pd.DataFrame:
     """
     fiber_means = rows.groupby(['window', *FIBER_KEYS])[PARAMS].transform('mean')
     return rows.join((rows[PARAMS] - fiber_means).add_suffix('_centered'))
+
+
+def shrink_features(rows: pd.DataFrame) -> pd.DataFrame:
+    """Add ``{feature}_shrunk``: each coefficient's empirical Bayes estimate.
+
+    Per window and per ``target_NM`` cohort, each ``FEATURES`` coefficient is
+    pulled toward the cohort's random-effects mean by ``shrink_estimates``,
+    with its squared standard error as the sampling variance, so a noisy
+    (fiber, state) fit counts for less in the CCA, which takes no weights.
+    """
+    def shrink(cohort: pd.DataFrame) -> pd.DataFrame:
+        return pd.DataFrame(
+            {f'{feature}_shrunk': shrink_estimates(cohort[feature],
+                                                   cohort[f'{feature}_se'] ** 2)
+             for feature in FEATURES}, index=cohort.index)
+
+    return rows.join(pd.concat([shrink(cohort) for _, cohort
+                                in rows.groupby(['window', 'target_NM'])]))
