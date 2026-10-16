@@ -17,6 +17,7 @@ stimulus onset to choice, the timing the DDM-HMM is fitted on (its ``rt``).
 
 Spec: ``specs/ddm-hmm-state-cca.md``.
 """
+import argparse
 from functools import partial
 from pathlib import Path
 
@@ -28,11 +29,14 @@ from iblnm.analysis import (
     shrink_estimates, within_group_permutation,
 )
 from iblnm.config import (
-    DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION, STIM_ONSET_EVENT,
+    DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION, SESSIONS_FPATH,
+    SESSIONS_H5_DIR, STIM_ONSET_EVENT,
 )
-from iblnm.data import PhotometrySession, trial_mask
+from iblnm.data import PhotometrySession, PhotometrySessionGroup, trial_mask
+from iblnm.io import _get_default_connection
 from scripts.ddm_hmm_overview import (
-    MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, state_params,
+    MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, load_session_measures,
+    state_params,
 )
 from scripts.responses import MODEL_TRIAL_CRITERIA
 
@@ -276,3 +280,41 @@ def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
             results_dir / f'{window}_states.parquet', index=False)
         cohorts[cohorts['window'] == window].to_csv(
             results_dir / f'{window}_cohorts.csv', index=False)
+
+
+def fit_all(group: PhotometrySessionGroup) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Fit, center, shrink and run the CCAs over the group's sessions.
+
+    A session without a stored K-state fit raises in ``group.process`` and
+    drops out. Returns ``cohort_cca``'s ``(states, cohorts)``.
+    """
+    results = [result for result in group.process(load_session_measures, k=K)
+               if result is not None]
+    return cohort_cca(shrink_features(center_params(fiber_state_rows(results))))
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    return argparse.ArgumentParser(description=__doc__).parse_args(argv)
+
+
+def main(one=None) -> None:
+    """Write both windows' tables over the responses analysis's sessions.
+
+    The group is scoped as ``ddm_hmm_overview.main``'s neural pass: default QC
+    blockers, target-NM and photometry-QC filters on.
+    """
+    if one is None:
+        one = _get_default_connection()
+    group = PhotometrySessionGroup.from_catalog(
+        pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
+    group.filter_sessions(session_types=('biased', 'ephys'))
+    group.deduplicate()
+    states, cohorts = fit_all(group)
+    write_tables(states, cohorts)
+    print(f"Wrote {len(states)} (window, fiber, state) rows and "
+          f"{len(cohorts)} cohort CCAs to {RESULTS_DIR}")
+
+
+if __name__ == '__main__':
+    parse_args()
+    main()
