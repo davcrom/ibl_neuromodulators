@@ -4,6 +4,7 @@ matplotlib.use('Agg')
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import pyplot as plt
 
 import scripts.ddm_hmm_cca as cca
 
@@ -466,15 +467,43 @@ def test_write_tables_round_trips_each_windows_tables(tmp_path):
 
 
 # =========================================================================
-# plot_figures, CLI
+# plot_pc1_contrast, plot_figures, CLI
 # =========================================================================
+
+def test_plot_pc1_contrast_plots_each_target_states_colored_by_rank():
+    """One axes per CONTRAST_PANEL_TARGETS entry: (PC1, shrunk contrast) per
+    state, each point in its within-mouse PC1 rank color."""
+    from matplotlib.colors import to_rgba
+    from scripts.cosyne2027_figure import STATE_RANK_COLORS
+    states = pd.DataFrame({
+        'window': 'stimulus',
+        'target_NM': ['SNc-DA'] * 3 + ['VTA-DA'] * 3 + ['LC-NE'] * 3,
+        'subject': ['m1'] * 3 + ['m2'] * 3 + ['m3'] * 3,
+        'hemisphere': 'l', 'state': [0, 1, 2] * 3,
+        'PC1': [0.5, -0.5, 0.0, 1.0, 2.0, 3.0, 0.0, 0.1, 0.2],
+        'contrast_shrunk': [0.1, 0.3, 0.2, 0.4, 0.5, 0.6, 9.0, 9.0, 9.0]})
+
+    fig = cca.plot_pc1_contrast(states)
+
+    for ax, target_nm in zip(fig.axes, cca.CONTRAST_PANEL_TARGETS):
+        cohort = states[states['target_NM'] == target_nm].sort_values('PC1')
+        np.testing.assert_allclose(ax.collections[0].get_offsets(),
+                                   cohort[['PC1', 'contrast_shrunk']])
+        np.testing.assert_allclose(
+            ax.collections[0].get_facecolors()[:, :3],
+            [to_rgba(c)[:3] for c in STATE_RANK_COLORS])
+    plt.close('all')
 
 def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
                                                                 monkeypatch):
     monkeypatch.setattr(cca, 'FIGURES_DIR', tmp_path / 'figures')
     rng = np.random.default_rng(0)
     for window in cca.WINDOWS:
-        pd.DataFrame({'target_NM': 'VTA-DA', 'neural_score': rng.normal(size=4),
+        pd.DataFrame({'target_NM': ['VTA-DA'] * 2 + ['SNc-DA'] * 2,
+                      'subject': ['m1', 'm1', 'm2', 'm2'], 'hemisphere': 'l',
+                      'state': [0, 1, 0, 1], 'PC1': rng.normal(size=4),
+                      'contrast_shrunk': rng.normal(size=4),
+                      'neural_score': rng.normal(size=4),
                       'ddm_score': rng.normal(size=4)}).to_parquet(
             tmp_path / f'{window}_states.parquet')
         pd.DataFrame({'target_NM': ['VTA-DA'], 'correlation': [0.5],
@@ -496,7 +525,8 @@ def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
 
     assert sorted(p.name for p in (tmp_path / 'figures').iterdir()) == \
         sorted([f'{window}{suffix}.svg' for window in cca.WINDOWS
-                for suffix in ('', '_rho', '_pc1_rho')] + ['pc1_panel.svg'])
+                for suffix in ('', '_rho', '_pc1_rho')]
+               + ['pc1_panel.svg', 'pc1_contrast.svg'])
 
 
 def test_parse_args_plot_only():
