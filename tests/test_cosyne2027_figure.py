@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
+from matplotlib.colors import to_rgb
 
 import scripts.cosyne2027_figure as fig1
 from iblnm.data import PhotometrySession
@@ -134,6 +135,34 @@ def test_draw_state_traces_targets_in_columns_session_halves_in_rows():
             assert [line.get_ydata()[0] for line in axes[r, c].lines
                     if line.get_label() in fig1.RANK_LABELS] == [
                         10 * r + c, 10 * r + c + 0.5]
+    plt.close('all')
+
+
+def test_draw_contrast_coding_one_axes_per_target_lines_by_window():
+    # Each target: one fiber, three states, both windows. The coefficient
+    # encodes target, window and state so a misplaced line reads wrong; PC1
+    # is out of state order, so the line must be sorted by PC1.
+    pc1 = {1: 0.5, 2: -1.0, 3: 2.0}
+    states = pd.DataFrame([
+        {'window': window, 'target_NM': target_nm, 'subject': f'M{c}',
+         'hemisphere': 'l', 'state': state, 'PC1': pc1[state],
+         'contrast_shrunk': (1 if window == 'stimulus' else -1)
+         * (10 * c + state)}
+        for c, target_nm in enumerate(fig1.CONTRAST_TARGETS)
+        for window in fig1.CONTRAST_WINDOWS for state in pc1])
+    _, axes = plt.subplots(1, len(fig1.CONTRAST_TARGETS))
+    fig1.draw_contrast_coding(axes, states)
+    for c, (ax, target_nm) in enumerate(zip(axes, fig1.CONTRAST_TARGETS)):
+        assert ax.get_title() == target_nm
+        lines = {line.get_color(): line.get_ydata().tolist()
+                 for line in ax.lines if line.get_color() != 'gray'
+                 or line.get_linestyle() == '-'}
+        for window, (color, _) in fig1.CONTRAST_WINDOWS.items():
+            sign = 1 if window == 'stimulus' else -1
+            assert lines[color] == [sign * (10 * c + s) for s in (2, 1, 3)]
+        # Points in their within-mouse PC1 rank color: state 2 most engaged.
+        colors = [tuple(p.get_facecolor()[0][:3]) for p in ax.collections]
+        assert colors[0] == pytest.approx(to_rgb(fig1.STATE_RANK_COLORS[0]))
     plt.close('all')
 
 
