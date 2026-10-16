@@ -30,7 +30,7 @@ from iblnm.analysis import (
     within_group_permutation,
 )
 from iblnm.config import (
-    DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION,
+    BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION,
     SESSIONS_FPATH,
     SESSIONS_H5_DIR, STIM_ONSET_EVENT,
 )
@@ -39,7 +39,7 @@ from iblnm.io import _get_default_connection
 from iblnm.vis import plot_cohort_cca_summary, plot_pair_rho_grid
 from scripts.ddm_hmm_overview import (
     MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, load_session_measures,
-    state_params,
+    load_session_states, param_components, state_params,
 )
 from scripts.responses import MODEL_TRIAL_CRITERIA
 
@@ -284,12 +284,13 @@ def cohort_cca(rows: pd.DataFrame,
     return scored, pd.DataFrame(summaries)
 
 
-def pair_correlations(rows: pd.DataFrame) -> pd.DataFrame:
-    """Within-fiber Spearman ρ of every (neural feature, DDM parameter) pair.
+def pair_correlations(rows: pd.DataFrame,
+                      params: list[str] = PARAMS) -> pd.DataFrame:
+    """Within-fiber Spearman ρ of every (neural feature, parameter) pair.
 
-    Per window and cohort, each shrunk coefficient against each centered
-    parameter through ``repeated_measures_spearman`` grouped by fiber: both
-    centered within fiber, p on n − fibers − 1 degrees of freedom. q is
+    Per window and cohort, each shrunk coefficient against each parameter
+    through ``repeated_measures_spearman`` grouped by fiber: both centered
+    within fiber, p on n − fibers − 1 degrees of freedom. q is
     Benjamini–Hochberg within each (window, cohort), the family conclusions
     are drawn from; cohorts are never compared. Every cohort is tested,
     whatever its size.
@@ -298,7 +299,10 @@ def pair_correlations(rows: pd.DataFrame) -> pd.DataFrame:
     ----------
     rows : pandas.DataFrame
         (fiber, state) rows carrying ``window``, ``FIBER_KEYS``,
-        ``{feature}_shrunk`` and ``{param}_centered``.
+        ``{feature}_shrunk`` and one column per ``params`` entry.
+    params : list of str
+        The per-state parameters tested: the DDM parameters, or the
+        behavioral ``PC1``.
 
     Returns
     -------
@@ -311,32 +315,63 @@ def pair_correlations(rows: pd.DataFrame) -> pd.DataFrame:
     pairs = pd.DataFrame([
         dict(zip(['window', 'target_NM', 'feature', 'param', 'rho', 'p_value'],
                  [window, target_nm, feature, param, *repeated_measures_spearman(
-                     cohort[f'{feature}_shrunk'], cohort[f'{param}_centered'],
+                     cohort[f'{feature}_shrunk'], cohort[param],
                      fibers[cohort.index])]))
         for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
-        for feature in FEATURES for param in PARAMS])
+        for feature in FEATURES for param in params])
     return add_fdr_qvalues(pairs, group_cols=['window', 'target_NM'])
 
 
+def behavioral_pc1(fits: list[dict]) -> pd.DataFrame:
+    """Every mouse's states on the overview's behavioral PC1.
+
+    ``ddm_hmm_overview.param_components`` over every mouse's
+    ``state_params``, as the overview computes it, so the PC is the one its
+    population figures use. A mouse's sessions all carry its one fit, so its
+    first session serves.
+
+    Parameters
+    ----------
+    fits : list of dict
+        ``ddm_hmm_overview.load_session_states`` results over the overview's
+        behavioral scope.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per (mouse, DDM state): ``subject``, ``state``, ``PC1``.
+    """
+    attrs = {}
+    for fit in fits:
+        attrs.setdefault(fit['trials']['subject'].iloc[0], fit['attrs'])
+    params, _ = param_components(pd.concat(
+        [state_params(subject, mouse_attrs) for subject, mouse_attrs in attrs.items()],
+        ignore_index=True))
+    return params.rename(columns={'mouse': 'subject'})[['subject', 'state', 'PC1']]
+
+
 def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
-                 pairs: pd.DataFrame, results_dir: Path = RESULTS_DIR) -> None:
+                 pairs: pd.DataFrame, pc1_pairs: pd.DataFrame,
+                 results_dir: Path = RESULTS_DIR) -> None:
     """Write each window's tables: ``{window}_states.parquet``, one row per
-    (fiber, state); ``{window}_cohorts.csv``, one row per cohort CCA; and
-    ``{window}_rho.csv``, one row per (cohort, feature, param) pair."""
+    (fiber, state); ``{window}_cohorts.csv``, one row per cohort CCA; and the
+    pairwise ρ tests, ``{window}_rho.csv`` against the DDM parameters and
+    ``{window}_pc1_rho.csv`` against behavioral PC1."""
     results_dir.mkdir(parents=True, exist_ok=True)
     for window in WINDOWS:
         states[states['window'] == window].to_parquet(
             results_dir / f'{window}_states.parquet', index=False)
-        cohorts[cohorts['window'] == window].to_csv(
-            results_dir / f'{window}_cohorts.csv', index=False)
-        pairs[pairs['window'] == window].to_csv(
-            results_dir / f'{window}_rho.csv', index=False)
+        for name, table in [('cohorts', cohorts), ('rho', pairs),
+                            ('pc1_rho', pc1_pairs)]:
+            table[table['window'] == window].to_csv(
+                results_dir / f'{window}_{name}.csv', index=False)
 
 
 def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
     """Draw each window's figures from its saved tables alone: the CCA summary
-    to ``FIGURES_DIR / '{window}.svg'`` and the pairwise ρ grid to
-    ``FIGURES_DIR / '{window}_rho.svg'``."""
+    to ``FIGURES_DIR / '{window}.svg'`` and the pairwise ρ grids to
+    ``{window}_rho.svg`` (DDM parameters) and ``{window}_pc1_rho.svg``
+    (behavioral PC1)."""
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     for window in WINDOWS:
         figures = {
@@ -344,27 +379,31 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
                 pd.read_parquet(results_dir / f'{window}_states.parquet'),
                 pd.read_csv(results_dir / f'{window}_cohorts.csv'),
                 FEATURES, PARAMS, window),
-            f'{window}_rho': plot_pair_rho_grid(
-                pd.read_csv(results_dir / f'{window}_rho.csv'),
-                FEATURES, PARAMS, window)}
+            **{f'{window}_{name}': plot_pair_rho_grid(
+                pd.read_csv(results_dir / f'{window}_{name}.csv'),
+                FEATURES, params, window)
+               for name, params in [('rho', PARAMS), ('pc1_rho', ['PC1'])]}}
         for name, fig in figures.items():
             fig.savefig(FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
             plt.close(fig)
 
 
-def fit_all(group: PhotometrySessionGroup
-            ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def fit_all(group: PhotometrySessionGroup, pc1: pd.DataFrame
+            ) -> tuple[pd.DataFrame, ...]:
     """Fit, center, shrink, then run the CCAs and the pairwise ρ tests over
     the group's sessions.
 
     A session without a stored K-state fit raises in ``group.process`` and
-    drops out. Returns ``cohort_cca``'s ``(states, cohorts)`` and
-    ``pair_correlations``'s table.
+    drops out. ``pc1`` (``behavioral_pc1``) is joined on by mouse and state.
+    Returns ``cohort_cca``'s ``(states, cohorts)`` and ``pair_correlations``'
+    tables against the DDM parameters and against ``PC1``.
     """
     results = [result for result in group.process(load_session_measures, k=K)
                if result is not None]
-    rows = shrink_features(center_params(fiber_state_rows(results)))
-    return *cohort_cca(rows), pair_correlations(rows)
+    rows = shrink_features(center_params(fiber_state_rows(results))).merge(
+        pc1, on=['subject', 'state'], how='left')
+    return (*cohort_cca(rows), pair_correlations(rows),
+            pair_correlations(rows, params=['PC1']))
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -379,21 +418,29 @@ def main(one=None, plot_only: bool = False) -> None:
     """Write both windows' tables over the responses analysis's sessions, then
     draw their figures; ``plot_only`` skips straight to the figures.
 
-    The group is scoped as ``ddm_hmm_overview.main``'s neural pass: default QC
-    blockers, target-NM and photometry-QC filters on.
+    One group, scoped twice as ``ddm_hmm_overview.main`` scopes it: first its
+    behavioral pass (``BEHAVIOR_QC_BLOCKERS``, no photometry QC), over which
+    PC1 is computed, then its neural pass (default QC blockers, target-NM and
+    photometry-QC filters on), over which everything else is fitted.
     """
     if not plot_only:
         if one is None:
             one = _get_default_connection()
         group = PhotometrySessionGroup.from_catalog(
             pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
+        group.filter_sessions(session_types=('biased', 'ephys'),
+                              qc_blockers=BEHAVIOR_QC_BLOCKERS,
+                              photometry_qc=False)
+        group.deduplicate()
+        pc1 = behavioral_pc1([fit for fit in group.process(load_session_states, k=K)
+                              if fit is not None])
         group.filter_sessions(session_types=('biased', 'ephys'))
         group.deduplicate()
-        states, cohorts, pairs = fit_all(group)
-        write_tables(states, cohorts, pairs)
+        states, cohorts, pairs, pc1_pairs = fit_all(group, pc1)
+        write_tables(states, cohorts, pairs, pc1_pairs)
         print(f"Wrote {len(states)} (window, fiber, state) rows, "
-              f"{len(cohorts)} cohort CCAs and {len(pairs)} pairwise ρ tests "
-              f"to {RESULTS_DIR}")
+              f"{len(cohorts)} cohort CCAs and {len(pairs) + len(pc1_pairs)} "
+              f"pairwise ρ tests to {RESULTS_DIR}")
     plot_figures()
     print(f"Wrote figures to {FIGURES_DIR}")
 

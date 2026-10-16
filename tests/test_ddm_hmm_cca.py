@@ -292,6 +292,7 @@ def _cohort_rows(rng, target_nm, n_fibers, tracking):
             'contrast_shrunk'].transform('mean')
         noise['B'] = within + rng.normal(0, 0.1, len(rows))
     for p in cca.PARAMS:
+        rows[p] = noise[p] + rows['subject'].factorize()[0]
         rows[f'{p}_centered'] = noise[p] - pd.Series(noise[p]).groupby(
             rows['subject']).transform('mean')
     return rows
@@ -366,6 +367,42 @@ def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
             multipletests(cohort['p_value'], method='fdr_bh')[1])
 
 
+def test_pair_correlations_takes_the_parameters_to_test():
+    """One parameter, e.g. behavioral PC1: 4 pairs per cohort, q over those 4."""
+    from statsmodels.stats.multitest import multipletests
+    rng = np.random.default_rng(2)
+    rows = _cohort_rows(rng, 'VTA-DA', 12, tracking=True)
+    rows['PC1'] = rows['B_centered']
+
+    pairs = cca.pair_correlations(rows, params=['PC1'])
+
+    assert list(pairs['param'].unique()) == ['PC1']
+    assert list(pairs['feature']) == cca.FEATURES
+    assert pairs.set_index('feature').loc['contrast', 'rho'] > 0.9
+    np.testing.assert_allclose(
+        pairs['q_value'], multipletests(pairs['p_value'], method='fdr_bh')[1])
+
+
+def test_behavioral_pc1_is_the_overviews_pc1_one_row_per_mouse_state():
+    """Each mouse's states on the overview's PC1, from its first session's
+    fit; a mouse's other sessions add no rows."""
+    from scripts.ddm_hmm_overview import param_components, state_params
+    attrs = {'m1': _FIT_ATTRS,
+             'm2': {**_FIT_ATTRS, 'k': np.array([2.0, 0.2, 0.9, np.nan]),
+                    'a0': np.array([0.9, 0.4, 0.5, np.nan])}}
+    fits = [{'trials': pd.DataFrame({'subject': [subject]}), 'attrs': attrs[subject]}
+            for subject in ('m1', 'm2', 'm1')]
+
+    pc1 = cca.behavioral_pc1(fits)
+
+    expected, _ = param_components(pd.concat(
+        [state_params(subject, attrs[subject]) for subject in ('m1', 'm2')],
+        ignore_index=True))
+    assert list(pc1.columns) == ['subject', 'state', 'PC1']
+    np.testing.assert_allclose(pc1['PC1'], expected['PC1'])
+    assert list(pc1['subject']) == ['m1'] * 3 + ['m2'] * 3
+
+
 # =========================================================================
 # write_tables
 # =========================================================================
@@ -384,10 +421,14 @@ def test_write_tables_round_trips_each_windows_tables(tmp_path):
         'window': ['stimulus', 'feedback'], 'target_NM': ['VTA-DA', 'VTA-DA'],
         'feature': ['contrast', 'side'], 'param': ['k', 'contra_bias'],
         'rho': [0.6, -0.1], 'p_value': [0.002, 0.7], 'q_value': [0.02, 0.8]})
+    pc1_pairs = pairs.assign(param='PC1', rho=[-0.4, 0.3])
 
-    cca.write_tables(states, cohorts, pairs, tmp_path)
+    cca.write_tables(states, cohorts, pairs, pc1_pairs, tmp_path)
 
     for window in cca.WINDOWS:
+        pd.testing.assert_frame_equal(
+            pd.read_csv(tmp_path / f'{window}_pc1_rho.csv'),
+            pc1_pairs[pc1_pairs['window'] == window].reset_index(drop=True))
         pd.testing.assert_frame_equal(
             pd.read_csv(tmp_path / f'{window}_rho.csv'),
             pairs[pairs['window'] == window].reset_index(drop=True))
@@ -420,12 +461,16 @@ def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
                        'rho': 0.1, 'p_value': 0.5, 'q_value': 0.6}
                       for f in cca.FEATURES for p in cca.PARAMS]).to_csv(
             tmp_path / f'{window}_rho.csv', index=False)
+        pd.DataFrame([{'target_NM': 'VTA-DA', 'feature': f, 'param': 'PC1',
+                       'rho': 0.1, 'p_value': 0.5, 'q_value': 0.6}
+                      for f in cca.FEATURES]).to_csv(
+            tmp_path / f'{window}_pc1_rho.csv', index=False)
 
     cca.plot_figures(tmp_path)
 
     assert sorted(p.name for p in (tmp_path / 'figures').iterdir()) == \
         sorted(f'{window}{suffix}.svg' for window in cca.WINDOWS
-               for suffix in ('', '_rho'))
+               for suffix in ('', '_rho', '_pc1_rho'))
 
 
 def test_parse_args_plot_only():
