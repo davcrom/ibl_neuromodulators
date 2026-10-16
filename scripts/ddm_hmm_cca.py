@@ -23,17 +23,20 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib import pyplot as plt
 
 from iblnm.analysis import (
     CCAResult, _event_diff, align_cca_signs, fit_cca, fit_ols,
     shrink_estimates, within_group_permutation,
 )
 from iblnm.config import (
-    DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION, SESSIONS_FPATH,
+    DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR, MIN_TRIALS_PERSESSION,
+    SESSIONS_FPATH,
     SESSIONS_H5_DIR, STIM_ONSET_EVENT,
 )
 from iblnm.data import PhotometrySession, PhotometrySessionGroup, trial_mask
 from iblnm.io import _get_default_connection
+from iblnm.vis import plot_cohort_cca_summary
 from scripts.ddm_hmm_overview import (
     MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, load_session_measures,
     state_params,
@@ -59,6 +62,7 @@ MIN_COHORT_ROWS = 10
 N_PERMUTATIONS = 1000
 SEED = 42
 RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
+FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 
 
 def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
@@ -282,6 +286,19 @@ def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
             results_dir / f'{window}_cohorts.csv', index=False)
 
 
+def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
+    """Draw each window's figure from its saved tables alone, to
+    ``FIGURES_DIR / '{window}.svg'``."""
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+    for window in WINDOWS:
+        fig = plot_cohort_cca_summary(
+            pd.read_parquet(results_dir / f'{window}_states.parquet'),
+            pd.read_csv(results_dir / f'{window}_cohorts.csv'),
+            FEATURES, PARAMS, window)
+        fig.savefig(FIGURES_DIR / f'{window}.svg', bbox_inches='tight')
+        plt.close(fig)
+
+
 def fit_all(group: PhotometrySessionGroup) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Fit, center, shrink and run the CCAs over the group's sessions.
 
@@ -294,27 +311,34 @@ def fit_all(group: PhotometrySessionGroup) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    return argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        '--plot-only', action='store_true',
+        help="redraw the figures from the saved tables without fitting")
+    return parser.parse_args(argv)
 
 
-def main(one=None) -> None:
-    """Write both windows' tables over the responses analysis's sessions.
+def main(one=None, plot_only: bool = False) -> None:
+    """Write both windows' tables over the responses analysis's sessions, then
+    draw their figures; ``plot_only`` skips straight to the figures.
 
     The group is scoped as ``ddm_hmm_overview.main``'s neural pass: default QC
     blockers, target-NM and photometry-QC filters on.
     """
-    if one is None:
-        one = _get_default_connection()
-    group = PhotometrySessionGroup.from_catalog(
-        pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
-    group.filter_sessions(session_types=('biased', 'ephys'))
-    group.deduplicate()
-    states, cohorts = fit_all(group)
-    write_tables(states, cohorts)
-    print(f"Wrote {len(states)} (window, fiber, state) rows and "
-          f"{len(cohorts)} cohort CCAs to {RESULTS_DIR}")
+    if not plot_only:
+        if one is None:
+            one = _get_default_connection()
+        group = PhotometrySessionGroup.from_catalog(
+            pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
+        group.filter_sessions(session_types=('biased', 'ephys'))
+        group.deduplicate()
+        states, cohorts = fit_all(group)
+        write_tables(states, cohorts)
+        print(f"Wrote {len(states)} (window, fiber, state) rows and "
+              f"{len(cohorts)} cohort CCAs to {RESULTS_DIR}")
+    plot_figures()
+    print(f"Wrote figures to {FIGURES_DIR}")
 
 
 if __name__ == '__main__':
-    parse_args()
-    main()
+    main(plot_only=parse_args().plot_only)

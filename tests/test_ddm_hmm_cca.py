@@ -1,4 +1,6 @@
 """Tests for scripts/ddm_hmm_cca.py."""
+import matplotlib
+matplotlib.use('Agg')
 import numpy as np
 import pandas as pd
 import pytest
@@ -327,3 +329,31 @@ def test_write_tables_round_trips_each_windows_tables(tmp_path):
         pd.testing.assert_frame_equal(
             pd.read_csv(tmp_path / f'{window}_cohorts.csv'),
             cohorts[cohorts['window'] == window].reset_index(drop=True))
+
+
+# =========================================================================
+# plot_figures, CLI
+# =========================================================================
+
+def test_plot_figures_writes_one_svg_per_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(cca, 'FIGURES_DIR', tmp_path / 'figures')
+    rng = np.random.default_rng(0)
+    for window in cca.WINDOWS:
+        pd.DataFrame({'target_NM': 'VTA-DA', 'neural_score': rng.normal(size=4),
+                      'ddm_score': rng.normal(size=4)}).to_parquet(
+            tmp_path / f'{window}_states.parquet')
+        pd.DataFrame({'target_NM': ['VTA-DA'], 'correlation': [0.5],
+                      'p_value': [0.1],
+                      **{f'w_neural_{f}': [0.1] for f in cca.FEATURES},
+                      **{f'w_ddm_{p}': [0.2] for p in cca.PARAMS}}).to_csv(
+            tmp_path / f'{window}_cohorts.csv', index=False)
+
+    cca.plot_figures(tmp_path)
+
+    assert sorted(p.name for p in (tmp_path / 'figures').iterdir()) == \
+        sorted(f'{window}.svg' for window in cca.WINDOWS)
+
+
+def test_parse_args_plot_only():
+    assert cca.parse_args(['--plot-only']).plot_only is True
+    assert cca.parse_args([]).plot_only is False
