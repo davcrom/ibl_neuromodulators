@@ -220,6 +220,23 @@ class TestConditionTraces:
         assert agg['mean'].tolist() == pytest.approx([expected] * 5)
         assert agg['n'].tolist() == [n] * 5
 
+    def test_fiber_mode_weights_each_fiber_the_trials_carry(self):
+        """A unit the cell factors do not hold — the ``fiber`` the caller's
+        trials carry — is still kept apart in the cells: m1's two fibers and
+        m2's one are averaged as three equal units."""
+        from scripts.responses import condition_traces
+        recordings, trials = self._uneven_cohort()
+        trials['fiber'] = trials['eid'].map({'e1': 'a', 'e2': 'b', 'e3': 'c'})
+        trials['state'] = 'engaged'
+
+        agg = condition_traces(recordings, trials, ['feedback_times'],
+                               mode='fiber_within', correct=False,
+                               group_cols=['target_NM', 'state', 'time'],
+                               center_across=['state'])
+
+        assert agg['mean'].tolist() == pytest.approx([4.0] * 5)
+        assert agg['n'].tolist() == [3] * 5
+
     def test_the_stored_averages_do_not_depend_on_the_mode(self):
         """Each session's per-condition averages are the same table whichever
         average is asked for, so one pass over the store answers both: only

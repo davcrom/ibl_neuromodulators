@@ -61,7 +61,8 @@ from iblnm.vis import (
     plot_relative_contrast,
     plot_unique_contribution,
 )
-from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions, band_ylim,
+from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions,
+                            aggregation_keys, band_ylim,
                             compute_response_magnitude)
 
 
@@ -212,14 +213,18 @@ def condition_traces(recordings, trials: pd.DataFrame,
         ``group_cols`` plus ``mean``, ``sem`` and ``n``, the
         :func:`iblnm.analysis.aggregate_conditions` output shape.
     """
-    cell_keys = list(dict.fromkeys(list(group_cols) + TRACE_CELL_FACTORS))
+    aggregation = AGGREGATION_MODES[mode]
+    # The mode's own unit keys last, so the cells of the modes the factors
+    # already cover are one table whichever is asked for.
+    cell_keys = list(dict.fromkeys(
+        list(group_cols) + TRACE_CELL_FACTORS
+        + aggregation_keys(group_cols, **aggregation)))
     cells = pd.concat([_recording_cells(rec, ps, trials, masking_events,
                                         cell_keys, correct)
                        for rec, ps in recordings], ignore_index=True)
     return aggregate_conditions(cells, 'value', group_cols,
                                 count_col='n_trials', sumsq_col='sumsq',
-                                center_across=center_across,
-                                **AGGREGATION_MODES[mode])
+                                center_across=center_across, **aggregation)
 
 
 def _cohort_recordings(group, cohort: pd.DataFrame):
