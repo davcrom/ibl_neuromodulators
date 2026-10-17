@@ -124,10 +124,10 @@ RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 # disengagement axis, per window (scripts/ddm_hmm_cca.py's pc1_panel).
 STATE_ALPHA = 0.05
 
-# Panel G's columns: the two populations with both signatures, then NE. Its
-# rows are the halves of each session's trials, so a drift over the session
-# cannot pass for a state difference.
-TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE')
+# Panel G's columns: the two populations with both signatures, then NE and
+# 5-HT. Its rows are the halves of each session's trials, so a drift over the
+# session cannot pass for a state difference.
+TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE', 'DR-5HT')
 # Panel H's state markers, area in points²: three small panels share its
 # column.
 CONTRAST_MARKER_SIZE = 6
@@ -387,7 +387,8 @@ def layout() -> tuple[plt.Figure, dict]:
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
     strip, ddm = top.subfigures(1, 2, width_ratios=[3.8, 3.6], wspace=0.03)
-    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.0, 1.63, 2.37])
+    g, h, i = bottom.subfigures(1, 3, width_ratios=[1.85, 2.0, 2.15],
+                                wspace=0)
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
     ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
@@ -400,7 +401,8 @@ def layout() -> tuple[plt.Figure, dict]:
         **{key: sub.subplots() for key, sub in zip(
             'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0], wspace=0))},
         'G': g.subplots(1, len(WINDOWS), sharey=True, squeeze=False,
-                        width_ratios=[len(PANEL_FEATURES[w]) for w in WINDOWS]),
+                        gridspec_kw={'wspace': 0, 'width_ratios': [
+                            len(PANEL_FEATURES[w]) for w in WINDOWS]}),
         # No gap between columns beyond what tick labels claim.
         'H': h.subplots(len(SESSION_HALVES), len(TRACE_TARGETS), sharex=True,
                         sharey=True, gridspec_kw={'wspace': 0}),
@@ -510,6 +512,8 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
                           [DISPLAY_NAMES.get(t, t) for t in TARGETS])
     for tick, target_nm in zip(axes[0, 0].get_yticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
+    for ax in axes[0, 1:]:
+        ax.tick_params(axis='y', left=False)
     colorbar = axes[0, 0].figure.colorbar(
         image, ax=axes[0], shrink=0.8, aspect=30, ticks=[-1, 0, 1])
     colorbar.ax.set_title('ρ with\nPC1', fontsize=LABEL_SIZE)
@@ -547,6 +551,8 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                      color=TARGETNM_COLORS[target_nm], pad=2)
     for ax, half in zip(axes[:, 0], SESSION_HALVES):
         ax.set_ylabel(f'{half} trials')
+    for ax in axes[:, 1:].flat:
+        ax.tick_params(axis='y', left=False)
     axes[0, 0].figure.supxlabel('time from stimulus (s)', fontsize=LABEL_SIZE)
     axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=LABEL_SIZE)
     # Above the grid, since no corner is empty in every population; right,
@@ -850,8 +856,9 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         label_size=LABEL_SIZE, marker_size=CONTRAST_MARKER_SIZE)
     for ax, target_nm in zip(panels['I'][0], CONTRAST_PANEL_TARGETS):
         ax.title.set_text(DISPLAY_NAMES.get(target_nm, target_nm))
-        # Tight y ticks: three panels share the column.
+        # Tight y ticks and label: three panels share the column.
         ax.tick_params(axis='y', pad=1)
+        ax.yaxis.labelpad = 1
         ax.yaxis.set_major_locator(MaxNLocator(3))
     # F, G and H level at the top; F's group carries its colorbar.
     align_tops(fig, [panels['G'][0, 0].figure.axes, list(panels['H'].flat),
