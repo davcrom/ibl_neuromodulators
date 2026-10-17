@@ -518,8 +518,7 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame) -> None:
 
     ``states`` is ``scripts/ddm_hmm_cca.py``'s ``{window}_states.parquet``
     for every ``CONTRAST_WINDOWS`` window, concatenated: one row per
-    (window, fiber, state), its raw coefficient: the shrunk one is for the
-    CCA only, and would distort the within-fiber lines.
+    (window, fiber, state).
     """
     ranks = engagement_ranks(states.rename(columns={'subject': 'mouse'}))
     cells = states.assign(

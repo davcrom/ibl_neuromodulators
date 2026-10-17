@@ -26,8 +26,7 @@ from matplotlib import pyplot as plt
 
 from iblnm.analysis import (
     CCAResult, _event_diff, add_fdr_qvalues, align_cca_signs, fit_cca,
-    fit_ols, repeated_measures_spearman, shrink_estimates,
-    within_group_permutation,
+    fit_ols, repeated_measures_spearman, within_group_permutation,
 )
 from iblnm.config import (
     BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR,
@@ -209,31 +208,13 @@ def center_params(rows: pd.DataFrame) -> pd.DataFrame:
     return rows.join((rows[PARAMS] - fiber_means).add_suffix('_centered'))
 
 
-def shrink_features(rows: pd.DataFrame) -> pd.DataFrame:
-    """Add ``{feature}_shrunk``: each coefficient's empirical Bayes estimate.
-
-    Per window and per ``target_NM`` cohort, each ``FEATURES`` coefficient is
-    pulled toward the cohort's random-effects mean by ``shrink_estimates``,
-    with its squared standard error as the sampling variance, so a noisy
-    (fiber, state) fit counts for less in the CCA, which takes no weights.
-    """
-    def shrink(cohort: pd.DataFrame) -> pd.DataFrame:
-        return pd.DataFrame(
-            {f'{feature}_shrunk': shrink_estimates(cohort[feature],
-                                                   cohort[f'{feature}_se'] ** 2)
-             for feature in FEATURES}, index=cohort.index)
-
-    return rows.join(pd.concat([shrink(cohort) for _, cohort
-                                in rows.groupby(['window', 'target_NM'])]))
-
-
 def _fiber_ids(rows: pd.DataFrame) -> pd.Series:
     """One label per row naming its fiber, ``FIBER_KEYS`` joined by '/'."""
     return rows[FIBER_KEYS].astype(str).agg('/'.join, axis=1)
 
 
 def _fit_cohort(cohort: pd.DataFrame, seed: int) -> CCAResult:
-    """One canonical variate of shrunk features against centered parameters.
+    """One canonical variate of coefficients against centered parameters.
 
     The null reassigns DDM rows among each mouse's own states, the same
     reassignment on each of its fibers, since centering left the DDM block
@@ -241,7 +222,7 @@ def _fit_cohort(cohort: pd.DataFrame, seed: int) -> CCAResult:
     """
     permute = partial(within_group_permutation, _fiber_ids(cohort).to_numpy(),
                       cohort['subject'].to_numpy(), cohort['state'].to_numpy())
-    return fit_cca(cohort[[f'{f}_shrunk' for f in FEATURES]].set_axis(FEATURES, axis=1),
+    return fit_cca(cohort[FEATURES],
                    cohort[[f'{p}_centered' for p in PARAMS]].set_axis(PARAMS, axis=1),
                    n_components=1, n_permutations=N_PERMUTATIONS, seed=seed,
                    permute=permute)
@@ -257,7 +238,7 @@ def cohort_cca(rows: pd.DataFrame,
     ----------
     rows : pandas.DataFrame
         (fiber, state) rows carrying ``window``, ``FIBER_KEYS``, ``state``,
-        ``{feature}_shrunk`` and ``{param}_centered``.
+        one column per ``FEATURES`` coefficient and ``{param}_centered``.
     seed : int
         Seed of every cohort's permutation draws.
 
@@ -302,11 +283,9 @@ def pair_correlations(rows: pd.DataFrame,
                       params: list[str] = PARAMS) -> pd.DataFrame:
     """Within-fiber Spearman ρ of every (neural feature, parameter) pair.
 
-    Per window and cohort, each raw coefficient against each parameter
+    Per window and cohort, each coefficient against each parameter
     through ``repeated_measures_spearman`` grouped by fiber: both centered
-    within fiber, p on n − fibers − 1 degrees of freedom. Not the shrunk
-    coefficient: shrinking toward the cohort mean and then centering within
-    fiber would create within-fiber differences in low-trial states. q is
+    within fiber, p on n − fibers − 1 degrees of freedom. q is
     Benjamini–Hochberg within each (window, cohort), the family conclusions
     are drawn from; cohorts are never compared. Every cohort is tested,
     whatever its size.
@@ -396,8 +375,7 @@ def plot_pc1_contrast(states: pd.DataFrame) -> plt.Figure:
     ----------
     states : pandas.DataFrame
         The stimulus window's (fiber, state) table: ``target_NM``,
-        ``FIBER_KEYS``, ``state``, ``PC1``, ``contrast`` (the raw
-        coefficient; shrinkage is for the CCA only).
+        ``FIBER_KEYS``, ``state``, ``PC1``, ``contrast``.
 
     Returns
     -------
@@ -456,7 +434,7 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
 
 def fit_all(group: PhotometrySessionGroup, pc1: pd.DataFrame
             ) -> tuple[pd.DataFrame, ...]:
-    """Fit, center, shrink, then run the CCAs and the pairwise ρ tests over
+    """Fit and center, then run the CCAs and the pairwise ρ tests over
     the group's sessions.
 
     A session without a stored K-state fit raises in ``group.process`` and
@@ -466,7 +444,7 @@ def fit_all(group: PhotometrySessionGroup, pc1: pd.DataFrame
     """
     results = [result for result in group.process(load_session_measures, k=K)
                if result is not None]
-    rows = shrink_features(center_params(fiber_state_rows(results))).merge(
+    rows = center_params(fiber_state_rows(results)).merge(
         pc1, on=['subject', 'state'], how='left')
     return (*cohort_cca(rows), pair_correlations(rows),
             pair_correlations(rows, params=['PC1']))

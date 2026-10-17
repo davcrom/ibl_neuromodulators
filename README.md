@@ -1223,20 +1223,13 @@ block of the CCA.
 The DDM block is each state's `B`, `k` and `contra_bias` (`a0`, flipped to
 `1 - a0` for a right fiber so that it pairs with the contra/ipsi `side` slope),
 each centered on the fiber's mean over the states it has. The coefficients are
-not centered.
-
-CCA takes no per-row weights, so a coefficient's standard error enters through
-empirical Bayes shrinkage instead (`analysis.shrink_estimates`). Per window,
-cohort and feature, the coefficients are treated as a random-effects model:
-the between-row variance τ² is estimated by Paule-Mandel
-(`analysis.paule_mandel_tau2`), and each coefficient is pulled toward the
-cohort's precision-weighted mean μ by μ + τ² / (τ² + SE²) · (coefficient − μ).
-A precise fit barely moves; a noisy one moves most of the way to μ.
-Raudenbush SW, Bryk AS (1985). Empirical Bayes meta-analysis. *Journal of
-Educational Statistics* 10:75-98. doi:10.3102/10769986010002075
+not centered, and not shrunk by their standard errors: every test here reads
+only within-fiber variation, and shrinking toward the cohort mean would create
+within-fiber differences in the low-trial states. Noise in the raw
+coefficients weakens a correlation but cannot create one.
 
 Each window and cohort with at least 10 rows gets one canonical variate of
-the shrunk coefficients against the centered parameters (`analysis.fit_cca`),
+the coefficients against the centered parameters (`analysis.fit_cca`),
 signs aligned across cohorts (`analysis.align_cca_signs`). Its p-value comes
 from 1000 permutations (seed 42) that reassign DDM rows among each mouse's own
 states, with the same reassignment on each of a mouse's fibers, while the
@@ -1246,9 +1239,7 @@ shuffles.
 
 The CCA searches over weightings, so with 15 to 42 rows per cohort a large
 canonical correlation arises from noise alone. Each pair of a coefficient and
-a DDM parameter is therefore also tested on its own (`pair_correlations`),
-on the raw coefficients: shrinking toward the cohort mean and then centering
-within fiber would create within-fiber differences in low-trial states.
+a DDM parameter is therefore also tested on its own (`pair_correlations`):
 Spearman ρ within fiber, both centered on the fiber's
 mean, p on n − fibers − 1 degrees of freedom
 (`analysis.repeated_measures_spearman`), with Benjamini-Hochberg q-values
@@ -1262,7 +1253,7 @@ Fitting writes tables and plotting reads only them:
 
 | File | Holds |
 |---|---|
-| `results/ddm-hmm/cca/{window}_states.parquet` | one row per (fiber, state): `subject`, `target_NM`, `hemisphere`, `state`, `n_trials`, each feature's coefficient, `_se` and `_shrunk`, each parameter raw and `_centered`, `neural_score`, `ddm_score` |
+| `results/ddm-hmm/cca/{window}_states.parquet` | one row per (fiber, state): `subject`, `target_NM`, `hemisphere`, `state`, `n_trials`, each feature's coefficient and `_se`, each parameter raw and `_centered`, `neural_score`, `ddm_score` |
 | `results/ddm-hmm/cca/{window}_cohorts.csv` | one row per cohort: `target_NM`, `correlation`, `p_value`, `n_rows`, `var_neural`, `var_ddm`, `w_neural_{feature}`, `w_ddm_{param}` |
 | `results/ddm-hmm/cca/{window}_rho.csv` | one row per (cohort, feature, parameter): `target_NM`, `feature`, `param`, `rho`, `p_value`, `q_value` |
 | `figures/ddm-hmm/cca/{window}.svg` | one column per cohort: neural against DDM canonical score, weights beneath, each titled with its block's variance explained |

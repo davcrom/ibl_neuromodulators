@@ -19,9 +19,7 @@ from iblnm.analysis import (
     get_responses,
     normalize_responses,
     normalized_outcome_difference,
-    paule_mandel_tau2,
     resample_signal,
-    shrink_estimates,
     state_dwell_times,
     switch_indexers,
     transition_traces,
@@ -4377,47 +4375,3 @@ class TestRepeatedMeasuresSpearman:
 
         assert np.isnan(rho)
         assert np.isnan(p)
-
-
-class TestShrinkEstimates:
-
-    def test_no_between_variance_pools_to_weighted_mean(self):
-        # Spread far smaller than the sampling variances: Paule-Mandel τ² = 0.
-        estimates = np.array([1.0, 1.1, 0.9])
-        variances = np.array([1.0, 2.0, 4.0])
-
-        shrunk = shrink_estimates(estimates, variances)
-
-        mean = np.average(estimates, weights=1 / variances)
-        np.testing.assert_allclose(shrunk, np.full(3, mean))
-
-    def test_precise_estimate_keeps_its_value(self):
-        estimates = np.array([0.0, 5.0, -3.0, 2.0])
-        variances = np.array([1e-12, 1.0, 1.0, 1.0])
-
-        shrunk = shrink_estimates(estimates, variances)
-
-        assert shrunk[0] == pytest.approx(0.0, abs=1e-6)
-
-    def test_shrinks_toward_mean_by_precision(self):
-        estimates = np.array([0.0, 1.0, 4.0])
-        variances = np.ones(3)
-
-        shrunk = shrink_estimates(estimates, variances)
-
-        tau2 = paule_mandel_tau2(estimates, variances)
-        mean = estimates.mean()  # equal variances: equal weights
-        assert tau2 > 0
-        np.testing.assert_allclose(
-            shrunk, mean + tau2 / (tau2 + 1) * (estimates - mean))
-        assert np.all(np.abs(shrunk - mean) <= np.abs(estimates - mean))
-        assert np.all(np.sign(shrunk - mean) == np.sign(estimates - mean))
-
-    def test_preserves_order_and_length(self):
-        estimates = [3.0, -2.0, 8.0, 0.5, 1.0]
-        variances = [0.5, 0.5, 0.5, 0.5, 0.5]
-
-        shrunk = shrink_estimates(estimates, variances)
-
-        assert shrunk.shape == (5,)
-        np.testing.assert_array_equal(np.argsort(shrunk), np.argsort(estimates))

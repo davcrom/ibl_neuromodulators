@@ -264,63 +264,29 @@ def test_fiber_state_rows_joins_each_fibers_ddm_block(monkeypatch):
 
 
 # =========================================================================
-# shrink_features
-# =========================================================================
-
-def _feature_rows(rng, n=6):
-    """Feature rows for two windows × two cohorts, `n` rows each."""
-    cells = [(window, target_nm) for window in cca.WINDOWS
-             for target_nm in ('VTA-DA', 'LC-NE')]
-    return pd.DataFrame([
-        {'window': window, 'target_NM': target_nm,
-         **{f: rng.normal() for f in cca.FEATURES},
-         **{f'{f}_se': rng.uniform(0.2, 1.0) for f in cca.FEATURES}}
-        for window, target_nm in cells for _ in range(n)])
-
-
-def test_shrink_features_shrinks_within_window_and_cohort_only():
-    rng = np.random.default_rng(1)
-    rows = _feature_rows(rng)
-    cell = (rows['window'] == 'stimulus') & (rows['target_NM'] == 'VTA-DA')
-    expected = cca.shrink_estimates(rows.loc[cell, 'contrast'],
-                                    rows.loc[cell, 'contrast_se'] ** 2)
-
-    shrunk = cca.shrink_features(rows)
-    np.testing.assert_allclose(shrunk.loc[cell, 'contrast_shrunk'], expected)
-
-    other = rows.copy()
-    other.loc[~cell, cca.FEATURES] *= 10
-    np.testing.assert_allclose(
-        cca.shrink_features(other).loc[cell, 'contrast_shrunk'], expected)
-    assert {f'{f}_shrunk' for f in cca.FEATURES} <= set(shrunk.columns)
-
-
-# =========================================================================
 # cohort_cca
 # =========================================================================
 
 def _cohort_rows(rng, target_nm, n_fibers, tracking):
-    """`n_fibers` one-fiber mice × 3 states of shrunk features and DDM block.
+    """`n_fibers` one-fiber mice × 3 states of coefficients and DDM block.
 
-    With `tracking`, `B_centered` follows the state's `contrast_shrunk` less
-    the fiber's mean; otherwise the DDM block is noise.
+    With `tracking`, `B_centered` follows the state's `contrast` less the
+    fiber's mean; otherwise the DDM block is noise.
     """
     rows = pd.DataFrame([
         {'window': 'stimulus', 'target_NM': target_nm,
          'subject': f'{target_nm}-{fiber}', 'hemisphere': 'l', 'state': state,
-         **{f'{f}_shrunk': rng.normal() + fiber for f in cca.FEATURES}}
+         **{f: rng.normal() + fiber for f in cca.FEATURES}}
         for fiber in range(n_fibers) for state in range(3)])
     noise = {p: rng.normal(0, 1, len(rows)) for p in cca.PARAMS}
     if tracking:
-        within = rows['contrast_shrunk'] - rows.groupby('subject')[
-            'contrast_shrunk'].transform('mean')
+        within = rows['contrast'] - rows.groupby('subject')[
+            'contrast'].transform('mean')
         noise['B'] = within + rng.normal(0, 0.1, len(rows))
     for p in cca.PARAMS:
         rows[p] = noise[p] + rows['subject'].factorize()[0]
         rows[f'{p}_centered'] = noise[p] - pd.Series(noise[p]).groupby(
             rows['subject']).transform('mean')
-    for f in cca.FEATURES:
-        rows[f] = rows[f'{f}_shrunk']
     return rows
 
 
@@ -362,7 +328,7 @@ def test_cohort_cca_reports_each_blocks_variance_explained(monkeypatch):
                         for c in columns])
 
     assert cohorts.loc[0, 'var_neural'] == pytest.approx(mean_squared_loading(
-        [f'{f}_shrunk' for f in cca.FEATURES], 'neural_score'))
+        cca.FEATURES, 'neural_score'))
     assert cohorts.loc[0, 'var_ddm'] == pytest.approx(mean_squared_loading(
         [f'{p}_centered' for p in cca.PARAMS], 'ddm_score'))
 
@@ -438,7 +404,7 @@ def test_write_tables_round_trips_each_windows_tables(tmp_path):
         'window': ['baseline', 'stimulus', 'stimulus', 'feedback'],
         'subject': ['m1'] * 4, 'target_NM': ['VTA-DA'] * 4,
         'hemisphere': ['l', 'l', '', 'l'], 'state': [0, 0, 1, 0],
-        'contrast_shrunk': [0.0, 0.1, 0.2, 0.3],
+        'contrast': [0.0, 0.1, 0.2, 0.3],
         'neural_score': [0.5, 1.0, np.nan, 2.0]})
     cohorts = pd.DataFrame({
         'window': list(cca.WINDOWS), 'target_NM': ['VTA-DA'] * 3,
