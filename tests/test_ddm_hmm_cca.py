@@ -178,6 +178,30 @@ def test_fit_fiber_states_feedback_contrast_slopes_by_outcome():
     assert fits.loc[1, 'contrast_error'] == pytest.approx(-0.2, abs=0.1)
 
 
+def test_fit_fiber_states_feedback_reward_compares_states_at_one_contrast():
+    """Two states with the same feedback response keep the same `reward`,
+    though one errs only at low contrast and the other at every contrast.
+
+    The per-outcome slopes are centered over the fiber, so every state's
+    `reward` is the correct − error difference at the same pair of contrasts.
+    """
+    frame = _feedback_fiber({0: 0.5, 1: 0.5}, {0: -1.0, 1: -1.0})
+    rng = np.random.default_rng(4)
+    rows = frame['state'] == 0
+    low = frame['contrast'] <= 6.25
+    frame.loc[rows, 'feedbackType'] = np.where(
+        low[rows], rng.choice([-1, 1], rows.sum()), 1)
+    coded = cca.PhotometrySession.code_predictors(frame)
+    correct = frame['feedbackType'] == 1
+    frame['feedback'] = (correct + np.where(correct, 0.5, -1.0)
+                         * coded['contrast'] + rng.normal(0, 0.1, len(frame)))
+
+    fits = cca.fit_fiber_states(frame, 'feedback').set_index('state')
+
+    assert fits.loc[0, 'reward'] == pytest.approx(fits.loc[1, 'reward'],
+                                                  abs=0.1)
+
+
 def test_fit_fiber_states_keeps_a_state_whose_errors_share_one_contrast():
     """An engaged state errs only at the hardest contrast: its error slope is
     undefined (NaN), and the rest of its fit stands."""

@@ -65,9 +65,10 @@ COVARIATES = ' + choice_side + log_response_time + trial_number'
 #   (side:choice_side, correct when the choice matches the side) is held
 #   fixed, since the states are fitted on it and it rises with contrast.
 # - feedback: the outcome, and the prediction error's scaling with contrast,
-#   one slope per outcome (contrast centered within each state and outcome,
-#   so a state whose errors share one contrast holds an all-zero
-#   contrast_error and keeps the rest of its fit).
+#   one slope per outcome (contrast centered over the fiber's trials of
+#   that outcome, so every state's outcome term sits at the same contrasts;
+#   a state whose errors share one contrast drops contrast_error and keeps
+#   the rest of its fit).
 MODELS = {
     'baseline': ('{response} ~ previous_outcome + log_iti' + COVARIATES,
                  ['Intercept']),
@@ -78,6 +79,9 @@ MODELS = {
                  ' + side' + COVARIATES,
                  ['Intercept', 'reward', 'contrast_correct', 'contrast_error']),
 }
+# The feedback model's per-outcome contrast slopes -> the feedbackType each
+# holds contrast on.
+OUTCOME_SLOPES = {'contrast_correct': 1, 'contrast_error': -1}
 # Trials a (fiber, state) needs to be fitted, and trials of each outcome.
 MIN_TRIALS = MIN_TRIALS_PERSESSION
 # What one fiber is: its trials are pooled across sessions under these keys.
@@ -154,12 +158,12 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
 
     The predictors are coded once over the fiber's trials, before the split by
     state, so centered contrast, ``log_response_time``, ``log_iti`` and
-    ``trial_number`` (the within-session ``trial`` index) mean the same in
-    every state; the per-outcome contrast slopes alone are centered within
-    the state (``_outcome_contrast_slopes``). A state is fitted only with at
-    least ``MIN_TRIALS`` trials and ``MIN_OUTCOME_TRIALS`` of each outcome; a
-    term whose column is all zero in the state is left out; a state that
-    falls short, or whose design ``fit_ols`` still rejects, has no row.
+    ``trial_number`` (the within-session ``trial`` index) and the per-outcome
+    contrast slopes (``_outcome_contrast_slopes``) mean the same in every
+    state. A state is fitted only with at least ``MIN_TRIALS`` trials and
+    ``MIN_OUTCOME_TRIALS`` of each outcome; a per-outcome slope whose outcome
+    holds one contrast in the state is left out; a state that falls short, or
+    whose design ``fit_ols`` still rejects, has no row.
 
     Parameters
     ----------
@@ -175,22 +179,22 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
         One row per fitted state: ``window``, ``state``, ``n_trials``, and per
         feature of the window's ``MODELS`` entry its coefficient
         (``{feature}``) and standard error (``{feature}_se``), NaN for a term
-        left out as empty. Empty if no state is fitted.
+        left out as undefined. Empty if no state is fitted.
     """
     formula, features = MODELS[window]
     measured = frame[frame[window].notna()].assign(response=lambda df: df[window])
     coded = PhotometrySession.code_predictors(measured).assign(
         trial_number=lambda df: df['trial'] - df['trial'].mean(),
         previous_outcome=lambda df: df['previous_outcome'] / 2,
-        log_iti=lambda df: np.log10(df['iti']) - np.log10(df['iti']).mean())
+        log_iti=lambda df: np.log10(df['iti']) - np.log10(df['iti']).mean()
+    ).pipe(_outcome_contrast_slopes)
     rows = []
     for state, trials in coded.groupby('state'):
         outcomes = trials['feedbackType'].value_counts()
         if (len(trials) < MIN_TRIALS
                 or min(outcomes.get(1, 0), outcomes.get(-1, 0)) < MIN_OUTCOME_TRIALS):
             continue
-        trials = _outcome_contrast_slopes(trials)
-        fit = fit_ols(_drop_empty_terms(formula, trials).format(
+        fit = fit_ols(_drop_undefined_slopes(formula, trials).format(
             response='response'), trials)
         if fit is None:
             continue
@@ -204,26 +208,28 @@ def _outcome_contrast_slopes(trials: pd.DataFrame) -> pd.DataFrame:
     """Add ``contrast_correct`` and ``contrast_error``: coded contrast on that
     outcome's trials, centered over them, 0 on the other outcome's.
 
-    Centering within the outcome keeps each slope out of the outcome term,
-    which is then the correct − error difference at each outcome's own mean
-    contrast, with no extrapolation."""
+    Called on the whole fiber, so the outcome term is the correct − error
+    difference at the same pair of contrasts in every state."""
     slopes = {}
-    for name, value in (('contrast_correct', 1), ('contrast_error', -1)):
+    for name, value in OUTCOME_SLOPES.items():
         on = trials['feedbackType'] == value
         slopes[name] = np.where(on, trials['contrast']
                                 - trials.loc[on, 'contrast'].mean(), 0.0)
     return trials.assign(**slopes)
 
 
-def _drop_empty_terms(formula: str, trials: pd.DataFrame) -> str:
-    """``formula`` less every term whose column is all zero in ``trials``.
+def _drop_undefined_slopes(formula: str, trials: pd.DataFrame) -> str:
+    """``formula`` less every per-outcome contrast slope whose outcome holds
+    one contrast in ``trials``.
 
-    A state whose errors share one contrast holds an all-zero
-    ``contrast_error``: its slope is undefined, not zero, so the term is left
-    out and the feature comes back NaN while the other terms stand."""
+    An engaged state may err at one contrast only: its error slope is
+    undefined, not zero, so the term is left out and the feature comes back
+    NaN while the other terms stand."""
     response, terms = formula.split(' ~ ')
     kept = [term for term in terms.split(' + ')
-            if term not in trials or trials[term].abs().gt(1e-12).any()]
+            if term not in OUTCOME_SLOPES
+            or trials.loc[trials['feedbackType'] == OUTCOME_SLOPES[term],
+                          'contrast'].nunique() > 1]
     return f"{response} ~ {' + '.join(kept)}"
 
 
