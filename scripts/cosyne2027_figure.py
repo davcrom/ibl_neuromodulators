@@ -387,7 +387,7 @@ def layout() -> tuple[plt.Figure, dict]:
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
     strip, ddm = top.subfigures(1, 2, width_ratios=[3.8, 3.6], wspace=0.03)
-    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.0, 2.0, 2.0])
+    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.0, 1.63, 2.37])
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
     ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
