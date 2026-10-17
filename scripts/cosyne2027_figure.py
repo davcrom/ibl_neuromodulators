@@ -43,7 +43,7 @@ from scripts.ddm_hmm_overview import (
     behavioral_frame, engagement_ranks, load_session_states,
 )
 from scripts.ddm_hmm_cca import (
-    CONTRAST_PANEL_TARGETS, CONTRAST_WINDOWS, PANEL_FEATURES,
+    CONTRAST_PANEL_TARGETS, CONTRAST_WINDOWS, FIBER_KEYS, PANEL_FEATURES,
     RESULTS_DIR as CCA_DIR, WINDOWS, draw_contrast_coding,
 )
 from scripts.responses import (
@@ -193,6 +193,20 @@ def label_session_half(trials: pd.DataFrame) -> pd.DataFrame:
     session's middle trial is late."""
     early = trials.groupby('eid')['trial'].rank(pct=True) <= 0.5
     return trials.assign(half=np.where(early, *SESSION_HALVES))
+
+
+def paired_fibers(trials: pd.DataFrame) -> pd.DataFrame:
+    """``trials`` plus ``fiber``, kept where the fiber has both engagement
+    labels in that session half.
+
+    A fiber is one ``FIBER_KEYS`` combination, the unit of panel F. A fiber
+    with one state in a half would add to one trace only, and its
+    within-fiber deviation would be zero, narrowing the band.
+    """
+    trials = trials.assign(fiber=trials.groupby(FIBER_KEYS).ngroup())
+    n_states = trials.groupby(['fiber', 'half'])['engagement'].transform(
+        'nunique')
+    return trials[n_states == 2]  # engaged and disengaged
 
 
 class Placement(NamedTuple):
@@ -725,22 +739,23 @@ def analysis_group(one) -> PhotometrySessionGroup:
 def state_traces(group: PhotometrySessionGroup,
                  ranks: pd.DataFrame) -> pd.DataFrame:
     """Stimulus-locked traces of ``TRACE_TARGETS`` in each mouse's most and
-    least engaged state, in each half of the session, mean ± within-mouse
-    s.e.m. over mice.
+    least engaged state, in each half of the session, mean ± within-fiber
+    s.e.m. over fibers, panel F's unit.
 
     Narrows ``group`` to the trace targets. The trials are those the stimulus
     model fitted (its stored magnitude table), each given its DDM state and
-    its session half (:func:`label_session_half`); traces are masked past
+    its session half (:func:`label_session_half`), kept where its fiber holds
+    both states in that half (:func:`paired_fibers`); traces are masked past
     feedback and not baseline-subtracted (:func:`masked_recordings`),
-    averaged within mouse × half × state, then over mice, the SEM with each
-    mouse's mean over the two states in that half removed
-    (``subject_within``).
+    averaged within fiber × half × state over the fiber's sessions, then over
+    fibers, the SEM with each fiber's mean over the two states in that half
+    removed (``fiber_within``).
 
     Returns
     -------
     pandas.DataFrame
         ``target_NM``, ``event``, ``half``, ``engagement``, ``time``,
-        ``mean``, ``sem``, ``n`` (mice).
+        ``mean``, ``sem``, ``n`` (fibers).
     """
     group.filter_sessions(session_types=('biased', 'ephys'),
                           targetnms=list(TRACE_TARGETS))
@@ -753,14 +768,14 @@ def state_traces(group: PhotometrySessionGroup,
     magnitudes = read_result_frames(
         group, {'magnitudes': result_paths(RESPONSES_DIR / 'stimulus')['magnitudes']}
     )['magnitudes']
-    trials = label_engagement(
+    trials = paired_fibers(label_engagement(
         magnitudes.merge(states[['eid', 'trial', 'state', 'half']],
                          on=['eid', 'trial']),
-        ranks)
+        ranks))
     masking = RESPONSES['stimulus']['masking_events']
     return condition_traces(
         masked_recordings(_cohort_recordings(group, group.recordings), masking),
-        trials, masking, mode='subject_within', correct=False,
+        trials, masking, mode='fiber_within', correct=False,
         group_cols=['target_NM', 'event', 'half', 'engagement', 'time'],
         center_across=['engagement'])
 

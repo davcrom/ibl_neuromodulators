@@ -157,6 +157,22 @@ def test_label_engagement_keeps_extreme_states_only():
         {'trial': 3, 'engagement': 'engaged'}]
 
 
+def test_paired_fibers_keeps_halves_holding_both_states_per_fiber():
+    """M1's right fiber has both states early and only one late; its left
+    fiber, same mouse and target, has one state early. Only M1-right's early
+    trials survive, tagged with a fiber of their own."""
+    trials = pd.DataFrame({
+        'subject': 'M1', 'target_NM': 'VTA-DA',
+        'hemisphere': ['r', 'r', 'r', 'l', 'l'],
+        'half': ['early', 'early', 'late', 'early', 'early'],
+        'engagement': ['engaged', 'disengaged', 'engaged',
+                       'engaged', 'engaged'],
+        'trial': [0, 1, 2, 3, 4]})
+    kept = fig1.paired_fibers(trials)
+    assert kept['trial'].tolist() == [0, 1]
+    assert kept['fiber'].nunique() == 1
+
+
 # =========================================================================
 # align_tops
 # =========================================================================
