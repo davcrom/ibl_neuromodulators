@@ -61,7 +61,9 @@ COVARIATES = ' + choice_side + log_response_time + trial_number'
 # - baseline: nothing of the coming trial; the previous outcome (disengaged
 #   states err more) and the inter-trial interval (log_iti, which grows as a
 #   restless mouse restarts its quiescence).
-# - stimulus: contrast and side; the outcome is not yet known.
+# - stimulus: contrast and side; the outcome is not yet known, but accuracy
+#   (side:choice_side, correct when the choice matches the side) is held
+#   fixed, since the states are fitted on it and it rises with contrast.
 # - feedback: the outcome, and the prediction error's scaling with contrast,
 #   one slope per outcome (contrast centered within each state and outcome,
 #   so a state whose errors share one contrast holds an all-zero
@@ -69,7 +71,8 @@ COVARIATES = ' + choice_side + log_response_time + trial_number'
 MODELS = {
     'baseline': ('{response} ~ previous_outcome + log_iti' + COVARIATES,
                  ['Intercept']),
-    'stimulus': ('{response} ~ contrast + side + log_iti' + COVARIATES,
+    'stimulus': ('{response} ~ contrast + side + side:choice_side + log_iti'
+                 + COVARIATES,
                  ['Intercept', 'contrast', 'side']),
     'feedback': ('{response} ~ reward + contrast_correct + contrast_error'
                  ' + side' + COVARIATES,

@@ -246,6 +246,28 @@ def test_fit_fiber_states_compares_state_levels_at_the_same_trial_number():
     assert fits.loc[1, 'Intercept'] == pytest.approx(0.0, abs=0.1)
 
 
+def test_fit_fiber_states_stimulus_contrast_slope_holds_accuracy_fixed():
+    """A response that differs only between correct and error trials leaves
+    no contrast slope, though accuracy rises with contrast.
+
+    Correct means the choice matched the stimulus side, so accuracy is the
+    `side:choice_side` interaction of the stimulus model.
+    """
+    rng = np.random.default_rng(3)
+    frame = _state_trials(rng, 0, 600, 0, 0.0)
+    p_correct = np.where(frame['contrast'] >= 25.0, 0.95, 0.55)
+    correct = rng.random(len(frame)) < p_correct
+    other = {'contra': 'ipsi', 'ipsi': 'contra'}
+    frame['choice_side'] = np.where(correct, frame['side'],
+                                    frame['side'].map(other))
+    frame['feedbackType'] = np.where(correct, 1, -1)
+    frame['stimulus'] = correct + rng.normal(0, 0.1, len(frame))
+
+    fits = cca.fit_fiber_states(frame, 'stimulus').set_index('state')
+
+    assert fits.loc[0, 'contrast'] == pytest.approx(0.0, abs=0.03)
+
+
 def test_fit_fiber_states_drops_trials_with_no_response_in_the_window():
     """A trial NaN in the window's column is not counted or fitted."""
     frame = _fiber({0: 1.0})
