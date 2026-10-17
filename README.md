@@ -1215,9 +1215,11 @@ held fixed: `side:choice_side` is the trial being correct, the states are
 fitted on it, and it rises with contrast, so without it a state's contrast
 slope would carry its share of correct trials. At feedback the prediction
 error scales with contrast with a different sign on each outcome, so each
-outcome gets its own contrast slope, centered over the fiber's trials of that
-outcome: `reward` is then the correct − error difference at the same pair of
-contrasts in every state. An engaged state can err at one contrast only; its
+outcome gets its own contrast slope, both on the contrast centered over the
+fiber: `reward` is then the correct − error difference at the fiber's mean
+contrast in every state. Centering each slope on its own outcome's mean would
+compare correct trials at high contrast with errors at low contrast, and
+`reward` would carry the state's contrast slopes. An engaged state can err at one contrast only; its
 error slope is then undefined, the term is left out of that state's formula,
 its value is NaN, and the rest of its fit stands.
 

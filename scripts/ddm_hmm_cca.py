@@ -68,8 +68,8 @@ COVARIATES = (' + choice_side + log_response_time + trial_number'
 #   (side:choice_side, correct when the choice matches the side) is held
 #   fixed, since the states are fitted on it and it rises with contrast.
 # - feedback: the outcome, and the prediction error's scaling with contrast,
-#   one slope per outcome (contrast centered over the fiber's trials of
-#   that outcome, so every state's outcome term sits at the same contrasts;
+#   one slope per outcome (both on contrast centered over the fiber, so
+#   every state's outcome term is correct − error at the fiber's mean contrast;
 #   a state whose errors share one contrast drops contrast_error and keeps
 #   the rest of its fit).
 MODELS = {
@@ -208,17 +208,16 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
 
 
 def _outcome_contrast_slopes(trials: pd.DataFrame) -> pd.DataFrame:
-    """Add ``contrast_correct`` and ``contrast_error``: coded contrast on that
-    outcome's trials, centered over them, 0 on the other outcome's.
+    """Add ``contrast_correct`` and ``contrast_error``: the coded contrast,
+    centered over the whole fiber, on that outcome's trials, 0 on the other's.
 
-    Called on the whole fiber, so the outcome term is the correct − error
-    difference at the same pair of contrasts in every state."""
-    slopes = {}
-    for name, value in OUTCOME_SLOPES.items():
-        on = trials['feedbackType'] == value
-        slopes[name] = np.where(on, trials['contrast']
-                                - trials.loc[on, 'contrast'].mean(), 0.0)
-    return trials.assign(**slopes)
+    Both slopes share the fiber's mean contrast as their zero, so the outcome
+    term is the correct − error difference at that one contrast in every
+    state. Centering each on its own outcome's mean would compare correct
+    trials at high contrast with errors at low contrast."""
+    return trials.assign(**{
+        name: trials['contrast'].where(trials['feedbackType'] == value, 0.0)
+        for name, value in OUTCOME_SLOPES.items()})
 
 
 def _drop_undefined_slopes(formula: str, trials: pd.DataFrame) -> str:
