@@ -319,6 +319,8 @@ def _cohort_rows(rng, target_nm, n_fibers, tracking):
         rows[p] = noise[p] + rows['subject'].factorize()[0]
         rows[f'{p}_centered'] = noise[p] - pd.Series(noise[p]).groupby(
             rows['subject']).transform('mean')
+    for f in cca.FEATURES:
+        rows[f] = rows[f'{f}_shrunk']
     return rows
 
 

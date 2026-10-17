@@ -1245,9 +1245,11 @@ the DDM block only within-mouse variation, so that is the variation the null
 shuffles.
 
 The CCA searches over weightings, so with 15 to 42 rows per cohort a large
-canonical correlation arises from noise alone. Each pair of a shrunk
-coefficient and a DDM parameter is therefore also tested on its own
-(`pair_correlations`): Spearman ρ within fiber, both centered on the fiber's
+canonical correlation arises from noise alone. Each pair of a coefficient and
+a DDM parameter is therefore also tested on its own (`pair_correlations`),
+on the raw coefficients: shrinking toward the cohort mean and then centering
+within fiber would create within-fiber differences in low-trial states.
+Spearman ρ within fiber, both centered on the fiber's
 mean, p on n − fibers − 1 degrees of freedom
 (`analysis.repeated_measures_spearman`), with Benjamini-Hochberg q-values
 within each (window, cohort), 12 tests per family. Conclusions are drawn

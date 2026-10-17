@@ -302,9 +302,11 @@ def pair_correlations(rows: pd.DataFrame,
                       params: list[str] = PARAMS) -> pd.DataFrame:
     """Within-fiber Spearman ρ of every (neural feature, parameter) pair.
 
-    Per window and cohort, each shrunk coefficient against each parameter
+    Per window and cohort, each raw coefficient against each parameter
     through ``repeated_measures_spearman`` grouped by fiber: both centered
-    within fiber, p on n − fibers − 1 degrees of freedom. q is
+    within fiber, p on n − fibers − 1 degrees of freedom. Not the shrunk
+    coefficient: shrinking toward the cohort mean and then centering within
+    fiber would create within-fiber differences in low-trial states. q is
     Benjamini–Hochberg within each (window, cohort), the family conclusions
     are drawn from; cohorts are never compared. Every cohort is tested,
     whatever its size.
@@ -312,8 +314,8 @@ def pair_correlations(rows: pd.DataFrame,
     Parameters
     ----------
     rows : pandas.DataFrame
-        (fiber, state) rows carrying ``window``, ``FIBER_KEYS``,
-        ``{feature}_shrunk`` and one column per ``params`` entry.
+        (fiber, state) rows carrying ``window``, ``FIBER_KEYS``, one column
+        per ``FEATURES`` coefficient and one per ``params`` entry.
     params : list of str
         The per-state parameters tested: the DDM parameters, or the
         behavioral ``PC1``.
@@ -329,7 +331,7 @@ def pair_correlations(rows: pd.DataFrame,
     pairs = pd.DataFrame([
         dict(zip(['window', 'target_NM', 'feature', 'param', 'rho', 'p_value'],
                  [window, target_nm, feature, param, *repeated_measures_spearman(
-                     cohort[f'{feature}_shrunk'], cohort[param],
+                     cohort[feature], cohort[param],
                      fibers[cohort.index])]))
         for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
         for feature in FEATURES for param in params])
