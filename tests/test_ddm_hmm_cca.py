@@ -501,17 +501,32 @@ def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
                       _cohort_rows(rng, 'LC-NE', 12, tracking=False)],
                      ignore_index=True)
 
-    pairs = cca.pair_correlations(rows)
+    pairs = cca.pair_correlations(rows, n_permutations=200)
 
     assert len(pairs) == 2 * len(STIMULUS_FEATURES) * len(cca.PARAMS)
     tracking = pairs.set_index(['target_NM', 'feature', 'param']).loc[
         ('VTA-DA', 'contrast', 'B')]
     assert tracking['rho'] > 0.9
-    assert tracking['p_value'] < 1e-6
+    assert tracking['p_value'] == pytest.approx(2 / 201)
     for _, cohort in pairs.groupby('target_NM'):
         np.testing.assert_allclose(
             cohort['q_value'],
             multipletests(cohort['p_value'], method='fdr_bh')[1])
+
+
+def test_pair_correlations_counts_mice_not_fibers():
+    """A second fiber per mouse carrying the same values adds no evidence:
+    every p-value matches the one-fiber cohort's, since a mouse's fibers share
+    its states' parameters."""
+    rng = np.random.default_rng(2)
+    rows = _cohort_rows(rng, 'VTA-DA', 6, tracking=True)
+    doubled = pd.concat([rows, rows.assign(hemisphere='r')], ignore_index=True)
+
+    single = cca.pair_correlations(rows, n_permutations=200)
+    both = cca.pair_correlations(doubled, n_permutations=200)
+
+    np.testing.assert_allclose(both['rho'], single['rho'])
+    np.testing.assert_allclose(both['p_value'], single['p_value'])
 
 
 def test_pair_correlations_takes_the_parameters_to_test():
@@ -521,7 +536,7 @@ def test_pair_correlations_takes_the_parameters_to_test():
     rows = _cohort_rows(rng, 'VTA-DA', 12, tracking=True)
     rows['PC1'] = rows['B_centered']
 
-    pairs = cca.pair_correlations(rows, params=['PC1'])
+    pairs = cca.pair_correlations(rows, params=['PC1'], n_permutations=200)
 
     assert list(pairs['param'].unique()) == ['PC1']
     assert list(pairs['feature']) == STIMULUS_FEATURES

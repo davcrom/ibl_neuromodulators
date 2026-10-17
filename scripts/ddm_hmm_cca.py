@@ -27,7 +27,8 @@ from matplotlib.lines import Line2D
 
 from iblnm.analysis import (
     CCAResult, _event_diff, add_fdr_qvalues, align_cca_signs, fit_cca,
-    fit_ols, repeated_measures_spearman, within_group_permutation,
+    fit_ols, permutation_pvalue, repeated_measures_spearman,
+    within_group_permutation,
 )
 from iblnm.config import (
     BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR,
@@ -365,13 +366,15 @@ def cohort_cca(rows: pd.DataFrame,
     return scored, pd.DataFrame(summaries)
 
 
-def pair_correlations(rows: pd.DataFrame,
-                      params: list[str] = PARAMS) -> pd.DataFrame:
+def pair_correlations(rows: pd.DataFrame, params: list[str] = PARAMS,
+                      n_permutations: int = N_PERMUTATIONS,
+                      seed: int = SEED) -> pd.DataFrame:
     """Within-fiber Spearman ρ of every (neural feature, parameter) pair.
 
     Per window and cohort, each coefficient against each parameter
     through ``repeated_measures_spearman`` grouped by fiber: both centered
-    within fiber, p on n − fibers − 1 degrees of freedom. q is
+    within fiber, p from ``n_permutations`` reassignments of the parameter
+    among each mouse's states (``_permuted_rho``). q is
     Benjamini–Hochberg within each (window, cohort), the family conclusions
     are drawn from; cohorts are never compared. Every cohort is tested,
     whatever its size.
@@ -384,6 +387,10 @@ def pair_correlations(rows: pd.DataFrame,
     params : list of str
         The per-state parameters tested: the DDM parameters, or the
         behavioral ``PC1``.
+    n_permutations : int
+        Draws in each pair's null.
+    seed : int
+        Seed of each pair's draws.
 
     Returns
     -------
@@ -392,15 +399,39 @@ def pair_correlations(rows: pd.DataFrame,
         ``target_NM``, ``feature``, ``param``, ``rho``, ``p_value``,
         ``q_value``.
     """
-    fibers = _fiber_ids(rows)
     pairs = pd.DataFrame([
         dict(zip(['window', 'target_NM', 'feature', 'param', 'rho', 'p_value'],
-                 [window, target_nm, feature, param, *repeated_measures_spearman(
-                     cohort[feature], cohort[param],
-                     fibers[cohort.index])]))
+                 [window, target_nm, feature, param, *_permuted_rho(
+                     cohort.reset_index(drop=True), feature, param,
+                     n_permutations, seed)]))
         for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
         for feature in MODELS[window][1] for param in params])
     return add_fdr_qvalues(pairs, group_cols=['window', 'target_NM'])
+
+
+def _permuted_rho(cohort: pd.DataFrame, feature: str, param: str,
+                  n_permutations: int, seed: int) -> tuple[float, float]:
+    """Within-fiber Spearman ρ of ``feature`` against ``param``, with a
+    two-sided p from reassigning ``param`` among each mouse's states.
+
+    A mouse's fibers share its states' parameters, so they take one
+    reassignment together (``within_group_permutation``) and the null counts
+    mice, not fibers. Each pair draws from its own generator seeded
+    ``seed``. Both NaN when ρ is undefined.
+    """
+    fibers = _fiber_ids(cohort).to_numpy()
+    rho = repeated_measures_spearman(cohort[feature], cohort[param], fibers)[0]
+    if np.isnan(rho):
+        return np.nan, np.nan
+    rng = np.random.default_rng(seed)
+    subjects, states = cohort['subject'].to_numpy(), cohort['state'].to_numpy()
+    values = cohort[param].to_numpy()
+    null = [repeated_measures_spearman(
+                cohort[feature],
+                values[within_group_permutation(fibers, subjects, states, rng)],
+                fibers)[0]
+            for _ in range(n_permutations)]
+    return rho, permutation_pvalue(rho, null)
 
 
 def behavioral_pc1(fits: list[dict]) -> pd.DataFrame:
