@@ -53,9 +53,11 @@ K = DDM_HMM_K
 # the pre-stimulus level, is the feature that carries information.
 WINDOWS = ('baseline', 'stimulus', 'feedback')
 # Covariates of every window: the states are fitted on choices and their
-# timing, and disengaged states sit late in sessions, where satiety and signal
-# drift also act.
-COVARIATES = ' + choice_side + log_response_time + trial_number'
+# timing, disengaged states sit late in sessions, where satiety and signal
+# drift also act, and a state's share of trials varies by session. The session
+# term is sum-coded, so the intercept stays the mean over sessions.
+COVARIATES = (' + choice_side + log_response_time + trial_number'
+              ' + C(eid, Sum)')
 # Window -> (formula, the terms tested as neural features). Each window holds
 # only what can drive activity there:
 # - baseline: nothing of the coming trial; the previous outcome (disengaged

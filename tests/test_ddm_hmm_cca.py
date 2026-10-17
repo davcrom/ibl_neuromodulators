@@ -97,6 +97,7 @@ def _state_trials(rng, state, n, n_errors, log_rt_mean):
         'response_time': 10 ** rng.normal(log_rt_mean, 0.2, n),
         'previous_outcome': rng.choice([-1, 1], n),
         'iti': rng.uniform(2, 8, n),
+        'eid': rng.choice(['session_a', 'session_b'], n),
     })
 
 
@@ -290,6 +291,29 @@ def test_fit_fiber_states_stimulus_contrast_slope_holds_accuracy_fixed():
     fits = cca.fit_fiber_states(frame, 'stimulus').set_index('state')
 
     assert fits.loc[0, 'contrast'] == pytest.approx(0.0, abs=0.03)
+
+
+@pytest.mark.parametrize('window', cca.WINDOWS)
+def test_fit_fiber_states_compares_state_levels_within_session(window):
+    """States filling different sessions keep the same level.
+
+    The response is flat in both states but offset by session, +1 in one and
+    −1 in the other; state 0 sits mostly in the first session, state 1 mostly
+    in the second. Without a session term each intercept would carry its
+    sessions' offset.
+    """
+    rng = np.random.default_rng(5)
+    frame = pd.concat([
+        _state_trials(rng, state, 300, 60, 0.0).assign(
+            eid=rng.choice(['session_a', 'session_b'], 300, p=p))
+        for state, p in ((0, [0.9, 0.1]), (1, [0.1, 0.9]))], ignore_index=True)
+    frame[window] = (np.where(frame['eid'] == 'session_a', 1.0, -1.0)
+                     + rng.normal(0, 0.1, len(frame)))
+
+    fits = cca.fit_fiber_states(frame, window).set_index('state')
+
+    assert fits.loc[0, 'Intercept'] == pytest.approx(0.0, abs=0.05)
+    assert fits.loc[1, 'Intercept'] == pytest.approx(0.0, abs=0.05)
 
 
 def test_fit_fiber_states_drops_trials_with_no_response_in_the_window():
