@@ -28,6 +28,7 @@ from scipy.stats import gaussian_kde
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
 
 from iblnm.config import (
     ANALYSIS_CONTRASTS, DDM_HMM_K, NM_CMAPS, PROJECT_ROOT, RESPONSES,
@@ -385,7 +386,7 @@ def layout() -> tuple[plt.Figure, dict]:
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
     strip, ddm = top.subfigures(1, 2, width_ratios=[3.8, 3.6], wspace=0.03)
-    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.1, 1.6, 2.3])
+    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.0, 1.5, 2.5])
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
     ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
@@ -846,6 +847,9 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         label_size=LABEL_SIZE, marker_size=CONTRAST_MARKER_SIZE)
     for ax, target_nm in zip(panels['I'][0], CONTRAST_PANEL_TARGETS):
         ax.title.set_text(DISPLAY_NAMES.get(target_nm, target_nm))
+        # Tight y ticks: three panels share the column.
+        ax.tick_params(axis='y', pad=1)
+        ax.yaxis.set_major_locator(MaxNLocator(3))
     edge_letters(fig, [('E', panels['F'][0, 0], panels['D']),
                        ('F', panels['G'][0, 0]), ('G', panels['H'][0, 0]),
                        ('H', panels['I'][0, 0])])

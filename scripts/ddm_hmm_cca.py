@@ -107,10 +107,11 @@ PANEL_FEATURES = {
 }
 # The contrast-coding panels: each window's contrast coefficient against PC1,
 # one panel per cohort, one line per fiber and window: window -> (feature,
-# line color, marker). At feedback, the correct-trial slope.
+# line color, marker, alpha). At feedback, the correct-trial slope, faded
+# behind the stimulus.
 CONTRAST_PANEL_TARGETS = ['VTA-DA', 'SNc-DA', 'NBM-ACh']
-CONTRAST_WINDOWS = {'stimulus': ('contrast', 'black', 'o'),
-                    'feedback': ('contrast_correct', 'gray', 'v')}
+CONTRAST_WINDOWS = {'stimulus': ('contrast', 'black', 'o', 1.0),
+                    'feedback': ('contrast_correct', 'gray', 'v', 0.5)}
 RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
 FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 
@@ -502,20 +503,21 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
             on=['subject', 'state'], how='left')['rank'].set_axis(
                 states.index).map(lambda r: STATE_RANK_COLORS[r - 1]))
     for ax, target_nm in zip(axes, CONTRAST_PANEL_TARGETS):
-        for window, (feature, color, marker) in CONTRAST_WINDOWS.items():
+        for window, (feature, color, marker, alpha) in CONTRAST_WINDOWS.items():
             cell = cells[(cells['target_NM'] == target_nm)
                          & (cells['window'] == window)]
             cell = cell.assign(value=cell[feature])
             draw_state_encoding_panel(
                 ax, cell, 'PC1', color, dict.fromkeys(cell['recording'], marker),
-                cell['point_color'], marker_size)
+                cell['point_color'], marker_size, alpha)
         ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
     axes[0].set_ylabel('Contrast coefficient')
     axes[0].figure.supxlabel('PC1: disengagement', fontsize=label_size)
     axes[0].figure.legend(handles=[
-        Line2D([], [], color=color, marker=marker, markersize=3, label=window)
-        for window, (_, color, marker) in CONTRAST_WINDOWS.items()],
+        Line2D([], [], color=color, marker=marker, markersize=3, alpha=alpha,
+               label=window)
+        for window, (_, color, marker, alpha) in CONTRAST_WINDOWS.items()],
         frameon=False, loc='outside upper right', ncols=2, handlelength=1,
         columnspacing=1)
 

@@ -637,7 +637,7 @@ def test_draw_contrast_coding_one_axes_per_target_lines_by_window():
     from matplotlib.colors import to_rgb
     from iblnm.config import STATE_RANK_COLORS
     pc1 = {1: 0.5, 2: -1.0, 3: 2.0}
-    features = {window: feature for window, (feature, _, _)
+    features = {window: spec[0] for window, spec
                 in cca.CONTRAST_WINDOWS.items()}
     states = pd.DataFrame([
         {'window': window, 'target_NM': target_nm, 'subject': f'M{c}',
@@ -656,12 +656,34 @@ def test_draw_contrast_coding_one_axes_per_target_lines_by_window():
         lines = {line.get_color(): line.get_ydata().tolist()
                  for line in ax.lines if line.get_color() != 'gray'
                  or line.get_linestyle() == '-'}
-        for window, (_, color, _) in cca.CONTRAST_WINDOWS.items():
+        for window, (_, color, _, _) in cca.CONTRAST_WINDOWS.items():
             sign = 1 if window == 'stimulus' else -1
             assert lines[color] == [sign * (10 * c + s) for s in (2, 1, 3)]
         colors = [tuple(p.get_facecolor()[0][:3]) for p in ax.collections]
         assert colors[0] == pytest.approx(to_rgb(STATE_RANK_COLORS[0]))
     plt.close('all')
+
+def test_draw_contrast_coding_window_alpha_and_dots_over_lines():
+    """Stimulus drawn opaque, feedback faded; every state dot above every
+    line, so no fiber's line hides another's dot."""
+    states = pd.DataFrame([
+        {'window': window, 'target_NM': target_nm, 'subject': 'M0',
+         'hemisphere': 'l', 'state': state, 'PC1': float(state),
+         'contrast': 1.0, 'contrast_correct': 1.0}
+        for target_nm in cca.CONTRAST_PANEL_TARGETS
+        for window in ('stimulus', 'feedback') for state in (1, 2, 3)])
+    _, axes = plt.subplots(1, len(cca.CONTRAST_PANEL_TARGETS))
+
+    cca.draw_contrast_coding(axes, states)
+
+    ax = axes[0]
+    fiber_lines = [line for line in ax.lines if line.get_linestyle() == '-']
+    assert [line.get_alpha() for line in fiber_lines] == [1.0, 0.5]
+    assert [dots.get_alpha() for dots in ax.collections] == [1.0, 0.5]
+    assert (min(dots.get_zorder() for dots in ax.collections)
+            > max(line.get_zorder() for line in fiber_lines))
+    plt.close('all')
+
 
 def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
                                                                 monkeypatch):
