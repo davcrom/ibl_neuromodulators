@@ -66,6 +66,7 @@ FIGURE_WIDTH = 7.4  # inches, the abstract's text width
 LABEL_SIZE = 6
 TICK_SIZE = 5
 LETTER_SIZE = 8
+CONTRAST_KEY_SIZE = 5  # B's key, small enough to share its x label's row
 
 TARGETS = sorted(('VTA-DA', 'SNc-DA', 'DR-5HT', 'LC-NE', 'NBM-ACh'),
                  key=TARGETNM2POSITION.get)
@@ -128,6 +129,9 @@ TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE', 'DR-5HT')
 # column.
 CONTRAST_MARKER_SIZE = 6
 SESSION_HALVES = ('early', 'late')
+# Panel G's time axis: B's right end, reaching back past the whole baseline
+# window, which starts 0.35 s before the stimulus.
+TRACE_XLIM = (-0.4, 0.6)  # seconds from stimulus onset
 
 
 def masked_recordings(recordings: Iterable, masking_events: list[str]) -> Iterator:
@@ -385,12 +389,7 @@ def layout() -> tuple[plt.Figure, dict]:
         1, 5, width_ratios=[1.6, 0.075, 2.0, 0.07, 2.15], wspace=0)
     # Crops at one height per row, widths in proportion to aspect.
     c_row, de_row = ddm.subfigures(2, 1, height_ratios=[55, 45])
-    d_sub, e_sub = de_row.subfigures(1, 2, width_ratios=[2.5, 1.4], wspace=0)
-    # D and E lettered as their rows' titles, so their axes sit below the
-    # letters and the two letters are level.
-    for sub, letter in ((d_sub, 'D'), (e_sub, 'E')):
-        sub.suptitle(letter, x=0, ha='left', fontweight='bold',
-                     fontsize=LETTER_SIZE)
+    d_sub, e_sub = de_row.subfigures(1, 2, width_ratios=[3.0, 1.4], wspace=0)
     panels = {
         **_spaced_rows(strip, STRIP_ROWS),
         **_crop_row(c_row, ['diagram', 'session']),
@@ -511,10 +510,17 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
                                    clip_on=False))
         ax.set_xticks(range(len(labels)), list(labels.values()),
                       rotation=45, ha='right', rotation_mode='anchor')
-        # Baseline's one column is too narrow for its title level.
-        ax.set_title(window, pad=2,
-                     rotation=45 if len(labels) == 1 else 0,
-                     ha='left' if len(labels) == 1 else 'center')
+        if len(labels) > 1:
+            ax.set_title(window, pad=2)
+        else:
+            # Baseline's one column is too narrow for its title level:
+            # tilted, and a plain label out of the layout, since constrained
+            # layout counts an axes title however it is set and would widen
+            # the gap to the next grid.
+            ax.annotate(window, (0.5, 1), xycoords='axes fraction',
+                        xytext=(0, 2), textcoords='offset points',
+                        rotation=45, ha='left', va='bottom',
+                        annotation_clip=False, in_layout=False)
     # Populations as the strip labels them; the population is the tick color.
     axes[0].set_yticks(range(len(TARGETS)),
                        [DISPLAY_NAMES.get(t, t) for t in TARGETS])
@@ -532,7 +538,7 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
     engaged and disengaged mean ± s.e.m., in the rank colors."""
     colors = {RANK_LABELS[0]: STATE_RANK_COLORS[0],
               RANK_LABELS[-1]: STATE_RANK_COLORS[-1]}
-    traces = traces[traces['time'].between(*ETA_XLIM)]  # B's time scale
+    traces = traces[traces['time'].between(*TRACE_XLIM)]
     for (r, half), (c, target_nm) in product(enumerate(SESSION_HALVES),
                                              enumerate(TRACE_TARGETS)):
         ax = axes[r, c]
@@ -553,7 +559,7 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
                 ax.axvspan(*RESPONSES[window]['window'], color='gray',
                            alpha=0.15, linewidth=0, zorder=0)
         ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
-        ax.set_xlim(ETA_XLIM)
+        ax.set_xlim(TRACE_XLIM)
         ax.set_xticks([0, 0.5])
     for ax, target_nm in zip(axes[0], TRACE_TARGETS):
         ax.set_title(DISPLAY_NAMES.get(target_nm, target_nm),
@@ -562,6 +568,8 @@ def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
         ax.set_ylabel(f'{half} trials')
     for ax in axes[:, 1:].flat:
         ax.tick_params(axis='y', left=False)
+    for ax in axes[0]:
+        ax.tick_params(axis='x', bottom=False)
     axes[0, 0].figure.supxlabel('time from stimulus (s)', fontsize=LABEL_SIZE)
     axes[0, 0].figure.supylabel('GCaMP (z)', fontsize=LABEL_SIZE)
     # Above the grid, since no corner is empty in every population; right,
@@ -601,8 +609,8 @@ def draw_trial_events(ax: plt.Axes, response_times: pd.DataFrame) -> None:
     outcome at feedback (water on correct trials, a noise and a timeout on
     errors) and the reaction-time distributions as smooth curves
     (:func:`response_time_curves`) mirrored about one baseline: correct
-    trials above, errors below at half the height, a caret on the baseline
-    at each median. Reaction time is feedback less stimulus onset, as the
+    trials above, errors below at half the height, a caret on each curve at
+    its median, pointing at it from outside. Reaction time is feedback less stimulus onset, as the
     abstract uses it (the repo's ``response_time``). The example trial's
     feedback is the median correct one. A scale bar instead of a time axis;
     the markers drawn over the event lines."""
@@ -613,7 +621,7 @@ def draw_trial_events(ax: plt.Axes, response_times: pd.DataFrame) -> None:
     t = np.linspace(0.01, EVENTS_XLIM[1], 400)
     base = rows['reaction\ntime (RT)']
     heights = {1: 0.45, -1: -0.225}  # signed: correct up, errors down
-    carets = {1: '^', -1: 'v'}
+    carets = {1: 'v', -1: '^'}
     for outcome, curve in response_time_curves(response_times, t).items():
         edge = base + heights[outcome] * curve
         ax.fill_between(t, base, edge, color=OUTCOME_COLORS[outcome],
@@ -621,7 +629,8 @@ def draw_trial_events(ax: plt.Axes, response_times: pd.DataFrame) -> None:
         ax.plot(t, edge, color=OUTCOME_COLORS[outcome], linewidth=0.6)
         median = response_times.loc[response_times['feedbackType'] == outcome,
                                     'response_time'].median()
-        ax.plot(median, base, marker=carets[outcome],
+        ax.plot(median, np.interp(median, t, edge)
+                + 0.08 * np.sign(heights[outcome]), marker=carets[outcome],
                 color=OUTCOME_COLORS[outcome], markersize=2.5,
                 markeredgewidth=0, linestyle='none', zorder=3)
     ax.add_patch(Rectangle((0, rows[''] - 0.25), t_feedback, 0.5,
@@ -704,10 +713,10 @@ def draw_etas(axes: np.ndarray, etas: pd.DataFrame) -> None:
 
 def place_contrast_key(axes: np.ndarray) -> None:
     """The averages' contrast key, one gray row ending at the last column's
-    right edge, just below the first column's x label, which it would
-    otherwise overrun; gray, since each population has its own hue. Read off
-    the laid-out figure, so call it after :func:`edge_letters` has drawn it;
-    out of the layout."""
+    right edge, its bottom level with the first column's x label's, in
+    ``CONTRAST_KEY_SIZE`` so the two fit one row; gray, since each
+    population has its own hue. Read off the laid-out figure, so call it
+    after :func:`edge_letters` has drawn it; out of the layout."""
     fig = axes[0].figure.figure  # the root figure, not the strip's subfigure
     y = axes[0].xaxis.label.get_window_extent().y0 / fig.bbox.height
     grays = plt.colormaps['Greys']
@@ -717,9 +726,9 @@ def place_contrast_key(axes: np.ndarray) -> None:
         for i in range(len(ANALYSIS_CONTRASTS))]
     legend = axes[-1].legend(
         handles, ['contrast (%):'] + [f'{c:g}' for c in ANALYSIS_CONTRASTS],
-        ncol=len(handles), frameon=False, fontsize=LABEL_SIZE,  # as G's, H's
+        ncol=len(handles), frameon=False, fontsize=CONTRAST_KEY_SIZE,
         handlelength=0.8, handletextpad=0.3, columnspacing=0.6,
-        borderaxespad=0, borderpad=0, loc='upper right',
+        borderaxespad=0, borderpad=0, loc='lower right',
         bbox_to_anchor=(axes[-1].get_window_extent().x1 / fig.bbox.width, y),
         bbox_transform=fig.transFigure)
     legend.set_in_layout(False)
@@ -883,10 +892,23 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     align_tops(fig, [panels['rho'][0].figure.axes,
                      list(panels['traces'].flat), list(panels['contrast'])])
     align_task_row(panels['task'], panels['events'], panels['etas'][0])
+    # E beside D, both lettered at their row's top; B dropped so its bottom
+    # is level with D's.
+    shift_beside(panels['space'], panels['curves'])
+    edge_letters(fig, [('D', panels['returns'], panels['returns'])],
+                 x_from=panels['diagram'])
+    edge_letters(fig, [('E', panels['space'], panels['returns'])])
+    align_bottoms(list(panels['etas']), panels['returns'])
     for axes in (panels['traces'][0], panels['contrast']):
         lower_legend(axes)
-    edge_letters(fig, [('F', panels['rho'][0]), ('G', panels['traces'][0, 0]),
-                       ('H', panels['contrast'][0])], level=True)
+    # F, G and H level with the legends; G in line with its y label.
+    traces_fig = panels['traces'][0, 0].figure
+    legend = traces_fig.legends[0]
+    edge_letters(fig, [('F', panels['rho'][0], legend),
+                       ('H', panels['contrast'][0], legend)])
+    edge_letters(fig, [('G', panels['traces'][0, 0], legend)],
+                 x_from=next(text for text in traces_fig.texts
+                             if text.get_text() == 'GCaMP (z)'))
     # A hangs inside the figure's top edge, level with C; A and B in F's
     # column.
     edge_letters(fig, [('A', panels['task'], panels['diagram']),
@@ -957,32 +979,53 @@ def lower_legend(axes: Iterable[plt.Axes], gap: float = 1.0) -> None:
         transform=fig.transFigure)
 
 
+def shift_beside(ax: plt.Axes, left: plt.Axes, gap: float = 4.0) -> None:
+    """Move ``ax`` sideways so its decorations' left edge sits ``gap``
+    points right of ``left``'s right edge. Call once the layout is frozen
+    (:func:`align_tops`)."""
+    fig = ax.figure.figure
+    fig.canvas.draw()
+    dx = (left.get_window_extent().x1 + gap * fig.dpi / 72
+          - ax.get_tightbbox().x0)
+    box = ax.get_window_extent()
+    ax.set_position(Bbox.from_extents(box.x0 + dx, box.y0, box.x1 + dx,
+                                      box.y1).transformed(
+        ax.figure.transSubfigure.inverted()))
+
+
+def align_bottoms(axes: list[plt.Axes], ref: plt.Axes) -> None:
+    """Move ``axes`` vertically, together, so the lowest bottom of their
+    decorations (an x label; a crop's own bottom edge) is level with
+    ``ref``'s. Call once the layout is frozen (:func:`align_tops`)."""
+    fig = ref.figure.figure
+    fig.canvas.draw()
+    dy = ref.get_tightbbox().y0 - min(ax.get_tightbbox().y0 for ax in axes)
+    for ax in axes:
+        box = ax.get_window_extent()
+        ax.set_position(Bbox.from_extents(box.x0, box.y0 + dy, box.x1,
+                                          box.y1 + dy).transformed(
+            ax.figure.transSubfigure.inverted()))
+
+
 def edge_letters(fig: plt.Figure, items: list[tuple],
-                 x_from: plt.Axes | None = None, level: bool = False) -> None:
+                 x_from: plt.Artist | None = None) -> None:
     """Letter each axes at its decorations' top-left corner (tick and axis
     labels, title included), without taking layout space — so a panel
     extends no further left than its labels and no label runs into it.
 
-    An item ``(letter, ax, level_ax)`` instead hangs the letter from
-    ``level_ax``'s top, level with a neighbour lettered inside its corner.
-    ``x_from`` sets every item's left edge to that axes' decorations' left
-    edge instead, aligning the letters in a column. ``level`` sets every
-    item at the highest of their heights, aligning them in a row.
+    An item ``(letter, ax, level)`` instead hangs the letter from the top of
+    ``level``, any artist, level with a neighbour lettered inside its corner
+    or with a legend. ``x_from`` sets every item's left edge to that
+    artist's left edge instead, aligning the letters in a column.
     """
     fig.canvas.draw()  # lays the figure out, fixing the positions read here
-    places = []
-    for letter, ax, *level_ax in items:
+    for letter, ax, *level in items:
+        bbox = ax.get_tightbbox()
         x = (x_from or ax).get_tightbbox().x0 / fig.bbox.width
-        if level_ax:
-            y, va = level_ax[0].get_window_extent().y1, 'top'
+        if level:
+            y, va = level[0].get_window_extent().y1, 'top'
         else:
-            y = max(ax.get_tightbbox().y1, ax.get_window_extent().y1)
-            va = 'bottom'
-        places.append((letter, x, y, va))
-    if level:
-        top = max(y for _, _, y, _ in places)
-        places = [(letter, x, top, va) for letter, x, _, va in places]
-    for letter, x, y, va in places:
+            y, va = max(bbox.y1, ax.get_window_extent().y1), 'bottom'
         fig.text(x, y / fig.bbox.height, letter, fontweight='bold',
                  fontsize=LETTER_SIZE, ha='left', va=va, in_layout=False)
 

@@ -117,7 +117,7 @@ def test_svg_box_is_axes_extent_in_points_from_top_left():
 # =========================================================================
 
 def test_draw_state_traces_targets_in_columns_session_halves_in_rows():
-    time = np.linspace(*fig1.ETA_XLIM, 5)
+    time = np.linspace(*fig1.TRACE_XLIM, 5)
     traces = pd.DataFrame([
         {'target_NM': target_nm, 'half': half, 'engagement': engagement,
          'time': t, 'sem': 0.1,
