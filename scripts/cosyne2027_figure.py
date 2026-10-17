@@ -109,6 +109,9 @@ DDM_CROPS = {
     # its E; blank: the legend frame's left edge, beside the RT axes
     'curves': ((0.0, 246.0, 209.0, 114.0), (_LETTER_BOX, (205.0, 0, 4.0, 95))),
 }
+# Points from the crop's left edge to each vertical axis line it shows,
+# measured on the source: the plot's left and right edges, then the next's.
+CROP_SPINES = {'returns': (34.8, 129.5), 'curves': (29.5, 99.5, 134.2, 204.2)}
 
 
 # PC1 on STATE_RANK_COLORS' scale: low (engaged) blue through yellow to high
@@ -519,7 +522,7 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
             # the gap to the next grid.
             ax.annotate(window, (0.5, 1), xycoords='axes fraction',
                         xytext=(0, 2), textcoords='offset points',
-                        rotation=45, ha='left', va='bottom',
+                        rotation=45, ha='center', va='bottom',
                         annotation_clip=False, in_layout=False)
     # Populations as the strip labels them; the population is the tick color.
     axes[0].set_yticks(range(len(TARGETS)),
@@ -530,7 +533,7 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
         ax.tick_params(axis='y', left=False)
     colorbar = axes[0].figure.colorbar(
         image, ax=axes, shrink=0.8, aspect=30, ticks=[-1, 0, 1])
-    colorbar.ax.set_title('ρ with\nPC1', fontsize=LABEL_SIZE)
+    colorbar.ax.set_title('ρ with\nPC1', fontsize=LABEL_SIZE, loc='left')
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
@@ -892,12 +895,15 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     align_tops(fig, [panels['rho'][0].figure.axes,
                      list(panels['traces'].flat), list(panels['contrast'])])
     align_task_row(panels['task'], panels['events'], panels['etas'][0])
-    # E beside D, both lettered at their row's top; B dropped so its bottom
+    # D's plots evenly spaced; E beside D, both lettered at their row's top,
+    # E's y label starting where its letter ends; B dropped so its bottom
     # is level with D's.
+    even_crop_gaps(panels['returns'], panels['curves'])
     shift_beside(panels['space'], panels['curves'])
     edge_letters(fig, [('D', panels['returns'], panels['returns'])],
                  x_from=panels['diagram'])
-    edge_letters(fig, [('E', panels['space'], panels['returns'])])
+    e_letter, = edge_letters(fig, [('E', panels['space'], panels['returns'])])
+    shift_beside(panels['space'], e_letter, gap=0)
     align_bottoms(list(panels['etas']), panels['returns'])
     for axes in (panels['traces'][0], panels['contrast']):
         lower_legend(axes)
@@ -979,18 +985,38 @@ def lower_legend(axes: Iterable[plt.Axes], gap: float = 1.0) -> None:
         transform=fig.transFigure)
 
 
-def shift_beside(ax: plt.Axes, left: plt.Axes, gap: float = 4.0) -> None:
+def _shift_x(ax: plt.Axes, dx: float) -> None:
+    """Move ``ax`` ``dx`` display pixels sideways."""
+    box = ax.get_window_extent()
+    ax.set_position(Bbox.from_extents(box.x0 + dx, box.y0, box.x1 + dx,
+                                      box.y1).transformed(
+        ax.figure.transSubfigure.inverted()))
+
+
+def shift_beside(ax: plt.Axes, left: plt.Artist, gap: float = 4.0) -> None:
     """Move ``ax`` sideways so its decorations' left edge sits ``gap``
     points right of ``left``'s right edge. Call once the layout is frozen
     (:func:`align_tops`)."""
     fig = ax.figure.figure
     fig.canvas.draw()
-    dx = (left.get_window_extent().x1 + gap * fig.dpi / 72
-          - ax.get_tightbbox().x0)
-    box = ax.get_window_extent()
-    ax.set_position(Bbox.from_extents(box.x0 + dx, box.y0, box.x1 + dx,
-                                      box.y1).transformed(
-        ax.figure.transSubfigure.inverted()))
+    _shift_x(ax, left.get_window_extent().x1 + gap * fig.dpi / 72
+             - ax.get_tightbbox().x0)
+
+
+def even_crop_gaps(returns: plt.Axes, curves: plt.Axes) -> None:
+    """Move D's ``returns`` crop sideways so the gap between its plot and the
+    accuracy plot equals the gap between the accuracy and RT plots, from the
+    axis lines ``CROP_SPINES`` locates in each crop. Call once the layout is
+    frozen (:func:`align_tops`)."""
+    returns.figure.figure.canvas.draw()
+    scale = {key: ax.get_window_extent().width / DDM_CROPS[key][0][2]
+             for key, ax in (('returns', returns), ('curves', curves))}
+    accuracy_left, accuracy_right, rt_left, _ = CROP_SPINES['curves']
+    gap = (rt_left - accuracy_right) * scale['curves']
+    target = (curves.get_window_extent().x0 + accuracy_left * scale['curves']
+              - gap)
+    _shift_x(returns, target - (returns.get_window_extent().x0
+                                + CROP_SPINES['returns'][1] * scale['returns']))
 
 
 def align_bottoms(axes: list[plt.Axes], ref: plt.Axes) -> None:
@@ -1008,7 +1034,7 @@ def align_bottoms(axes: list[plt.Axes], ref: plt.Axes) -> None:
 
 
 def edge_letters(fig: plt.Figure, items: list[tuple],
-                 x_from: plt.Artist | None = None) -> None:
+                 x_from: plt.Artist | None = None) -> list[plt.Text]:
     """Letter each axes at its decorations' top-left corner (tick and axis
     labels, title included), without taking layout space — so a panel
     extends no further left than its labels and no label runs into it.
@@ -1016,9 +1042,11 @@ def edge_letters(fig: plt.Figure, items: list[tuple],
     An item ``(letter, ax, level)`` instead hangs the letter from the top of
     ``level``, any artist, level with a neighbour lettered inside its corner
     or with a legend. ``x_from`` sets every item's left edge to that
-    artist's left edge instead, aligning the letters in a column.
+    artist's left edge instead, aligning the letters in a column. Returns
+    the letters, in item order.
     """
     fig.canvas.draw()  # lays the figure out, fixing the positions read here
+    letters = []
     for letter, ax, *level in items:
         bbox = ax.get_tightbbox()
         x = (x_from or ax).get_tightbbox().x0 / fig.bbox.width
@@ -1026,8 +1054,10 @@ def edge_letters(fig: plt.Figure, items: list[tuple],
             y, va = level[0].get_window_extent().y1, 'top'
         else:
             y, va = max(bbox.y1, ax.get_window_extent().y1), 'bottom'
-        fig.text(x, y / fig.bbox.height, letter, fontweight='bold',
-                 fontsize=LETTER_SIZE, ha='left', va=va, in_layout=False)
+        letters.append(fig.text(
+            x, y / fig.bbox.height, letter, fontweight='bold',
+            fontsize=LETTER_SIZE, ha='left', va=va, in_layout=False))
+    return letters
 
 
 def save(fig: plt.Figure, slots: list[tuple], stem) -> None:
