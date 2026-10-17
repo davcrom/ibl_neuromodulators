@@ -4269,7 +4269,8 @@ def plot_state_neural(
 
 def draw_state_encoding_panel(ax, cell: pd.DataFrame, param: str, color,
                               markers: Mapping[str, str],
-                              point_colors: pd.Series | None = None) -> None:
+                              point_colors: pd.Series | None = None,
+                              marker_size: float = 16) -> None:
     """One panel of per-state values against a DDM parameter.
 
     Each recording's states are joined by a line in ``param`` order, in
@@ -4290,12 +4291,14 @@ def draw_state_encoding_panel(ax, cell: pd.DataFrame, param: str, color,
     point_colors : pandas.Series, optional
         Per-row point colors, indexed like ``cell`` — e.g. each state's
         engagement rank color.
+    marker_size : float
+        Marker area in points², as ``scatter``'s ``s``.
     """
     for recording, points in cell.groupby('recording'):
         points = points.sort_values(param)
         ax.plot(points[param], points['value'], color=color,
                 alpha=POINT_ALPHA, linewidth=0.8)
-        ax.scatter(points[param], points['value'], s=16,
+        ax.scatter(points[param], points['value'], s=marker_size,
                    marker=markers[recording],
                    color=color if point_colors is None
                    else point_colors.loc[points.index].tolist(),

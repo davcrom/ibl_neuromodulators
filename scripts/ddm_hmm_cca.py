@@ -108,7 +108,7 @@ PANEL_FEATURES = {
 # The contrast-coding panels: each window's contrast coefficient against PC1,
 # one panel per cohort, one line per fiber and window: window -> (feature,
 # line color, marker). At feedback, the correct-trial slope.
-CONTRAST_PANEL_TARGETS = ['VTA-DA', 'SNc-DA']
+CONTRAST_PANEL_TARGETS = ['VTA-DA', 'SNc-DA', 'NBM-ACh']
 CONTRAST_WINDOWS = {'stimulus': ('contrast', 'black', 'o'),
                     'feedback': ('contrast_correct', 'gray', 'v')}
 RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
@@ -480,7 +480,8 @@ def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
 
 
 def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
-                         label_size: float | None = None) -> None:
+                         label_size: float | None = None,
+                         marker_size: float = 16) -> None:
     """Contrast coefficient against PC1, one axes per ``CONTRAST_PANEL_TARGETS``
     cohort, each with its own y-range; one line per fiber and window, in the
     window's ``CONTRAST_WINDOWS`` color and marker, states colored by their
@@ -491,7 +492,7 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
     table, concatenated: one row per (window, fiber, state), with
     ``FIBER_KEYS``, ``state``, ``PC1`` and each window's contrast feature.
     ``label_size`` sets the shared x-label's font size (matplotlib's default
-    when None).
+    when None), ``marker_size`` the state markers' area in points².
     """
     ranks = engagement_ranks(states.rename(columns={'subject': 'mouse'}))
     cells = states.assign(
@@ -507,7 +508,7 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
             cell = cell.assign(value=cell[feature])
             draw_state_encoding_panel(
                 ax, cell, 'PC1', color, dict.fromkeys(cell['recording'], marker),
-                cell['point_color'])
+                cell['point_color'], marker_size)
         ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
         ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
     axes[0].set_ylabel('Contrast coefficient')
