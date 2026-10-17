@@ -1197,31 +1197,41 @@ The fit unit is a (fiber, state). A fiber is one mouse's recording of one
 target in one hemisphere, and its trials are pooled over all its sessions
 before they are split by state; a state rarely holds enough trials in one
 session. Per response window (`baseline`, `stimulus`, `feedback`) each (fiber, state) is
-fitted by OLS:
+fitted by OLS with that window's model (`MODELS`), each holding only what can
+drive activity there, plus the covariates every window shares
+(`choice_side + log_response_time + trial_number`):
 
-    response ~ contrast_correct + side + reward + choice_side
-               + log_response_time + trial_number
+| Window | Model | Tested |
+|---|---|---|
+| baseline | `previous_outcome + log_iti` | `Intercept` |
+| stimulus | `contrast + side + log_iti` | `Intercept`, `contrast`, `side` |
+| feedback | `reward + contrast_correct + contrast_error + side` | `Intercept`, `reward`, `contrast_correct`, `contrast_error` |
 
-Predictors are coded as in the response models (`config.PREDICTOR_TRANSFORMS`),
-once over the whole fiber, so every state's intercept sits at the same
-contrast and response time. `choice_side` and `log_response_time` are
-covariates, because the states are fitted on choices and their timing.
-`trial_number`, the within-session trial index centered per fiber, is a third:
-disengaged states sit late in sessions, where satiety and signal drift also
-act, so each state's level is read at the same point in the session. The
-timing is `log_response_time`, stimulus onset to choice, which is the `rt` the
-DDM-HMM is fitted on; figures and prose call it "reaction time", though in code
-`reaction_time` means stimulus onset to first movement. `reward` is tested in
-the stimulus window too, read there as predicting the outcome. A state is
-fitted only with `config.MIN_TRIALS_PERSESSION` (50) trials, 5 of them
-correct and 5 incorrect, so the reward term stays estimable. There is no
-`contrast:reward` term: an engaged state errs only at the hardest contrast, and
-there the term cannot be separated from the contrast and reward terms. The
-contrast slope is instead taken on correct trials only, `contrast_correct`
-(coded contrast × correct): a slope pooled over both outcomes mixes the
-correct- and error-trial slopes, which can differ in sign, in proportion to
-accuracy, which itself tracks state. The coefficients of `Intercept`,
-`contrast_correct`, `side` and `reward` are the neural block of the CCA.
+Before the stimulus nothing of the coming trial can act, but the previous
+outcome can, and disengaged states err more; `log_iti`, stimulus onset less
+the previous trial's feedback, grows as a restless mouse restarts its
+quiescence. At the stimulus the outcome is not yet known. At feedback the
+prediction error scales with contrast with a different sign on each outcome,
+so each outcome gets its own contrast slope, centered within the state and
+the outcome: `reward` is then the correct − error difference at each
+outcome's own mean contrast, with no extrapolation. An engaged state can err
+at one contrast only; its `contrast_error` column is then all zero, the term
+is left out of that state's formula, its value is NaN, and the rest of its fit
+stands.
+
+The other predictors are coded as in the response models
+(`config.PREDICTOR_TRANSFORMS`), once over the whole fiber, so every state's
+intercept sits at the same contrast, response time and point in the session.
+`choice_side` and `log_response_time` are covariates because the states are
+fitted on choices and their timing; `trial_number`, the within-session trial
+index, because disengaged states sit late in sessions, where satiety and
+signal drift also act. The timing is `log_response_time`, stimulus onset to
+choice, which is the `rt` the DDM-HMM is fitted on; figures and prose call it
+"reaction time", though in code `reaction_time` means stimulus onset to first
+movement. A state is fitted only with `config.MIN_TRIALS_PERSESSION` (50)
+trials, 5 of them correct and 5 incorrect. The tested coefficients are the
+neural block of each window's CCA, which leaves out a row with an undefined
+feature.
 
 The DDM block is each state's `B`, `k` and `contra_bias` (`a0`, flipped to
 `1 - a0` for a right fiber so that it pairs with the contra/ipsi `side` slope),
