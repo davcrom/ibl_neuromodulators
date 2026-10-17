@@ -380,19 +380,26 @@ def layout() -> tuple[plt.Figure, dict]:
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
     strip, ddm = top.subfigures(1, 2, width_ratios=[3.0, 4.4], wspace=0.03)
-    # The third, empty, sets the traces apart from the contrast coding.
-    rho, traces, _, contrast = bottom.subfigures(
-        1, 4, width_ratios=[1.6, 2.0, 0.15, 2.15], wspace=0)
+    # Empty spacers between the panels, sized so the gaps come out equal.
+    rho, _, traces, _, contrast = bottom.subfigures(
+        1, 5, width_ratios=[1.6, 0.075, 2.0, 0.07, 2.15], wspace=0)
     # Crops at one height per row, widths in proportion to aspect.
     c_row, de_row = ddm.subfigures(2, 1, height_ratios=[55, 45])
-    d_sub, e_sub = de_row.subfigures(1, 2, width_ratios=[3.0, 1.4], wspace=0)
+    d_sub, e_sub = de_row.subfigures(1, 2, width_ratios=[2.5, 1.4], wspace=0)
+    # D and E lettered as their rows' titles, so their axes sit below the
+    # letters and the two letters are level.
+    for sub, letter in ((d_sub, 'D'), (e_sub, 'E')):
+        sub.suptitle(letter, x=0, ha='left', fontweight='bold',
+                     fontsize=LETTER_SIZE)
     panels = {
         **_spaced_rows(strip, STRIP_ROWS),
         **_crop_row(c_row, ['diagram', 'session']),
         **_crop_row(d_sub, ['returns', 'curves']),
         # A subfigure of its own, so its axis labels do not shrink D's row.
         'space': e_sub.subplots(),
-        'rho': rho.subplots(),
+        'rho': rho.subplots(1, len(WINDOWS), sharey=True, gridspec_kw={
+            'wspace': 0,
+            'width_ratios': [len(PANEL_FEATURES[w]) for w in WINDOWS]}),
         # No gap between columns beyond what tick labels claim.
         'traces': traces.subplots(len(SESSION_HALVES), len(TRACE_TARGETS),
                                   sharex=True, sharey=True,
@@ -478,50 +485,45 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
     ax.set_anchor('SW')  # toward D, no gap, and down
 
 
-def draw_pc1_panel(ax: plt.Axes, pairs: pd.DataFrame) -> None:
+def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
     """Within-fiber ρ of each window's ``PANEL_FEATURES`` model terms against
-    PC1, the windows of ``WINDOWS`` side by side in one heatmap split by
-    white slivers, populations in rows, cells with q < ``STATE_ALPHA``
-    outlined. One axes, so the windows sit no further apart than the sliver.
+    PC1, one axes per window in ``WINDOWS``, populations in rows, cells with
+    q < ``STATE_ALPHA`` outlined (``vis.plot_pc1_panel``'s layout, drawn into
+    this figure's axes).
 
     ``pairs`` is every window's ``{window}_pc1_rho.csv`` from
     ``scripts/ddm_hmm_cca.py``: ``window``, ``target_NM``, ``feature``,
     ``rho``, ``q_value``.
     """
-    rho, q = (pd.concat(
-        [pairs[pairs['window'] == window]
-         .pivot(index='target_NM', columns='feature', values=value)
-         .reindex(index=list(TARGETS), columns=list(PANEL_FEATURES[window]))
-         for window in WINDOWS], axis=1) for value in ('rho', 'q_value'))
-    image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
-                      aspect='auto', interpolation='nearest')
-    edges = np.cumsum([len(PANEL_FEATURES[w]) for w in WINDOWS]) - 0.5
-    for x in edges[:-1]:
-        ax.axvline(x, color='white', linewidth=2.5)
-    # Outlines on the cell borders, unclipped so the axes edge does not
-    # halve them.
-    for row, col in zip(*np.nonzero((q < STATE_ALPHA).to_numpy())):
-        ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
-                               edgecolor='k', linewidth=1.6, clip_on=False))
-    ax.set_xticks(range(rho.shape[1]),
-                  [label for w in WINDOWS
-                   for label in PANEL_FEATURES[w].values()],
-                  rotation=45, ha='center')
-    # Each window's name over its columns; baseline's single column is too
-    # narrow for it level.
-    for window, left, right in zip(WINDOWS, np.r_[-0.5, edges[:-1]], edges):
-        ax.annotate(window, ((left + right) / 2, 1),
-                    xycoords=ax.get_xaxis_transform(), xytext=(0, 2),
-                    textcoords='offset points', ha='center', va='bottom',
-                    rotation=90 if window == 'baseline' else 0)
-    ax.spines[:].set_visible(False)
+    for ax, window in zip(axes, WINDOWS):
+        labels = PANEL_FEATURES[window]
+        rho, q = (pairs[pairs['window'] == window]
+                  .pivot(index='target_NM', columns='feature', values=value)
+                  .reindex(index=list(TARGETS), columns=list(labels))
+                  for value in ('rho', 'q_value'))
+        image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
+                          aspect='auto', interpolation='nearest')
+        # Outlines on the cell borders, unclipped so the axes edge does not
+        # halve them.
+        for row, col in zip(*np.nonzero((q < STATE_ALPHA).to_numpy())):
+            ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
+                                   edgecolor='k', linewidth=1.6,
+                                   clip_on=False))
+        ax.set_xticks(range(len(labels)), list(labels.values()),
+                      rotation=45, ha='right', rotation_mode='anchor')
+        # Baseline's one column is too narrow for its title level.
+        ax.set_title(window, pad=2,
+                     rotation=45 if len(labels) == 1 else 0,
+                     ha='left' if len(labels) == 1 else 'center')
     # Populations as the strip labels them; the population is the tick color.
-    ax.set_yticks(range(len(TARGETS)),
-                  [DISPLAY_NAMES.get(t, t) for t in TARGETS])
-    for tick, target_nm in zip(ax.get_yticklabels(), TARGETS):
+    axes[0].set_yticks(range(len(TARGETS)),
+                       [DISPLAY_NAMES.get(t, t) for t in TARGETS])
+    for tick, target_nm in zip(axes[0].get_yticklabels(), TARGETS):
         tick.set_color(TARGETNM_COLORS[target_nm])
-    colorbar = ax.figure.colorbar(image, ax=ax, shrink=0.8, aspect=30,
-                                  ticks=[-1, 0, 1])
+    for ax in axes[1:]:
+        ax.tick_params(axis='y', left=False)
+    colorbar = axes[0].figure.colorbar(
+        image, ax=axes, shrink=0.8, aspect=30, ticks=[-1, 0, 1])
     colorbar.ax.set_title('ρ with\nPC1', fontsize=LABEL_SIZE)
 
 
@@ -594,31 +596,34 @@ def response_time_curves(response_times: pd.DataFrame,
 
 def draw_trial_events(ax: plt.Axes, response_times: pd.DataFrame) -> None:
     """Schematic trial, on a real time axis from stimulus onset, rows top to
-    bottom: the stimulus (on until feedback; its row unlabelled, the line
-    above names it), the wheel (turned to threshold), the outcome at
-    feedback (water on correct trials, a noise and a timeout on errors) and
-    the reaction-time distribution of correct and error trials as smooth
-    curves (:func:`response_time_curves`), a caret under each median.
-    Reaction time is feedback less stimulus onset, as the abstract uses it
-    (the repo's ``response_time``). The example trial's feedback is the
-    median correct one. A scale bar instead of a time axis; the markers
-    drawn over the event lines."""
+    bottom: the stimulus (on until feedback, named on either side of its
+    bar by its onset and the feedback), the wheel (turned to threshold), the
+    outcome at feedback (water on correct trials, a noise and a timeout on
+    errors) and the reaction-time distributions as smooth curves
+    (:func:`response_time_curves`) mirrored about one baseline: correct
+    trials above, errors below at half the height, a caret on the baseline
+    at each median. Reaction time is feedback less stimulus onset, as the
+    abstract uses it (the repo's ``response_time``). The example trial's
+    feedback is the median correct one. A scale bar instead of a time axis;
+    the markers drawn over the event lines."""
     t_feedback = response_times.loc[response_times['feedbackType'] == 1,
                                     'response_time'].median()
     # Two lines, so the labels leave room for the cartoon beside them.
     rows = {'reaction\ntime (RT)': 0, 'outcome': 1, 'wheel': 2, '': 3}
     t = np.linspace(0.01, EVENTS_XLIM[1], 400)
-    base = rows['reaction\ntime (RT)'] - 0.3
+    base = rows['reaction\ntime (RT)']
+    heights = {1: 0.45, -1: -0.225}  # signed: correct up, errors down
+    carets = {1: '^', -1: 'v'}
     for outcome, curve in response_time_curves(response_times, t).items():
-        ax.fill_between(t, base, base + 0.6 * curve,
-                        color=OUTCOME_COLORS[outcome], alpha=0.25,
-                        linewidth=0)
-        ax.plot(t, base + 0.6 * curve, color=OUTCOME_COLORS[outcome],
-                linewidth=0.6)
+        edge = base + heights[outcome] * curve
+        ax.fill_between(t, base, edge, color=OUTCOME_COLORS[outcome],
+                        alpha=0.25, linewidth=0)
+        ax.plot(t, edge, color=OUTCOME_COLORS[outcome], linewidth=0.6)
         median = response_times.loc[response_times['feedbackType'] == outcome,
                                     'response_time'].median()
-        ax.plot(median, base - 0.12, marker='^', color=OUTCOME_COLORS[outcome],
-                markersize=2.5, markeredgewidth=0, linestyle='none', zorder=3)
+        ax.plot(median, base, marker=carets[outcome],
+                color=OUTCOME_COLORS[outcome], markersize=2.5,
+                markeredgewidth=0, linestyle='none', zorder=3)
     ax.add_patch(Rectangle((0, rows[''] - 0.25), t_feedback, 0.5,
                            facecolor='0.6', edgecolor='none'))
     # The wheel turned smoothly to threshold over the last quarter second.
@@ -634,16 +639,16 @@ def draw_trial_events(ax: plt.Axes, response_times: pd.DataFrame) -> None:
                 zorder=3)
         ax.text(t_feedback + 0.07, rows['outcome'] + y, text, color=color,
                 fontsize=TICK_SIZE, va='center')
-    # Labels leaning away from each other: the two lines are close.
-    for x, text, ha in ((0, 'stimulus', 'right'),
-                        (t_feedback, 'feedback', 'left')):
+    # Row labels either side of the bar, each at its own line.
+    for x, text, ha, offset in ((0, 'stimulus', 'right', -0.04),
+                                (t_feedback, 'feedback', 'left', 0.04)):
         ax.axvline(x, color='gray', linestyle='--', linewidth=0.5, zorder=1)
-        ax.text(x, rows[''] + 0.45, text, fontsize=TICK_SIZE, ha=ha,
-                va='bottom')
+        ax.text(x + offset, rows[''], text, fontsize=TICK_SIZE, ha=ha,
+                va='center')
     ax.plot([1.5, 2.0], [-0.6, -0.6], color='k', linewidth=0.8)
     ax.text(1.75, -0.65, '0.5 s', fontsize=TICK_SIZE, ha='center', va='top')
     ax.set_xlim(EVENTS_XLIM)
-    ax.set_ylim(-1.0, rows[''] + 0.6)
+    ax.set_ylim(-1.0, rows[''] + 0.3)
     ax.set_yticks(list(rows.values()), list(rows))
     ax.set_xticks([])
     ax.tick_params(length=0, pad=1.5)
@@ -854,9 +859,11 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     draw_trial_events(panels['events'], store['response_times'])
     draw_etas(panels['etas'], store['etas'])
     label_populations(panels['etas'], store['counts'])
-    # D left of its crop's y label, which runs to the crop's top.
-    for key, letter, x in (('diagram', 'C', 0.0), ('returns', 'D', -0.06)):
-        panel_letter(panels[key], letter, x=x, inside=True)
+    # C at its row's left edge, in line with D's; D's two crops together.
+    panels['diagram'].set_anchor('NW')
+    panels['returns'].set_anchor('E')
+    panels['curves'].set_anchor('W')
+    panel_letter(panels['diagram'], 'C', x=0.0, inside=True)
     draw_state_space(panels['space'], pd.read_parquet(DDM_HMM_VALUES_FPATH))
     draw_pc1_panel(panels['rho'], pd.concat(
         [pd.read_csv(CCA_DIR / f'{window}_pc1_rho.csv') for window in WINDOWS]))
@@ -873,16 +880,17 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         ax.yaxis.labelpad = 1
         ax.yaxis.set_major_locator(MaxNLocator(3))
     # F, G and H level at the top; F's group carries its colorbar.
-    align_tops(fig, [panels['rho'].figure.axes, list(panels['traces'].flat),
-                     list(panels['contrast'])])
+    align_tops(fig, [panels['rho'][0].figure.axes,
+                     list(panels['traces'].flat), list(panels['contrast'])])
     align_task_row(panels['task'], panels['events'], panels['etas'][0])
-    edge_letters(fig, [('E', panels['space'], panels['returns']),
-                       ('F', panels['rho']), ('G', panels['traces'][0, 0]),
-                       ('H', panels['contrast'][0])])
-    # A hangs inside the figure's top edge, where there is no room above it;
-    # A and B in F's column.
-    edge_letters(fig, [('A', panels['task'], panels['task']),
-                       ('B', panels['etas'][0])], x_from=panels['rho'])
+    for axes in (panels['traces'][0], panels['contrast']):
+        lower_legend(axes)
+    edge_letters(fig, [('F', panels['rho'][0]), ('G', panels['traces'][0, 0]),
+                       ('H', panels['contrast'][0])], level=True)
+    # A hangs inside the figure's top edge, level with C; A and B in F's
+    # column.
+    edge_letters(fig, [('A', panels['task'], panels['diagram']),
+                       ('B', panels['etas'][0])], x_from=panels['rho'][0])
     place_contrast_key(panels['etas'])
     return fig, slots
 
@@ -932,8 +940,25 @@ def align_task_row(cartoon: plt.Axes, events: plt.Axes,
                              box.height])
 
 
+def lower_legend(axes: Iterable[plt.Axes], gap: float = 1.0) -> None:
+    """Drop the legend of the subfigure holding ``axes`` to sit ``gap``
+    points above their highest title, keeping its right edge.
+    :func:`align_tops` lowers the axes and leaves the legend at the
+    subfigure's top; call it after."""
+    axes = list(axes)
+    fig = axes[0].figure.figure
+    fig.canvas.draw()
+    legend = axes[0].figure.legends[0]
+    right = legend.get_window_extent().x1
+    top = max(ax.title.get_window_extent().y1 for ax in axes)
+    legend.set_loc('lower right')
+    legend.set_bbox_to_anchor(
+        (right / fig.bbox.width, (top + gap * fig.dpi / 72) / fig.bbox.height),
+        transform=fig.transFigure)
+
+
 def edge_letters(fig: plt.Figure, items: list[tuple],
-                 x_from: plt.Axes | None = None) -> None:
+                 x_from: plt.Axes | None = None, level: bool = False) -> None:
     """Letter each axes at its decorations' top-left corner (tick and axis
     labels, title included), without taking layout space — so a panel
     extends no further left than its labels and no label runs into it.
@@ -941,16 +966,23 @@ def edge_letters(fig: plt.Figure, items: list[tuple],
     An item ``(letter, ax, level_ax)`` instead hangs the letter from
     ``level_ax``'s top, level with a neighbour lettered inside its corner.
     ``x_from`` sets every item's left edge to that axes' decorations' left
-    edge instead, aligning the letters in a column.
+    edge instead, aligning the letters in a column. ``level`` sets every
+    item at the highest of their heights, aligning them in a row.
     """
     fig.canvas.draw()  # lays the figure out, fixing the positions read here
-    for letter, ax, *level in items:
-        bbox = ax.get_tightbbox()
+    places = []
+    for letter, ax, *level_ax in items:
         x = (x_from or ax).get_tightbbox().x0 / fig.bbox.width
-        if level:
-            y, va = level[0].get_window_extent().y1, 'top'
+        if level_ax:
+            y, va = level_ax[0].get_window_extent().y1, 'top'
         else:
-            y, va = max(bbox.y1, ax.get_window_extent().y1), 'bottom'
+            y = max(ax.get_tightbbox().y1, ax.get_window_extent().y1)
+            va = 'bottom'
+        places.append((letter, x, y, va))
+    if level:
+        top = max(y for _, _, y, _ in places)
+        places = [(letter, x, top, va) for letter, x, _, va in places]
+    for letter, x, y, va in places:
         fig.text(x, y / fig.bbox.height, letter, fontweight='bold',
                  fontsize=LETTER_SIZE, ha='left', va=va, in_layout=False)
 
