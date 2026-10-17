@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from matplotlib.lines import Line2D
 
 from iblnm.analysis import (
     CCAResult, _event_diff, add_fdr_qvalues, align_cca_signs, fit_cca,
@@ -55,10 +56,14 @@ WINDOWS = ('baseline', 'stimulus', 'feedback')
 # where that term cannot be told apart from the contrast and reward terms.
 # trial_number: disengaged states sit late in sessions, where satiety and
 # signal drift also act, so each state's level is read at the same point.
-FORMULA = ('{response} ~ contrast + side + reward'
+# contrast_correct: the contrast slope on correct trials only (coded contrast ×
+# correct). A pooled slope would mix the correct- and error-trial slopes, which
+# can have opposite signs, in proportion to accuracy, which tracks state; and
+# the error-trial slope is not estimable in engaged states.
+FORMULA = ('{response} ~ contrast_correct + side + reward'
            ' + choice_side + log_response_time + trial_number')
 # The model terms carried forward as neural features; the rest are covariates.
-FEATURES = ['Intercept', 'contrast', 'side', 'reward']
+FEATURES = ['Intercept', 'contrast_correct', 'side', 'reward']
 # Trials a (fiber, state) needs to be fitted, and trials of each outcome.
 MIN_TRIALS = MIN_TRIALS_PERSESSION
 # What one fiber is: its trials are pooled across sessions under these keys.
@@ -71,10 +76,12 @@ N_PERMUTATIONS = 1000
 SEED = 42
 # The PC1 panel's columns and their labels: the intercept is the response
 # level on a balanced average trial, not the raw mean. Side is left out.
-PANEL_FEATURES = {'Intercept': 'level', 'contrast': 'contrast',
+PANEL_FEATURES = {'Intercept': 'level', 'contrast_correct': 'contrast',
                   'reward': 'outcome'}
-# The contrast-coding panels: stimulus-window contrast coefficient against PC1.
+# The contrast-coding panels: the contrast coefficient against PC1, one panel
+# per cohort, one line per fiber and window in the window's color and marker.
 CONTRAST_PANEL_TARGETS = ['VTA-DA', 'SNc-DA']
+CONTRAST_WINDOWS = {'stimulus': ('black', 'o'), 'feedback': ('gray', 'v')}
 RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
 FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 
@@ -137,7 +144,8 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
     """
     measured = frame[frame[window].notna()].assign(response=lambda df: df[window])
     coded = PhotometrySession.code_predictors(measured).assign(
-        trial_number=lambda df: df['trial'] - df['trial'].mean())
+        trial_number=lambda df: df['trial'] - df['trial'].mean(),
+        contrast_correct=lambda df: df['contrast'] * (df['feedbackType'] == 1))
     rows = []
     for state, trials in coded.groupby('state'):
         outcomes = trials['feedbackType'].value_counts()
@@ -362,44 +370,51 @@ def write_tables(states: pd.DataFrame, cohorts: pd.DataFrame,
                 results_dir / f'{window}_{name}.csv', index=False)
 
 
-def plot_pc1_contrast(states: pd.DataFrame) -> plt.Figure:
-    """Stimulus contrast coefficient against PC1, one panel per
-    ``CONTRAST_PANEL_TARGETS`` cohort, as the COSYNE figure's contrast-coding
-    panel draws its standardized differences.
+def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
+                         label_size: float | None = None) -> None:
+    """Contrast coefficient against PC1, one axes per ``CONTRAST_PANEL_TARGETS``
+    cohort, each with its own y-range; one line per fiber and window, in the
+    window's ``CONTRAST_WINDOWS`` color and marker, states colored by their
+    within-mouse PC1 rank (``ddm_hmm_overview.engagement_ranks``). Drawn here
+    and into the COSYNE figure's panel.
 
-    Each fiber's states are joined by a line in the cohort's color; each point
-    is colored by its state's PC1 rank within the mouse
-    (``ddm_hmm_overview.engagement_ranks``), engaged to disengaged.
-
-    Parameters
-    ----------
-    states : pandas.DataFrame
-        The stimulus window's (fiber, state) table: ``target_NM``,
-        ``FIBER_KEYS``, ``state``, ``PC1``, ``contrast``.
-
-    Returns
-    -------
-    matplotlib.figure.Figure
+    ``states`` is every ``CONTRAST_WINDOWS`` window's ``{window}_states``
+    table, concatenated: one row per (window, fiber, state), with
+    ``FIBER_KEYS``, ``state``, ``PC1`` and ``contrast_correct``.
+    ``label_size`` sets the shared x-label's font size (matplotlib's default
+    when None).
     """
     ranks = engagement_ranks(states.rename(columns={'subject': 'mouse'}))
-    rank = states.merge(ranks.rename(columns={'mouse': 'subject'}),
-                        on=['subject', 'state'], suffixes=('', '_ranked'),
-                        how='left')['rank'].set_axis(states.index)
-    cells = states.assign(recording=_fiber_ids(states),
-                          value=states['contrast'])
-    fig, axes = plt.subplots(1, len(CONTRAST_PANEL_TARGETS), sharey=True,
-                             figsize=(3.2 * len(CONTRAST_PANEL_TARGETS), 3))
-    for ax, target_nm in zip(np.atleast_1d(axes), CONTRAST_PANEL_TARGETS):
-        cell = cells[cells['target_NM'] == target_nm]
-        draw_state_encoding_panel(
-            ax, cell, 'PC1', TARGETNM_COLORS[target_nm],
-            dict.fromkeys(cell['recording'], 'o'),
-            rank.loc[cell.index].map(lambda r: STATE_RANK_COLORS[r - 1]))
+    cells = states.assign(
+        recording=_fiber_ids(states), value=states['contrast_correct'],
+        point_color=states.merge(
+            ranks.rename(columns={'mouse': 'subject'}),
+            on=['subject', 'state'], how='left')['rank'].set_axis(
+                states.index).map(lambda r: STATE_RANK_COLORS[r - 1]))
+    for ax, target_nm in zip(axes, CONTRAST_PANEL_TARGETS):
+        for window, (color, marker) in CONTRAST_WINDOWS.items():
+            cell = cells[(cells['target_NM'] == target_nm)
+                         & (cells['window'] == window)]
+            draw_state_encoding_panel(
+                ax, cell, 'PC1', color, dict.fromkeys(cell['recording'], marker),
+                cell['point_color'])
         ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
-        ax.set_xlabel('PC1: disengagement')
         ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
-    np.atleast_1d(axes)[0].set_ylabel('Contrast coefficient')
-    fig.tight_layout()
+    axes[0].set_ylabel('Contrast coefficient')
+    axes[0].figure.supxlabel('PC1: disengagement', fontsize=label_size)
+    axes[0].figure.legend(handles=[
+        Line2D([], [], color=color, marker=marker, markersize=3, label=window)
+        for window, (color, marker) in CONTRAST_WINDOWS.items()],
+        frameon=False, loc='outside upper right', ncols=2, handlelength=1,
+        columnspacing=1)
+
+
+def plot_pc1_contrast(states: pd.DataFrame) -> plt.Figure:
+    """``draw_contrast_coding`` in a figure of its own."""
+    fig, axes = plt.subplots(1, len(CONTRAST_PANEL_TARGETS), squeeze=False,
+                             figsize=(3.2 * len(CONTRAST_PANEL_TARGETS), 3.2),
+                             layout='constrained')
+    draw_contrast_coding(axes[0], states)
     return fig
 
 
@@ -409,8 +424,8 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
     ``{window}_rho.svg`` (DDM parameters) and ``{window}_pc1_rho.svg``
     (behavioral PC1); then every window's PC1 test in one panel,
     ``pc1_panel.svg``, the model-based counterpart of the COSYNE figure's
-    panel F, and the stimulus contrast coefficient against PC1,
-    ``pc1_contrast.svg``."""
+    panel F, and the stimulus and feedback contrast coefficients against
+    PC1, ``pc1_contrast.svg``."""
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     figures = {}
     for window in WINDOWS:
@@ -422,8 +437,9 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
             figures[f'{window}_{name}'] = plot_pair_rho_grid(
                 pd.read_csv(results_dir / f'{window}_{name}.csv'),
                 FEATURES, params, window)
-    figures['pc1_contrast'] = plot_pc1_contrast(
-        pd.read_parquet(results_dir / 'stimulus_states.parquet'))
+    figures['pc1_contrast'] = plot_pc1_contrast(pd.concat(
+        [pd.read_parquet(results_dir / f'{window}_states.parquet')
+         for window in CONTRAST_WINDOWS], ignore_index=True))
     figures['pc1_panel'] = plot_pc1_panel(
         pd.concat([pd.read_csv(results_dir / f'{window}_pc1_rho.csv')
                    for window in WINDOWS]), WINDOWS, PANEL_FEATURES)

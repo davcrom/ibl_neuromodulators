@@ -36,12 +36,13 @@ from iblnm.config import (
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import _draw_traces, draw_state_encoding_panel
+from iblnm.vis import _draw_traces
 from scripts.ddm_hmm_overview import (
     behavioral_frame, engagement_ranks, load_session_states,
 )
 from scripts.ddm_hmm_cca import (
-    FIBER_KEYS, PANEL_FEATURES, RESULTS_DIR as CCA_DIR, WINDOWS,
+    CONTRAST_PANEL_TARGETS, CONTRAST_WINDOWS, PANEL_FEATURES,
+    RESULTS_DIR as CCA_DIR, WINDOWS, draw_contrast_coding,
 )
 from scripts.responses import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
@@ -120,11 +121,6 @@ RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 # Panel F: each response model term's within-fiber ρ against PC1, the
 # disengagement axis, per window (scripts/ddm_hmm_cca.py's pc1_panel).
 STATE_ALPHA = 0.05
-# Panel H: the contrast coefficient against PC1, one axes per DA cohort, at
-# the stimulus (positive) and at feedback (negative: smaller responses on
-# easier trials), each window its line color and marker.
-CONTRAST_TARGETS = ('VTA-DA', 'SNc-DA')
-CONTRAST_WINDOWS = {'stimulus': ('black', 'o'), 'feedback': ('gray', 'v')}
 
 # Panel G's columns: the two populations with both signatures, then NE
 # (response only). Its rows are the halves of each session's trials, so a
@@ -401,7 +397,7 @@ def layout() -> tuple[plt.Figure, dict]:
         'G': g.subplots(1, len(WINDOWS), sharey=True, squeeze=False),
         'H': h.subplots(len(SESSION_HALVES), len(TRACE_TARGETS), sharex=True,
                         sharey=True),
-        'I': i.subplots(1, len(CONTRAST_TARGETS), squeeze=False),
+        'I': i.subplots(1, len(CONTRAST_PANEL_TARGETS), squeeze=False),
     }
     panels['F'] = np.array([[panels['F']]])
     return fig, panels
@@ -508,43 +504,6 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
     colorbar = axes[0, 0].figure.colorbar(
         image, ax=axes[0], shrink=0.8, aspect=30, ticks=[-1, 0, 1])
     colorbar.ax.set_title('ρ with\nPC1', fontsize=LABEL_SIZE)
-
-
-def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame) -> None:
-    """Contrast coefficient against PC1, one axes per ``CONTRAST_TARGETS``
-    cohort, each with its own y-range; one line per fiber and window, in the
-    window's ``CONTRAST_WINDOWS`` color and marker, states colored by
-    engagement rank.
-
-    ``states`` is ``scripts/ddm_hmm_cca.py``'s ``{window}_states.parquet``
-    for every ``CONTRAST_WINDOWS`` window, concatenated: one row per
-    (window, fiber, state).
-    """
-    ranks = engagement_ranks(states.rename(columns={'subject': 'mouse'}))
-    cells = states.assign(
-        recording=states[FIBER_KEYS].astype(str).agg('/'.join, axis=1),
-        value=states['contrast'],
-        point_color=states.merge(
-            ranks.rename(columns={'mouse': 'subject'}),
-            on=['subject', 'state'], how='left')['rank'].set_axis(
-                states.index).map(lambda r: STATE_RANK_COLORS[r - 1]))
-    for ax, target_nm in zip(axes, CONTRAST_TARGETS):
-        for window, (color, marker) in CONTRAST_WINDOWS.items():
-            cell = cells[(cells['target_NM'] == target_nm)
-                         & (cells['window'] == window)]
-            draw_state_encoding_panel(
-                ax, cell, 'PC1', color, dict.fromkeys(cell['recording'], marker),
-                cell['point_color'])
-        ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
-        ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
-    axes[0].set_ylabel('Contrast coefficient')
-    axes[0].figure.supxlabel('PC1: disengagement', fontsize=LABEL_SIZE)
-    # Above the axes, as G's: no corner is clear of data in both cohorts.
-    axes[0].figure.legend(handles=[
-        Line2D([], [], color=color, marker=marker, markersize=3, label=window)
-        for window, (color, marker) in CONTRAST_WINDOWS.items()],
-        frameon=False, loc='outside upper right', ncols=2, handlelength=1,
-        columnspacing=1)
 
 
 def draw_state_traces(axes: np.ndarray, traces: pd.DataFrame) -> None:
@@ -878,7 +837,8 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
     draw_state_traces(panels['H'], store['traces'])
     draw_contrast_coding(panels['I'][0], pd.concat(
         [pd.read_parquet(CCA_DIR / f'{window}_states.parquet')
-         for window in CONTRAST_WINDOWS], ignore_index=True))
+         for window in CONTRAST_WINDOWS], ignore_index=True),
+        label_size=LABEL_SIZE)
     edge_letters(fig, [('E', panels['F'][0, 0], panels['D']),
                        ('F', panels['G'][0, 0]), ('G', panels['H'][0, 0]),
                        ('H', panels['I'][0, 0])])
