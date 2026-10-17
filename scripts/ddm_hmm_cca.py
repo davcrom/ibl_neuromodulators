@@ -516,7 +516,7 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
     axes[0].figure.supxlabel('PC1: disengagement', fontsize=label_size)
     axes[0].figure.legend(handles=[
         Line2D([], [], color=color, marker=marker, markersize=3, alpha=alpha,
-               label=window)
+               label=f'{window} responses')
         for window, (_, color, marker, alpha) in CONTRAST_WINDOWS.items()],
         frameon=False, loc='outside upper right', ncols=2, handlelength=1,
         columnspacing=1)
