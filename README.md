@@ -1199,25 +1199,27 @@ before they are split by state; a state rarely holds enough trials in one
 session. Per response window (`baseline`, `stimulus`, `feedback`) each (fiber, state) is
 fitted by OLS with that window's model (`MODELS`), each holding only what can
 drive activity there, plus the covariates every window shares
-(`choice_side + log_response_time + trial_number`):
+(`choice_side + log_response_time + trial_number + C(eid, Sum)`):
 
 | Window | Model | Tested |
 |---|---|---|
 | baseline | `previous_outcome + log_iti` | `Intercept` |
-| stimulus | `contrast + side + log_iti` | `Intercept`, `contrast`, `side` |
+| stimulus | `contrast + side + side:choice_side + log_iti` | `Intercept`, `contrast`, `side` |
 | feedback | `reward + contrast_correct + contrast_error + side` | `Intercept`, `reward`, `contrast_correct`, `contrast_error` |
 
 Before the stimulus nothing of the coming trial can act, but the previous
 outcome can, and disengaged states err more; `log_iti`, stimulus onset less
 the previous trial's feedback, grows as a restless mouse restarts its
-quiescence. At the stimulus the outcome is not yet known. At feedback the
-prediction error scales with contrast with a different sign on each outcome,
-so each outcome gets its own contrast slope, centered within the state and
-the outcome: `reward` is then the correct − error difference at each
-outcome's own mean contrast, with no extrapolation. An engaged state can err
-at one contrast only; its `contrast_error` column is then all zero, the term
-is left out of that state's formula, its value is NaN, and the rest of its fit
-stands.
+quiescence. At the stimulus the outcome is not yet known, but accuracy is
+held fixed: `side:choice_side` is the trial being correct, the states are
+fitted on it, and it rises with contrast, so without it a state's contrast
+slope would carry its share of correct trials. At feedback the prediction
+error scales with contrast with a different sign on each outcome, so each
+outcome gets its own contrast slope, centered over the fiber's trials of that
+outcome: `reward` is then the correct − error difference at the same pair of
+contrasts in every state. An engaged state can err at one contrast only; its
+error slope is then undefined, the term is left out of that state's formula,
+its value is NaN, and the rest of its fit stands.
 
 The other predictors are coded as in the response models
 (`config.PREDICTOR_TRANSFORMS`), once over the whole fiber, so every state's
@@ -1225,7 +1227,10 @@ intercept sits at the same contrast, response time and point in the session.
 `choice_side` and `log_response_time` are covariates because the states are
 fitted on choices and their timing; `trial_number`, the within-session trial
 index, because disengaged states sit late in sessions, where satiety and
-signal drift also act. The timing is `log_response_time`, stimulus onset to
+signal drift also act; the session, because a state's share of trials varies
+by session, so without it a state's coefficients would carry its sessions'
+offsets. Sum coding keeps the intercept at the mean over sessions. The timing
+is `log_response_time`, stimulus onset to
 choice, which is the `rt` the DDM-HMM is fitted on; figures and prose call it
 "reaction time", though in code `reaction_time` means stimulus onset to first
 movement. A state is fitted only with `config.MIN_TRIALS_PERSESSION` (50)
@@ -1254,9 +1259,12 @@ The CCA searches over weightings, so with 15 to 42 rows per cohort a large
 canonical correlation arises from noise alone. Each pair of a coefficient and
 a DDM parameter is therefore also tested on its own (`pair_correlations`):
 Spearman ρ within fiber, both centered on the fiber's
-mean, p on n − fibers − 1 degrees of freedom
-(`analysis.repeated_measures_spearman`), with Benjamini-Hochberg q-values
-within each (window, cohort), 12 tests per family. Conclusions are drawn
+mean (`analysis.repeated_measures_spearman`). Its p-value comes from the CCA's
+null: 1000 reassignments (seed 42) of the parameter among each mouse's states,
+the same on each of its fibers. A mouse's fibers share its states' parameters,
+so a t test on fiber degrees of freedom would count one mouse's states twice.
+Benjamini-Hochberg q-values are taken within each (window, cohort), 12 tests
+per family. Conclusions are drawn
 within a cohort, never by comparing cohorts. The same test runs against the
 overview's behavioral PC1 alone (4 tests per family), `behavioral_pc1`
 computing it with `ddm_hmm_overview.param_components` over the overview's
