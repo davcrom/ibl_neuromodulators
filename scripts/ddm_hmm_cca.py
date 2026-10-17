@@ -374,8 +374,9 @@ def pair_correlations(rows: pd.DataFrame, params: list[str] = PARAMS,
     through ``repeated_measures_spearman`` grouped by fiber: both centered
     within fiber, p from ``n_permutations`` reassignments of the parameter
     among each mouse's states (``_permuted_rho``). q is
-    Benjamini–Hochberg within each (window, cohort), the family conclusions
-    are drawn from; cohorts are never compared. Every cohort is tested,
+    Benjamini–Hochberg within each cohort across every window in ``rows``,
+    the family a target's conclusions are drawn from; cohorts are never
+    compared. Every cohort is tested,
     whatever its size.
 
     Parameters
@@ -405,7 +406,7 @@ def pair_correlations(rows: pd.DataFrame, params: list[str] = PARAMS,
                      n_permutations, seed)]))
         for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
         for feature in MODELS[window][1] for param in params])
-    return add_fdr_qvalues(pairs, group_cols=['window', 'target_NM'])
+    return add_fdr_qvalues(pairs, group_cols=['target_NM'])
 
 
 def _permuted_rho(cohort: pd.DataFrame, feature: str, param: str,

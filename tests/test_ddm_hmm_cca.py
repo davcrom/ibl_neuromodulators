@@ -517,6 +517,23 @@ def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
             multipletests(cohort['p_value'], method='fdr_bh')[1])
 
 
+def test_pair_correlations_corrects_each_target_across_windows():
+    """One target's tests in every window form one family: a target's
+    conclusions draw on all its windows."""
+    from statsmodels.stats.multitest import multipletests
+    rng = np.random.default_rng(2)
+    stimulus = _cohort_rows(rng, 'VTA-DA', 6, tracking=True)
+    rows = pd.concat([stimulus, stimulus.assign(window='baseline')],
+                     ignore_index=True)
+
+    pairs = cca.pair_correlations(rows, params=['B_centered'],
+                                  n_permutations=200)
+
+    assert set(pairs['window']) == {'baseline', 'stimulus'}
+    np.testing.assert_allclose(
+        pairs['q_value'], multipletests(pairs['p_value'], method='fdr_bh')[1])
+
+
 def test_pair_correlations_counts_mice_not_fibers():
     """A second fiber per mouse carrying the same values adds no evidence:
     every p-value matches the one-fiber cohort's, since a mouse's fibers share

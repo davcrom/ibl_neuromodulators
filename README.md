@@ -1265,10 +1265,11 @@ mean (`analysis.repeated_measures_spearman`). Its p-value comes from the CCA's
 null: 1000 reassignments (seed 42) of the parameter among each mouse's states,
 the same on each of its fibers. A mouse's fibers share its states' parameters,
 so a t test on fiber degrees of freedom would count one mouse's states twice.
-Benjamini-Hochberg q-values are taken within each (window, cohort), 12 tests
-per family. Conclusions are drawn
+Benjamini-Hochberg q-values are taken within each cohort across all three
+windows, 24 tests per family, because a target's conclusions draw on every
+window. Conclusions are drawn
 within a cohort, never by comparing cohorts. The same test runs against the
-overview's behavioral PC1 alone (4 tests per family), `behavioral_pc1`
+overview's behavioral PC1 alone (8 tests per family), `behavioral_pc1`
 computing it with `ddm_hmm_overview.param_components` over the overview's
 behavioral scope, so it is the PC1 of the overview's population figures.
 
