@@ -483,14 +483,14 @@ def test_plot_pc1_contrast_plots_each_target_states_colored_by_rank():
         'subject': ['m1'] * 3 + ['m2'] * 3 + ['m3'] * 3,
         'hemisphere': 'l', 'state': [0, 1, 2] * 3,
         'PC1': [0.5, -0.5, 0.0, 1.0, 2.0, 3.0, 0.0, 0.1, 0.2],
-        'contrast_shrunk': [0.1, 0.3, 0.2, 0.4, 0.5, 0.6, 9.0, 9.0, 9.0]})
+        'contrast': [0.1, 0.3, 0.2, 0.4, 0.5, 0.6, 9.0, 9.0, 9.0]})
 
     fig = cca.plot_pc1_contrast(states)
 
     for ax, target_nm in zip(fig.axes, cca.CONTRAST_PANEL_TARGETS):
         cohort = states[states['target_NM'] == target_nm].sort_values('PC1')
         np.testing.assert_allclose(ax.collections[0].get_offsets(),
-                                   cohort[['PC1', 'contrast_shrunk']])
+                                   cohort[['PC1', 'contrast']])
         np.testing.assert_allclose(
             ax.collections[0].get_facecolors()[:, :3],
             [to_rgba(c)[:3] for c in STATE_RANK_COLORS])
@@ -504,7 +504,7 @@ def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
         pd.DataFrame({'target_NM': ['VTA-DA'] * 2 + ['SNc-DA'] * 2,
                       'subject': ['m1', 'm1', 'm2', 'm2'], 'hemisphere': 'l',
                       'state': [0, 1, 0, 1], 'PC1': rng.normal(size=4),
-                      'contrast_shrunk': rng.normal(size=4),
+                      'contrast': rng.normal(size=4),
                       'neural_score': rng.normal(size=4),
                       'ddm_score': rng.normal(size=4)}).to_parquet(
             tmp_path / f'{window}_states.parquet')

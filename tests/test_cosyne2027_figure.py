@@ -146,7 +146,7 @@ def test_draw_contrast_coding_one_axes_per_target_lines_by_window():
     states = pd.DataFrame([
         {'window': window, 'target_NM': target_nm, 'subject': f'M{c}',
          'hemisphere': 'l', 'state': state, 'PC1': pc1[state],
-         'contrast_shrunk': (1 if window == 'stimulus' else -1)
+         'contrast': (1 if window == 'stimulus' else -1)
          * (10 * c + state)}
         for c, target_nm in enumerate(fig1.CONTRAST_TARGETS)
         for window in fig1.CONTRAST_WINDOWS for state in pc1])

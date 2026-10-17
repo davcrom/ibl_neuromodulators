@@ -396,7 +396,8 @@ def plot_pc1_contrast(states: pd.DataFrame) -> plt.Figure:
     ----------
     states : pandas.DataFrame
         The stimulus window's (fiber, state) table: ``target_NM``,
-        ``FIBER_KEYS``, ``state``, ``PC1``, ``contrast_shrunk``.
+        ``FIBER_KEYS``, ``state``, ``PC1``, ``contrast`` (the raw
+        coefficient; shrinkage is for the CCA only).
 
     Returns
     -------
@@ -407,7 +408,7 @@ def plot_pc1_contrast(states: pd.DataFrame) -> plt.Figure:
                         on=['subject', 'state'], suffixes=('', '_ranked'),
                         how='left')['rank'].set_axis(states.index)
     cells = states.assign(recording=_fiber_ids(states),
-                          value=states['contrast_shrunk'])
+                          value=states['contrast'])
     fig, axes = plt.subplots(1, len(CONTRAST_PANEL_TARGETS), sharey=True,
                              figsize=(3.2 * len(CONTRAST_PANEL_TARGETS), 3))
     for ax, target_nm in zip(np.atleast_1d(axes), CONTRAST_PANEL_TARGETS):
