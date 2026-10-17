@@ -102,8 +102,8 @@ PANEL_FEATURES = {
     'baseline': {'Intercept': 'level'},
     'stimulus': {'Intercept': 'level', 'contrast': 'contrast'},
     'feedback': {'Intercept': 'level', 'reward': 'outcome',
-                 'contrast_correct': 'contrast, correct',
-                 'contrast_error': 'contrast, error'},
+                 'contrast_correct': 'contrast\n(correct)',
+                 'contrast_error': 'contrast\n(error)'},
 }
 # The contrast-coding panels: each window's contrast coefficient against PC1,
 # one panel per cohort, one line per fiber and window: window -> (feature,

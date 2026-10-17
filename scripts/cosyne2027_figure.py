@@ -29,6 +29,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
+from matplotlib.transforms import Bbox
 
 from iblnm.config import (
     ANALYSIS_CONTRASTS, DDM_HMM_K, NM_CMAPS, PROJECT_ROOT, RESPONSES,
@@ -852,6 +853,9 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
         # Tight y ticks: three panels share the column.
         ax.tick_params(axis='y', pad=1)
         ax.yaxis.set_major_locator(MaxNLocator(3))
+    # F, G and H level at the top; F's group carries its colorbar.
+    align_tops(fig, [panels['G'][0, 0].figure.axes, list(panels['H'].flat),
+                     list(panels['I'].flat)])
     edge_letters(fig, [('E', panels['F'][0, 0], panels['D']),
                        ('F', panels['G'][0, 0]), ('G', panels['H'][0, 0]),
                        ('H', panels['I'][0, 0])])
@@ -861,6 +865,31 @@ def render(store: dict) -> tuple[plt.Figure, list[tuple]]:
                        ('B', panels['brains'][0])], x_from=panels['G'][0, 0])
     place_contrast_key(panels['etas'])
     return fig, slots
+
+
+def align_tops(fig: plt.Figure, groups: list[list[plt.Axes]]) -> None:
+    """Level the tops of side-by-side panels that sit in separate subfigures.
+
+    Constrained layout aligns axes only within one subfigure, so panels whose
+    titles and legends differ start at different heights. This lays the
+    figure out, freezes it (the layout engine is switched off, so a later
+    draw keeps these positions), and squeezes each group of axes vertically
+    about its own bottom until its top meets the lowest group's top. Rows
+    within a group keep their proportions.
+    """
+    fig.canvas.draw()
+    fig.set_layout_engine('none')
+    extents = [[ax.get_window_extent() for ax in group] for group in groups]
+    top = min(max(box.y1 for box in boxes) for boxes in extents)
+    for group, boxes in zip(groups, extents):
+        bottom = min(box.y0 for box in boxes)
+        scale = (top - bottom) / (max(box.y1 for box in boxes) - bottom)
+        for ax, box in zip(group, boxes):
+            squeezed = Bbox.from_extents(
+                box.x0, bottom + (box.y0 - bottom) * scale,
+                box.x1, bottom + (box.y1 - bottom) * scale)
+            ax.set_position(squeezed.transformed(
+                ax.figure.transSubfigure.inverted()))
 
 
 def edge_letters(fig: plt.Figure, items: list[tuple],

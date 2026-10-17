@@ -155,3 +155,35 @@ def test_label_engagement_keeps_extreme_states_only():
         {'trial': 0, 'engagement': 'disengaged'},
         {'trial': 1, 'engagement': 'engaged'},
         {'trial': 3, 'engagement': 'engaged'}]
+
+
+# =========================================================================
+# align_tops
+# =========================================================================
+
+def test_align_tops_brings_every_group_to_the_lowest_top_keeping_bottoms():
+    """Three subfigures whose decorations leave their axes at different
+    heights end level with the lowest; each group keeps its bottom, and a
+    two-row group keeps its rows' proportions."""
+    fig = plt.figure(figsize=(6, 3), layout='constrained')
+    left, middle, right = fig.subfigures(1, 3)
+    single = left.subplots()
+    stacked = middle.subplots(2, 1)
+    titled = right.subplots()
+    titled.set_title('two\nlines\nof title')
+    groups = [[single], list(stacked), [titled]]
+    fig.canvas.draw()
+    before = [[ax.get_window_extent() for ax in group] for group in groups]
+
+    fig1.align_tops(fig, groups)
+    fig.canvas.draw()
+    after = [[ax.get_window_extent() for ax in group] for group in groups]
+
+    tops = [max(box.y1 for box in group) for group in after]
+    assert tops == pytest.approx([before[2][0].y1] * 3)
+    for old, new in zip(before, after):
+        assert min(box.y0 for box in new) == pytest.approx(
+            min(box.y0 for box in old))
+    upper, lower = after[1]
+    assert upper.height == pytest.approx(lower.height)
+    plt.close(fig)
