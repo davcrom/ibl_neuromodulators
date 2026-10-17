@@ -89,11 +89,15 @@ FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
     """One session's measured frame, narrowed to the trials the models fit.
 
-    Drops the no-response state's trials (``behavioral_frame``, which also sets
-    ``state``), adds ``reaction_time`` and ``response_time`` from stimulus
-    onset as ``PhotometrySession.extract_trial_timings`` defines them, and
-    keeps the trials clearing ``responses.MODEL_TRIAL_CRITERIA``. A midline
-    fiber's missing hemisphere becomes ``''``, so it groups as a fiber.
+    First adds, per fiber from the full trial sequence, ``previous_outcome``
+    (the trial before's ``feedbackType``) and ``iti`` (stimulus onset less the
+    trial before's feedback, seconds); a fiber's first trial has neither. Then
+    drops the no-response state's trials (``behavioral_frame``, which also
+    sets ``state``), adds ``reaction_time`` and ``response_time`` from
+    stimulus onset as ``PhotometrySession.extract_trial_timings`` defines
+    them, and keeps the trials clearing ``responses.MODEL_TRIAL_CRITERIA``. A
+    midline fiber's missing hemisphere becomes ``''``, so it groups as a
+    fiber.
 
     Parameters
     ----------
@@ -105,9 +109,14 @@ def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        The kept rows, with ``state``, the two timings and a filled
-        ``hemisphere``.
+        The kept rows, with ``state``, the two timings, ``previous_outcome``,
+        ``iti`` and a filled ``hemisphere``.
     """
+    previous = frame.sort_values('trial').groupby('brain_region')[
+        ['feedbackType', 'feedback_times']].shift()
+    frame = frame.assign(
+        previous_outcome=previous['feedbackType'],
+        iti=frame['stimOnTrigger_times'] - previous['feedback_times'])
     frame = behavioral_frame(frame, attrs)[0].assign(
         reaction_time=lambda df: _event_diff(df, 'firstMovement_times',
                                              STIM_ONSET_EVENT),

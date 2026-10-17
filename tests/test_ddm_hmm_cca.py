@@ -25,6 +25,8 @@ def _session_frame():
         'stimOnTrigger_times': [10.0, 20.0, 30.0, 40.0, 50.0, 60.0],
         'firstMovement_times': [10.2, 20.3, 30.4, 40.01, 49.9, 60.1],
         'response_times': [10.5, 20.6, 30.7, 40.03, 50.4, 60.8],
+        'feedback_times': [10.6, 20.7, 30.8, 40.13, 50.5, 60.9],
+        'brain_region': ['VTA'] * 6,
         'choice': [1, 1, 0, -1, 1, -1],
         'contrast': [25.0] * 6,
         'stim_side': ['left'] * 6,
@@ -56,6 +58,26 @@ def test_prepare_trials_adds_timings_and_applies_the_model_criteria():
     np.testing.assert_allclose(prepared['response_time'], [0.5, 0.8])
     assert list(prepared['state']) == [0, 1]
     assert list(prepared['hemisphere']) == ['l', '']
+
+
+def test_prepare_trials_adds_previous_outcome_and_iti_within_each_fiber():
+    """Taken from the trial before in the full sequence, dropped trials
+    included, and never across fibers: each fiber's first trial has none.
+
+    The ITI is stimulus onset less the previous trial's feedback.
+    """
+    session = _session_frame()
+    frame = pd.concat([session, session.assign(brain_region='SNc')],
+                      ignore_index=True)
+
+    prepared = cca.prepare_trials(frame, _ATTRS).set_index(
+        ['brain_region', 'trial'])
+
+    for region in ('VTA', 'SNc'):
+        assert np.isnan(prepared.loc[(region, 0), 'previous_outcome'])
+        assert np.isnan(prepared.loc[(region, 0), 'iti'])
+        assert prepared.loc[(region, 5), 'previous_outcome'] == -1
+        assert prepared.loc[(region, 5), 'iti'] == pytest.approx(60.0 - 50.5)
 
 
 # =========================================================================
