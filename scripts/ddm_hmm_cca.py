@@ -52,18 +52,29 @@ K = DDM_HMM_K
 # task slopes precede the stimulus and should sit near zero, so its intercept,
 # the pre-stimulus level, is the feature that carries information.
 WINDOWS = ('baseline', 'stimulus', 'feedback')
-# No contrast:reward term: an engaged state errs only at the hardest contrast,
-# where that term cannot be told apart from the contrast and reward terms.
-# trial_number: disengaged states sit late in sessions, where satiety and
-# signal drift also act, so each state's level is read at the same point.
-# contrast_correct: the contrast slope on correct trials only (coded contrast ×
-# correct). A pooled slope would mix the correct- and error-trial slopes, which
-# can have opposite signs, in proportion to accuracy, which tracks state; and
-# the error-trial slope is not estimable in engaged states.
-FORMULA = ('{response} ~ contrast_correct + side + reward'
-           ' + choice_side + log_response_time + trial_number')
-# The model terms carried forward as neural features; the rest are covariates.
-FEATURES = ['Intercept', 'contrast_correct', 'side', 'reward']
+# Covariates of every window: the states are fitted on choices and their
+# timing, and disengaged states sit late in sessions, where satiety and signal
+# drift also act.
+COVARIATES = ' + choice_side + log_response_time + trial_number'
+# Window -> (formula, the terms tested as neural features). Each window holds
+# only what can drive activity there:
+# - baseline: nothing of the coming trial; the previous outcome (disengaged
+#   states err more) and the inter-trial interval (log_iti, which grows as a
+#   restless mouse restarts its quiescence).
+# - stimulus: contrast and side; the outcome is not yet known.
+# - feedback: the outcome, and the prediction error's scaling with contrast,
+#   one slope per outcome (contrast centered within each state and outcome,
+#   so a state whose errors share one contrast holds an all-zero
+#   contrast_error and keeps the rest of its fit).
+MODELS = {
+    'baseline': ('{response} ~ previous_outcome + log_iti' + COVARIATES,
+                 ['Intercept']),
+    'stimulus': ('{response} ~ contrast + side + log_iti' + COVARIATES,
+                 ['Intercept', 'contrast', 'side']),
+    'feedback': ('{response} ~ reward + contrast_correct + contrast_error'
+                 ' + side' + COVARIATES,
+                 ['Intercept', 'reward', 'contrast_correct', 'contrast_error']),
+}
 # Trials a (fiber, state) needs to be fitted, and trials of each outcome.
 MIN_TRIALS = MIN_TRIALS_PERSESSION
 # What one fiber is: its trials are pooled across sessions under these keys.
@@ -74,14 +85,22 @@ PARAMS = ['B', 'k', 'contra_bias']
 MIN_COHORT_ROWS = 10
 N_PERMUTATIONS = 1000
 SEED = 42
-# The PC1 panel's columns and their labels: the intercept is the response
-# level on a balanced average trial, not the raw mean. Side is left out.
-PANEL_FEATURES = {'Intercept': 'level', 'contrast_correct': 'contrast',
-                  'reward': 'outcome'}
-# The contrast-coding panels: the contrast coefficient against PC1, one panel
-# per cohort, one line per fiber and window in the window's color and marker.
+# The PC1 panel: window -> (feature -> column label). The intercept is the
+# response level on an average trial of the state, not the raw mean. Side is
+# left out.
+PANEL_FEATURES = {
+    'baseline': {'Intercept': 'level'},
+    'stimulus': {'Intercept': 'level', 'contrast': 'contrast'},
+    'feedback': {'Intercept': 'level', 'reward': 'outcome',
+                 'contrast_correct': 'contrast, correct',
+                 'contrast_error': 'contrast, error'},
+}
+# The contrast-coding panels: each window's contrast coefficient against PC1,
+# one panel per cohort, one line per fiber and window: window -> (feature,
+# line color, marker). At feedback, the correct-trial slope.
 CONTRAST_PANEL_TARGETS = ['VTA-DA', 'SNc-DA']
-CONTRAST_WINDOWS = {'stimulus': ('black', 'o'), 'feedback': ('gray', 'v')}
+CONTRAST_WINDOWS = {'stimulus': ('contrast', 'black', 'o'),
+                    'feedback': ('contrast_correct', 'gray', 'v')}
 RESULTS_DIR = DDM_HMM_RESULTS_DIR / 'cca'
 FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 
@@ -127,14 +146,17 @@ def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
 
 
 def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
-    """One OLS fit of one window's response per DDM state of one fiber.
+    """One OLS fit of one window's response, by its ``MODELS`` entry, per DDM
+    state of one fiber.
 
     The predictors are coded once over the fiber's trials, before the split by
-    state, so centered contrast, ``log_response_time`` and ``trial_number``
-    (the within-session ``trial`` index) mean the same in every state. A state is fitted only with at least ``MIN_TRIALS`` trials and
-    ``MIN_OUTCOME_TRIALS`` of each outcome, which keep the ``reward`` term
-    estimable; a state that falls short, or whose
-    design ``fit_ols`` rejects, has no row.
+    state, so centered contrast, ``log_response_time``, ``log_iti`` and
+    ``trial_number`` (the within-session ``trial`` index) mean the same in
+    every state; the per-outcome contrast slopes alone are centered within
+    the state (``_outcome_contrast_slopes``). A state is fitted only with at
+    least ``MIN_TRIALS`` trials and ``MIN_OUTCOME_TRIALS`` of each outcome; a
+    term whose column is all zero in the state is left out; a state that
+    falls short, or whose design ``fit_ols`` still rejects, has no row.
 
     Parameters
     ----------
@@ -148,26 +170,58 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
     -------
     pandas.DataFrame
         One row per fitted state: ``window``, ``state``, ``n_trials``, and per
-        ``FEATURES`` entry its coefficient (``{feature}``) and standard error
-        (``{feature}_se``). Empty if no state is fitted.
+        feature of the window's ``MODELS`` entry its coefficient
+        (``{feature}``) and standard error (``{feature}_se``), NaN for a term
+        left out as empty. Empty if no state is fitted.
     """
+    formula, features = MODELS[window]
     measured = frame[frame[window].notna()].assign(response=lambda df: df[window])
     coded = PhotometrySession.code_predictors(measured).assign(
         trial_number=lambda df: df['trial'] - df['trial'].mean(),
-        contrast_correct=lambda df: df['contrast'] * (df['feedbackType'] == 1))
+        previous_outcome=lambda df: df['previous_outcome'] / 2,
+        log_iti=lambda df: np.log10(df['iti']) - np.log10(df['iti']).mean())
     rows = []
     for state, trials in coded.groupby('state'):
         outcomes = trials['feedbackType'].value_counts()
         if (len(trials) < MIN_TRIALS
                 or min(outcomes.get(1, 0), outcomes.get(-1, 0)) < MIN_OUTCOME_TRIALS):
             continue
-        fit = fit_ols(FORMULA.format(response='response'), trials)
+        trials = _outcome_contrast_slopes(trials)
+        fit = fit_ols(_drop_empty_terms(formula, trials).format(
+            response='response'), trials)
         if fit is None:
             continue
         rows.append({'window': window, 'state': state, 'n_trials': len(trials),
-                     **fit.params[FEATURES].to_dict(),
-                     **fit.bse[FEATURES].add_suffix('_se').to_dict()})
+                     **fit.params.reindex(features).to_dict(),
+                     **fit.bse.reindex(features).add_suffix('_se').to_dict()})
     return pd.DataFrame(rows)
+
+
+def _outcome_contrast_slopes(trials: pd.DataFrame) -> pd.DataFrame:
+    """Add ``contrast_correct`` and ``contrast_error``: coded contrast on that
+    outcome's trials, centered over them, 0 on the other outcome's.
+
+    Centering within the outcome keeps each slope out of the outcome term,
+    which is then the correct − error difference at each outcome's own mean
+    contrast, with no extrapolation."""
+    slopes = {}
+    for name, value in (('contrast_correct', 1), ('contrast_error', -1)):
+        on = trials['feedbackType'] == value
+        slopes[name] = np.where(on, trials['contrast']
+                                - trials.loc[on, 'contrast'].mean(), 0.0)
+    return trials.assign(**slopes)
+
+
+def _drop_empty_terms(formula: str, trials: pd.DataFrame) -> str:
+    """``formula`` less every term whose column is all zero in ``trials``.
+
+    A state whose errors share one contrast holds an all-zero
+    ``contrast_error``: its slope is undefined, not zero, so the term is left
+    out and the feature comes back NaN while the other terms stand."""
+    response, terms = formula.split(' ~ ')
+    kept = [term for term in terms.split(' + ')
+            if term not in trials or trials[term].abs().gt(1e-12).any()]
+    return f"{response} ~ {' + '.join(kept)}"
 
 
 def ddm_block(subject: str, attrs: dict, hemisphere: str) -> pd.DataFrame:
@@ -230,16 +284,17 @@ def _fiber_ids(rows: pd.DataFrame) -> pd.Series:
     return rows[FIBER_KEYS].astype(str).agg('/'.join, axis=1)
 
 
-def _fit_cohort(cohort: pd.DataFrame, seed: int) -> CCAResult:
-    """One canonical variate of coefficients against centered parameters.
+def _fit_cohort(cohort: pd.DataFrame, features: list[str],
+                seed: int) -> CCAResult:
+    """One canonical variate of ``features`` against centered parameters.
 
     The null reassigns DDM rows among each mouse's own states, the same
     reassignment on each of its fibers, since centering left the DDM block
-    only within-mouse variation.
+    only within-mouse variation. A row NaN in any feature is left out.
     """
     permute = partial(within_group_permutation, _fiber_ids(cohort).to_numpy(),
                       cohort['subject'].to_numpy(), cohort['state'].to_numpy())
-    return fit_cca(cohort[FEATURES],
+    return fit_cca(cohort[features],
                    cohort[[f'{p}_centered' for p in PARAMS]].set_axis(PARAMS, axis=1),
                    n_components=1, n_permutations=N_PERMUTATIONS, seed=seed,
                    permute=permute)
@@ -255,7 +310,7 @@ def cohort_cca(rows: pd.DataFrame,
     ----------
     rows : pandas.DataFrame
         (fiber, state) rows carrying ``window``, ``FIBER_KEYS``, ``state``,
-        one column per ``FEATURES`` coefficient and ``{param}_centered``.
+        that window's ``MODELS`` features and ``{param}_centered``.
     seed : int
         Seed of every cohort's permutation draws.
 
@@ -274,12 +329,15 @@ def cohort_cca(rows: pd.DataFrame,
     scored = rows.assign(neural_score=np.nan, ddm_score=np.nan)
     summaries = []
     for window, window_rows in rows.groupby('window'):
+        features = MODELS[window][1]
+        # A row with an undefined feature (an error slope where every error
+        # shares one contrast) sits out the CCA.
         cohorts = {target_nm: cohort for target_nm, cohort
-                   in window_rows.groupby('target_NM')
+                   in window_rows.dropna(subset=features).groupby('target_NM')
                    if len(cohort) >= MIN_COHORT_ROWS}
         if not cohorts:
             continue
-        results = align_cca_signs({target_nm: _fit_cohort(cohort, seed)
+        results = align_cca_signs({target_nm: _fit_cohort(cohort, features, seed)
                                    for target_nm, cohort in cohorts.items()})
         for target_nm, result in results.items():
             index = cohorts[target_nm].index
@@ -310,8 +368,8 @@ def pair_correlations(rows: pd.DataFrame,
     Parameters
     ----------
     rows : pandas.DataFrame
-        (fiber, state) rows carrying ``window``, ``FIBER_KEYS``, one column
-        per ``FEATURES`` coefficient and one per ``params`` entry.
+        (fiber, state) rows carrying ``window``, ``FIBER_KEYS``, that
+        window's ``MODELS`` features and one column per ``params`` entry.
     params : list of str
         The per-state parameters tested: the DDM parameters, or the
         behavioral ``PC1``.
@@ -330,7 +388,7 @@ def pair_correlations(rows: pd.DataFrame,
                      cohort[feature], cohort[param],
                      fibers[cohort.index])]))
         for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
-        for feature in FEATURES for param in params])
+        for feature in MODELS[window][1] for param in params])
     return add_fdr_qvalues(pairs, group_cols=['window', 'target_NM'])
 
 
@@ -389,21 +447,22 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
 
     ``states`` is every ``CONTRAST_WINDOWS`` window's ``{window}_states``
     table, concatenated: one row per (window, fiber, state), with
-    ``FIBER_KEYS``, ``state``, ``PC1`` and ``contrast_correct``.
+    ``FIBER_KEYS``, ``state``, ``PC1`` and each window's contrast feature.
     ``label_size`` sets the shared x-label's font size (matplotlib's default
     when None).
     """
     ranks = engagement_ranks(states.rename(columns={'subject': 'mouse'}))
     cells = states.assign(
-        recording=_fiber_ids(states), value=states['contrast_correct'],
+        recording=_fiber_ids(states),
         point_color=states.merge(
             ranks.rename(columns={'mouse': 'subject'}),
             on=['subject', 'state'], how='left')['rank'].set_axis(
                 states.index).map(lambda r: STATE_RANK_COLORS[r - 1]))
     for ax, target_nm in zip(axes, CONTRAST_PANEL_TARGETS):
-        for window, (color, marker) in CONTRAST_WINDOWS.items():
+        for window, (feature, color, marker) in CONTRAST_WINDOWS.items():
             cell = cells[(cells['target_NM'] == target_nm)
                          & (cells['window'] == window)]
+            cell = cell.assign(value=cell[feature])
             draw_state_encoding_panel(
                 ax, cell, 'PC1', color, dict.fromkeys(cell['recording'], marker),
                 cell['point_color'])
@@ -413,7 +472,7 @@ def draw_contrast_coding(axes: np.ndarray, states: pd.DataFrame,
     axes[0].figure.supxlabel('PC1: disengagement', fontsize=label_size)
     axes[0].figure.legend(handles=[
         Line2D([], [], color=color, marker=marker, markersize=3, label=window)
-        for window, (color, marker) in CONTRAST_WINDOWS.items()],
+        for window, (_, color, marker) in CONTRAST_WINDOWS.items()],
         frameon=False, loc='outside upper right', ncols=2, handlelength=1,
         columnspacing=1)
 
@@ -441,17 +500,17 @@ def plot_figures(results_dir: Path = RESULTS_DIR) -> None:
         figures[window] = plot_cohort_cca_summary(
             pd.read_parquet(results_dir / f'{window}_states.parquet'),
             pd.read_csv(results_dir / f'{window}_cohorts.csv'),
-            FEATURES, PARAMS, window)
+            MODELS[window][1], PARAMS, window)
         for name, params in [('rho', PARAMS), ('pc1_rho', ['PC1'])]:
             figures[f'{window}_{name}'] = plot_pair_rho_grid(
                 pd.read_csv(results_dir / f'{window}_{name}.csv'),
-                FEATURES, params, window)
+                MODELS[window][1], params, window)
     figures['pc1_contrast'] = plot_pc1_contrast(pd.concat(
         [pd.read_parquet(results_dir / f'{window}_states.parquet')
          for window in CONTRAST_WINDOWS], ignore_index=True))
     figures['pc1_panel'] = plot_pc1_panel(
         pd.concat([pd.read_csv(results_dir / f'{window}_pc1_rho.csv')
-                   for window in WINDOWS]), WINDOWS, PANEL_FEATURES)
+                   for window in WINDOWS]), PANEL_FEATURES)
     for name, fig in figures.items():
         fig.savefig(FIGURES_DIR / f'{name}.svg', bbox_inches='tight')
         plt.close(fig)

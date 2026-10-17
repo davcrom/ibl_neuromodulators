@@ -394,7 +394,8 @@ def layout() -> tuple[plt.Figure, dict]:
         # Separate subfigures, so E's axis labels do not shrink D's row.
         **{key: sub.subplots() for key, sub in zip(
             'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0], wspace=0))},
-        'G': g.subplots(1, len(WINDOWS), sharey=True, squeeze=False),
+        'G': g.subplots(1, len(WINDOWS), sharey=True, squeeze=False,
+                        width_ratios=[len(PANEL_FEATURES[w]) for w in WINDOWS]),
         'H': h.subplots(len(SESSION_HALVES), len(TRACE_TARGETS), sharex=True,
                         sharey=True),
         'I': i.subplots(1, len(CONTRAST_PANEL_TARGETS), squeeze=False),
@@ -471,8 +472,8 @@ def draw_state_space(ax: plt.Axes, values: pd.DataFrame) -> None:
 
 
 def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
-    """Within-fiber ρ of each ``PANEL_FEATURES`` model term against PC1, one
-    axes per window in ``WINDOWS``, populations in rows, cells with
+    """Within-fiber ρ of each window's ``PANEL_FEATURES`` model terms against
+    PC1, one axes per window in ``WINDOWS``, populations in rows, cells with
     q < ``STATE_ALPHA`` outlined (``vis.plot_pc1_panel``'s layout, drawn into
     this figure's axes).
 
@@ -481,9 +482,10 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
     ``rho``, ``q_value``.
     """
     for ax, window in zip(axes[0], WINDOWS):
+        labels = PANEL_FEATURES[window]
         rho, q = (pairs[pairs['window'] == window]
                   .pivot(index='target_NM', columns='feature', values=value)
-                  .reindex(index=list(TARGETS), columns=list(PANEL_FEATURES))
+                  .reindex(index=list(TARGETS), columns=list(labels))
                   for value in ('rho', 'q_value'))
         image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
                           aspect='auto', interpolation='nearest')
@@ -493,8 +495,8 @@ def draw_pc1_panel(axes: np.ndarray, pairs: pd.DataFrame) -> None:
             ax.add_patch(Rectangle((col - 0.5, row - 0.5), 1, 1, fill=False,
                                    edgecolor='k', linewidth=1.6,
                                    clip_on=False))
-        ax.set_xticks(range(len(PANEL_FEATURES)),
-                      list(PANEL_FEATURES.values()), rotation=45, ha='right')
+        ax.set_xticks(range(len(labels)), list(labels.values()),
+                      rotation=45, ha='right')
         ax.set_title(window, pad=2)
     # Populations as the strip labels them; the population is the tick color.
     axes[0, 0].set_yticks(range(len(TARGETS)),

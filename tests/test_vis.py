@@ -2028,8 +2028,11 @@ class TestPlotPairRhoGrid:
 
 
 class TestPlotPC1Panel:
-    """One axes per window; rows cohorts in `TARGETNM2POSITION` order, columns
-    features; q < alpha outlined."""
+    """One axes per window, each with its own features; rows cohorts in
+    `TARGETNM2POSITION` order; q < alpha outlined."""
+
+    FEATURES = {'baseline': {'contrast': 'contrast'},
+                'feedback': {'contrast': 'contrast', 'reward': 'outcome'}}
 
     def _axes(self):
         from iblnm.vis import plot_pc1_panel
@@ -2043,26 +2046,23 @@ class TestPlotPC1Panel:
         hit = ((pairs['window'] == 'feedback') & (pairs['target_NM'] == 'VTA-DA')
                & (pairs['feature'] == 'reward'))
         pairs.loc[hit, 'q_value'] = 0.01
-        fig = plot_pc1_panel(pairs, ['baseline', 'feedback'],
-                             {'contrast': 'contrast', 'reward': 'outcome'})
+        fig = plot_pc1_panel(pairs, self.FEATURES)
         return pairs, [ax for ax in fig.axes if ax.images]
 
-    def test_only_the_named_features_are_drawn_under_their_labels(self):
-        from iblnm.vis import plot_pc1_panel
-        pairs, _ = self._axes()
-        fig = plot_pc1_panel(pairs, ['baseline', 'feedback'],
-                             {'reward': 'outcome'})
-        for ax in [ax for ax in fig.axes if ax.images]:
-            assert ax.images[0].get_array().shape == (2, 1)
-            assert [t.get_text() for t in ax.get_xticklabels()] == ['outcome']
+    def test_each_window_draws_its_own_features_under_their_labels(self):
+        _, axes = self._axes()
+        for ax, labels in zip(axes, self.FEATURES.values()):
+            assert ax.images[0].get_array().shape == (2, len(labels))
+            assert [t.get_text() for t in ax.get_xticklabels()] == \
+                list(labels.values())
         plt.close('all')
 
     def test_each_window_block_holds_rho_by_cohort_row_and_feature_column(self):
         pairs, axes = self._axes()
-        for ax, window in zip(axes, ['baseline', 'feedback']):
+        for ax, (window, labels) in zip(axes, self.FEATURES.items()):
             expected = (pairs[pairs['window'] == window]
                         .pivot(index='target_NM', columns='feature', values='rho')
-                        .loc[['VTA-DA', 'DR-5HT'], ['contrast', 'reward']])
+                        .loc[['VTA-DA', 'DR-5HT'], list(labels)])
             np.testing.assert_allclose(ax.images[0].get_array(),
                                        expected.to_numpy())
         plt.close('all')

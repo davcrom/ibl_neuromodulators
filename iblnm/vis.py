@@ -3337,26 +3337,25 @@ def plot_pair_rho_grid(pairs: pd.DataFrame, features: Sequence[str],
     return fig
 
 
-def plot_pc1_panel(pairs: pd.DataFrame, windows: Sequence[str],
-                   features: dict[str, str], alpha: float = 0.05) -> plt.Figure:
+def plot_pc1_panel(pairs: pd.DataFrame, features: dict[str, dict[str, str]],
+                   alpha: float = 0.05) -> plt.Figure:
     """Within-fiber ρ of each feature against one parameter, window by window.
 
-    One block of columns per window, separated by a small gap; within a block,
-    one column per feature, one row per cohort in ``TARGETNM2POSITION`` order,
-    row labels in ``TARGETNM_COLORS``. Cells are colored by ρ on a diverging
-    scale fixed at ±1 and outlined when their q-value is below ``alpha``; the
-    exact values stay in the table.
+    One block of columns per window, in ``features`` order, separated by a
+    small gap and sized by its feature count; within a block, one column per
+    feature, one row per cohort in ``TARGETNM2POSITION`` order, row labels in
+    ``TARGETNM_COLORS``. Cells are colored by ρ on a diverging scale fixed at
+    ±1 and outlined when their q-value is below ``alpha``; the exact values
+    stay in the table.
 
     Parameters
     ----------
     pairs : pandas.DataFrame
         Every window's pair table for one parameter: ``window``,
         ``target_NM``, ``feature``, ``rho``, ``q_value``.
-    windows : sequence of str
-        Block order, left to right.
-    features : dict of str to str
-        Feature → column label, in column order within each block; features
-        not named are not drawn.
+    features : dict of str to dict of str to str
+        Window → (feature → column label), blocks left to right, columns in
+        order; features not named are not drawn.
     alpha : float
         q-value threshold for the outline.
 
@@ -3364,18 +3363,21 @@ def plot_pc1_panel(pairs: pd.DataFrame, windows: Sequence[str],
     -------
     matplotlib.figure.Figure
     """
-    fig, axes = plt.subplots(1, len(windows), sharey=True,
-                             figsize=(0.45 * len(features) * len(windows) + 2, 2.6),
-                             gridspec_kw={'wspace': 0.08})
-    for ax, window in zip(axes, windows):
+    widths = [len(labels) for labels in features.values()]
+    fig, axes = plt.subplots(1, len(features), sharey=True, squeeze=False,
+                             figsize=(0.45 * sum(widths) + 2, 2.6),
+                             gridspec_kw={'wspace': 0.08,
+                                          'width_ratios': widths})
+    axes = axes[0]
+    for ax, (window, labels) in zip(axes, features.items()):
         rho, q = (pairs[pairs['window'] == window]
                   .pivot(index='target_NM', columns='feature', values=value)
-                  .sort_index(key=_target_position).reindex(columns=list(features))
+                  .sort_index(key=_target_position).reindex(columns=list(labels))
                   for value in ('rho', 'q_value'))
         image = ax.imshow(rho.to_numpy(), cmap='RdBu_r', vmin=-1, vmax=1,
                           aspect='auto', interpolation='nearest')
         _outline_cells(ax, (q < alpha).to_numpy())
-        ax.set_xticks(range(len(features)), list(features.values()),
+        ax.set_xticks(range(len(labels)), list(labels.values()),
                       rotation=45, ha='right')
         ax.set_title(window, fontsize=TICKFONTSIZE)
     axes[0].set_yticks(range(len(rho)), rho.index)

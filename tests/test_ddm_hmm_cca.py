@@ -95,6 +95,8 @@ def _state_trials(rng, state, n, n_errors, log_rt_mean):
         'choice_side': rng.choice(['contra', 'ipsi'], n),
         'feedbackType': rng.permutation([-1] * n_errors + [1] * (n - n_errors)),
         'response_time': 10 ** rng.normal(log_rt_mean, 0.2, n),
+        'previous_outcome': rng.choice([-1, 1], n),
+        'iti': rng.uniform(2, 8, n),
     })
 
 
@@ -102,9 +104,8 @@ def _fiber(slopes, offset_state_rt=0.0, rt_weight=0.0, intercepts=None,
            extra=()):
     """One fiber's pooled trials, response built from the fiber-coded design.
 
-    The response is `intercept + slope × contrast on correct trials +
-    rt_weight × log RT + noise` per state, with contrast and log RT coded
-    over the whole fiber.
+    The response is `intercept + slope × contrast + rt_weight × log RT +
+    noise` per state, with contrast and log RT coded over the whole fiber.
     State 0's response times are shifted by `offset_state_rt` in log10 units.
     `extra` adds (state, n, n_errors) states with a flat response.
     """
@@ -119,7 +120,7 @@ def _fiber(slopes, offset_state_rt=0.0, rt_weight=0.0, intercepts=None,
     coded = cca.PhotometrySession.code_predictors(frame)
     frame['stimulus'] = (frame['state'].map(intercepts).fillna(0.0)
                          + frame['state'].map(slopes).fillna(0.0)
-                         * coded['contrast'] * (frame['feedbackType'] == 1)
+                         * coded['contrast']
                          + rt_weight * coded['log_response_time']
                          + rng.normal(0, 0.1, len(frame)))
     return frame
@@ -139,45 +140,72 @@ def test_fit_fiber_states_recovers_each_states_contrast_slope():
     assert sorted(fits['state']) == [0, 1, 2]
     assert (fits['window'] == 'stimulus').all()
     assert list(fits.set_index('state').loc[[0, 1, 2], 'n_trials']) == [300] * 3
-    recovered = fits.set_index('state')['contrast_correct']
+    recovered = fits.set_index('state')['contrast']
     for state, slope in slopes.items():
         assert recovered[state] == pytest.approx(slope, abs=0.05)
-    assert {f'{feature}_se' for feature in cca.FEATURES} <= set(fits.columns)
-    assert (fits['contrast_correct_se'] > 0).all()
+    assert {f'{feature}_se' for feature in cca.MODELS['stimulus'][1]} \
+        <= set(fits.columns)
+    assert (fits['contrast_se'] > 0).all()
 
 
-def test_fit_fiber_states_contrast_slope_is_the_correct_trials():
-    """Errors scale with contrast the other way (a prediction-error sign
-    flip); the contrast feature is the correct-trial slope regardless of how
-    many errors a state holds."""
-    slopes = {0: 1.0, 1: 0.5}
-    frame = _fiber(slopes)
+def _feedback_fiber(correct_slopes, error_slopes, engaged=None):
+    """One fiber's trials with a feedback response scaling with contrast at
+    one slope on correct trials and another on errors, per state. State
+    `engaged`, if named, errs only at the hardest contrast."""
+    frame = _fiber({state: 0.0 for state in correct_slopes})
+    if engaged is not None:
+        rows = frame['state'] == engaged
+        frame.loc[rows, 'feedbackType'] = np.where(
+            frame.loc[rows, 'contrast'] == 0.0,
+            np.resize([1, -1], rows.sum()), 1)
     coded = cca.PhotometrySession.code_predictors(frame)
-    error = frame['feedbackType'] == -1
-    frame.loc[error, 'stimulus'] -= (frame.loc[error, 'state'].map(slopes)
-                                     * coded.loc[error, 'contrast'])
-
-    fits = cca.fit_fiber_states(frame, 'stimulus').set_index('state')
-
-    for state, slope in slopes.items():
-        assert fits.loc[state, 'contrast_correct'] == pytest.approx(slope, abs=0.05)
+    correct = frame['feedbackType'] == 1
+    slope = np.where(correct, frame['state'].map(correct_slopes),
+                     frame['state'].map(error_slopes))
+    return frame.assign(feedback=frame['stimulus'] + slope * coded['contrast'])
 
 
-def test_fit_fiber_states_fits_a_state_whose_errors_share_one_contrast():
-    """An engaged state errs only at the hardest contrast and is still fitted.
+def test_fit_fiber_states_feedback_contrast_slopes_by_outcome():
+    """Positive and negative prediction errors: correct and error trials each
+    get their own contrast slope."""
+    frame = _feedback_fiber({0: 1.0, 1: 0.5}, {0: -1.0, 1: -0.2})
 
-    Correct and error trials then meet at a single contrast level, which is
-    what an engaged state looks like in the data.
-    """
-    frame = _fiber({0: 1.0, 1: 1.0})
-    engaged = frame['state'] == 1
-    frame.loc[engaged, 'feedbackType'] = np.where(
-        frame.loc[engaged, 'contrast'] == 0.0,
-        np.resize([1, -1], engaged.sum()), 1)
+    fits = cca.fit_fiber_states(frame, 'feedback').set_index('state')
 
-    fits = cca.fit_fiber_states(frame, 'stimulus')
+    assert fits.loc[0, 'contrast_correct'] == pytest.approx(1.0, abs=0.05)
+    assert fits.loc[1, 'contrast_correct'] == pytest.approx(0.5, abs=0.05)
+    assert fits.loc[0, 'contrast_error'] == pytest.approx(-1.0, abs=0.1)
+    assert fits.loc[1, 'contrast_error'] == pytest.approx(-0.2, abs=0.1)
 
-    assert sorted(fits['state']) == [0, 1]
+
+def test_fit_fiber_states_keeps_a_state_whose_errors_share_one_contrast():
+    """An engaged state errs only at the hardest contrast: its error slope is
+    undefined (NaN), and the rest of its fit stands."""
+    frame = _feedback_fiber({0: 1.0, 1: 1.0}, {0: 0.0, 1: 0.0}, engaged=1)
+
+    fits = cca.fit_fiber_states(frame, 'feedback').set_index('state')
+
+    assert sorted(fits.index) == [0, 1]
+    assert np.isnan(fits.loc[1, 'contrast_error'])
+    assert fits.loc[1, 'contrast_correct'] == pytest.approx(1.0, abs=0.05)
+    assert np.isfinite(fits.loc[1, ['Intercept', 'reward']].astype(float)).all()
+
+
+def test_fit_fiber_states_baseline_level_holds_previous_outcome_fixed():
+    """A state with more errors before its trials keeps its built level: the
+    pre-stimulus response rises after an error, and state 0 has many more."""
+    frame = _fiber({0: 0.0, 1: 0.0})
+    state0 = frame['state'] == 0
+    rng = np.random.default_rng(1)
+    frame.loc[state0, 'previous_outcome'] = rng.choice([-1, 1], state0.sum(),
+                                                       p=[0.8, 0.2])
+    frame['baseline'] = (frame['previous_outcome'] == -1) \
+        + rng.normal(0, 0.1, len(frame))
+
+    fits = cca.fit_fiber_states(frame, 'baseline').set_index('state')
+
+    assert fits.loc[0, 'Intercept'] == pytest.approx(fits.loc[1, 'Intercept'],
+                                                     abs=0.05)
 
 
 def test_fit_fiber_states_centers_response_time_over_the_whole_fiber():
@@ -307,21 +335,25 @@ def test_fiber_state_rows_joins_each_fibers_ddm_block(monkeypatch):
 # cohort_cca
 # =========================================================================
 
-def _cohort_rows(rng, target_nm, n_fibers, tracking):
-    """`n_fibers` one-fiber mice × 3 states of coefficients and DDM block.
+STIMULUS_FEATURES = cca.MODELS['stimulus'][1]
 
-    With `tracking`, `B_centered` follows the state's `contrast_correct` less
-    the fiber's mean; otherwise the DDM block is noise.
+
+def _cohort_rows(rng, target_nm, n_fibers, tracking):
+    """`n_fibers` one-fiber mice × 3 states of stimulus-window coefficients
+    and DDM block.
+
+    With `tracking`, `B_centered` follows the state's `contrast` less the
+    fiber's mean; otherwise the DDM block is noise.
     """
     rows = pd.DataFrame([
         {'window': 'stimulus', 'target_NM': target_nm,
          'subject': f'{target_nm}-{fiber}', 'hemisphere': 'l', 'state': state,
-         **{f: rng.normal() + fiber for f in cca.FEATURES}}
+         **{f: rng.normal() + fiber for f in STIMULUS_FEATURES}}
         for fiber in range(n_fibers) for state in range(3)])
     noise = {p: rng.normal(0, 1, len(rows)) for p in cca.PARAMS}
     if tracking:
-        within = rows['contrast_correct'] - rows.groupby('subject')[
-            'contrast_correct'].transform('mean')
+        within = rows['contrast'] - rows.groupby('subject')[
+            'contrast'].transform('mean')
         noise['B'] = within + rng.normal(0, 0.1, len(rows))
     for p in cca.PARAMS:
         rows[p] = noise[p] + rows['subject'].factorize()[0]
@@ -343,7 +375,7 @@ def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
     cohorts = cohorts.set_index('target_NM')
     assert set(cohorts.index) == {'VTA-DA', 'LC-NE'}
     assert {'window', 'correlation', 'p_value', 'n_rows',
-            *(f'w_neural_{f}' for f in cca.FEATURES),
+            *(f'w_neural_{f}' for f in STIMULUS_FEATURES),
             *(f'w_ddm_{p}' for p in cca.PARAMS)} <= set(cohorts.columns)
     assert cohorts.loc['VTA-DA', 'p_value'] < 0.05
     assert cohorts.loc['VTA-DA', 'n_rows'] == 36
@@ -353,6 +385,19 @@ def test_cohort_cca_finds_the_tracking_cohort_and_skips_small_ones(monkeypatch):
     vta = scored[scored['target_NM'] == 'VTA-DA']
     assert np.corrcoef(vta['neural_score'], vta['ddm_score'])[0, 1] == \
         pytest.approx(cohorts.loc['VTA-DA', 'correlation'])
+
+
+def test_cohort_cca_leaves_out_a_row_with_an_undefined_feature(monkeypatch):
+    """A row NaN in a feature sits out its cohort's CCA and gets no scores."""
+    monkeypatch.setattr(cca, 'N_PERMUTATIONS', 10)
+    rows = _cohort_rows(np.random.default_rng(2), 'VTA-DA', 12, tracking=True)
+    rows.loc[0, 'side'] = np.nan
+
+    scored, cohorts = cca.cohort_cca(rows)
+
+    assert cohorts.loc[0, 'n_rows'] == 35
+    assert scored.loc[0, ['neural_score', 'ddm_score']].isna().all()
+    assert scored.loc[1:, ['neural_score', 'ddm_score']].notna().all().all()
 
 
 def test_cohort_cca_reports_each_blocks_variance_explained(monkeypatch):
@@ -368,7 +413,7 @@ def test_cohort_cca_reports_each_blocks_variance_explained(monkeypatch):
                         for c in columns])
 
     assert cohorts.loc[0, 'var_neural'] == pytest.approx(mean_squared_loading(
-        cca.FEATURES, 'neural_score'))
+        STIMULUS_FEATURES, 'neural_score'))
     assert cohorts.loc[0, 'var_ddm'] == pytest.approx(mean_squared_loading(
         [f'{p}_centered' for p in cca.PARAMS], 'ddm_score'))
 
@@ -378,8 +423,8 @@ def test_cohort_cca_reports_each_blocks_variance_explained(monkeypatch):
 # =========================================================================
 
 def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
-    """12 pairs per cohort; the tracking pair stands out; q corrects each
-    cohort's 12 p-values on their own."""
+    """Every (stimulus feature, parameter) pair per cohort; the tracking pair
+    stands out; q corrects each cohort's p-values on their own."""
     from statsmodels.stats.multitest import multipletests
     rng = np.random.default_rng(2)
     rows = pd.concat([_cohort_rows(rng, 'VTA-DA', 12, tracking=True),
@@ -388,9 +433,9 @@ def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
 
     pairs = cca.pair_correlations(rows)
 
-    assert len(pairs) == 2 * len(cca.FEATURES) * len(cca.PARAMS)
+    assert len(pairs) == 2 * len(STIMULUS_FEATURES) * len(cca.PARAMS)
     tracking = pairs.set_index(['target_NM', 'feature', 'param']).loc[
-        ('VTA-DA', 'contrast_correct', 'B')]
+        ('VTA-DA', 'contrast', 'B')]
     assert tracking['rho'] > 0.9
     assert tracking['p_value'] < 1e-6
     for _, cohort in pairs.groupby('target_NM'):
@@ -400,7 +445,7 @@ def test_pair_correlations_tests_every_pair_and_corrects_within_cohort():
 
 
 def test_pair_correlations_takes_the_parameters_to_test():
-    """One parameter, e.g. behavioral PC1: 4 pairs per cohort, q over those 4."""
+    """One parameter, e.g. behavioral PC1: one pair per feature, q over them."""
     from statsmodels.stats.multitest import multipletests
     rng = np.random.default_rng(2)
     rows = _cohort_rows(rng, 'VTA-DA', 12, tracking=True)
@@ -409,8 +454,8 @@ def test_pair_correlations_takes_the_parameters_to_test():
     pairs = cca.pair_correlations(rows, params=['PC1'])
 
     assert list(pairs['param'].unique()) == ['PC1']
-    assert list(pairs['feature']) == cca.FEATURES
-    assert pairs.set_index('feature').loc['contrast_correct', 'rho'] > 0.9
+    assert list(pairs['feature']) == STIMULUS_FEATURES
+    assert pairs.set_index('feature').loc['contrast', 'rho'] > 0.9
     np.testing.assert_allclose(
         pairs['q_value'], multipletests(pairs['p_value'], method='fdr_bh')[1])
 
@@ -479,17 +524,21 @@ def test_write_tables_round_trips_each_windows_tables(tmp_path):
 # =========================================================================
 
 def test_draw_contrast_coding_one_axes_per_target_lines_by_window():
-    """Each target: one fiber, three states, both windows. The coefficient
-    encodes target, window and state so a misplaced line reads wrong; PC1 is
-    out of state order, so the line must be sorted by PC1; points in their
-    within-mouse PC1 rank color."""
+    """Each target: one fiber, three states, both windows, each window's line
+    drawn from its own contrast feature. The value encodes target, window and
+    state so a misplaced line reads wrong, and the other window's feature is
+    set to a decoy; PC1 is out of state order, so the line must be sorted by
+    PC1; points in their within-mouse PC1 rank color."""
     from matplotlib.colors import to_rgb
     from iblnm.config import STATE_RANK_COLORS
     pc1 = {1: 0.5, 2: -1.0, 3: 2.0}
+    features = {window: feature for window, (feature, _, _)
+                in cca.CONTRAST_WINDOWS.items()}
     states = pd.DataFrame([
         {'window': window, 'target_NM': target_nm, 'subject': f'M{c}',
          'hemisphere': 'l', 'state': state, 'PC1': pc1[state],
-         'contrast_correct': (1 if window == 'stimulus' else -1)
+         **{feature: 99.0 for feature in features.values()},
+         features[window]: (1 if window == 'stimulus' else -1)
          * (10 * c + state)}
         for c, target_nm in enumerate(cca.CONTRAST_PANEL_TARGETS)
         for window in cca.CONTRAST_WINDOWS for state in pc1])
@@ -502,7 +551,7 @@ def test_draw_contrast_coding_one_axes_per_target_lines_by_window():
         lines = {line.get_color(): line.get_ydata().tolist()
                  for line in ax.lines if line.get_color() != 'gray'
                  or line.get_linestyle() == '-'}
-        for window, (color, _) in cca.CONTRAST_WINDOWS.items():
+        for window, (_, color, _) in cca.CONTRAST_WINDOWS.items():
             sign = 1 if window == 'stimulus' else -1
             assert lines[color] == [sign * (10 * c + s) for s in (2, 1, 3)]
         colors = [tuple(p.get_facecolor()[0][:3]) for p in ax.collections]
@@ -514,27 +563,28 @@ def test_plot_figures_writes_the_cca_and_rho_figures_per_window(tmp_path,
     monkeypatch.setattr(cca, 'FIGURES_DIR', tmp_path / 'figures')
     rng = np.random.default_rng(0)
     for window in cca.WINDOWS:
+        features = cca.MODELS[window][1]
         pd.DataFrame({'window': window,
                       'target_NM': ['VTA-DA'] * 2 + ['SNc-DA'] * 2,
                       'subject': ['m1', 'm1', 'm2', 'm2'], 'hemisphere': 'l',
                       'state': [0, 1, 0, 1], 'PC1': rng.normal(size=4),
-                      'contrast_correct': rng.normal(size=4),
+                      **{f: rng.normal(size=4) for f in features},
                       'neural_score': rng.normal(size=4),
                       'ddm_score': rng.normal(size=4)}).to_parquet(
             tmp_path / f'{window}_states.parquet')
         pd.DataFrame({'target_NM': ['VTA-DA'], 'correlation': [0.5],
                       'p_value': [0.1], 'var_neural': [0.3], 'var_ddm': [0.4],
-                      **{f'w_neural_{f}': [0.1] for f in cca.FEATURES},
+                      **{f'w_neural_{f}': [0.1] for f in features},
                       **{f'w_ddm_{p}': [0.2] for p in cca.PARAMS}}).to_csv(
             tmp_path / f'{window}_cohorts.csv', index=False)
         pd.DataFrame([{'target_NM': 'VTA-DA', 'feature': f, 'param': p,
                        'rho': 0.1, 'p_value': 0.5, 'q_value': 0.6}
-                      for f in cca.FEATURES for p in cca.PARAMS]).to_csv(
+                      for f in features for p in cca.PARAMS]).to_csv(
             tmp_path / f'{window}_rho.csv', index=False)
         pd.DataFrame([{'window': window, 'target_NM': 'VTA-DA', 'feature': f,
                        'param': 'PC1', 'rho': 0.1, 'p_value': 0.5,
                        'q_value': 0.6}
-                      for f in cca.FEATURES]).to_csv(
+                      for f in features]).to_csv(
             tmp_path / f'{window}_pc1_rho.csv', index=False)
 
     cca.plot_figures(tmp_path)
