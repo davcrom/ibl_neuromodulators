@@ -123,10 +123,10 @@ RANK_LABELS = ('engaged', 'intermediate', 'disengaged')
 # disengagement axis, per window (scripts/ddm_hmm_cca.py's pc1_panel).
 STATE_ALPHA = 0.05
 
-# Panel G's columns: the two populations with both signatures. Its rows are
-# the halves of each session's trials, so a drift over the session cannot pass
-# for a state difference.
-TRACE_TARGETS = ('VTA-DA', 'NBM-ACh')
+# Panel G's columns: the two populations with both signatures, then NE. Its
+# rows are the halves of each session's trials, so a drift over the session
+# cannot pass for a state difference.
+TRACE_TARGETS = ('VTA-DA', 'NBM-ACh', 'LC-NE')
 # Panel H's state markers, area in points²: three small panels share its
 # column.
 CONTRAST_MARKER_SIZE = 6
@@ -386,7 +386,7 @@ def layout() -> tuple[plt.Figure, dict]:
                                 wspace=0.03)
     top, bottom = fig.subfigures(2, 1, height_ratios=[150, 122], hspace=0.04)
     strip, ddm = top.subfigures(1, 2, width_ratios=[3.8, 3.6], wspace=0.03)
-    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.0, 1.5, 2.5])
+    g, h, i = bottom.subfigures(1, 3, width_ratios=[2.0, 2.0, 2.0])
     # Diagram and curves at one height, widths in proportion to aspect; the
     # example session under the diagram, the state space under the curves.
     ce_row, df_row = ddm.subfigures(2, 1, height_ratios=[70, 78])
@@ -400,9 +400,11 @@ def layout() -> tuple[plt.Figure, dict]:
             'DF', df_row.subfigures(1, 2, width_ratios=[1.75, 1.0], wspace=0))},
         'G': g.subplots(1, len(WINDOWS), sharey=True, squeeze=False,
                         width_ratios=[len(PANEL_FEATURES[w]) for w in WINDOWS]),
+        # No gap between columns beyond what tick labels claim.
         'H': h.subplots(len(SESSION_HALVES), len(TRACE_TARGETS), sharex=True,
-                        sharey=True),
-        'I': i.subplots(1, len(CONTRAST_PANEL_TARGETS), squeeze=False),
+                        sharey=True, gridspec_kw={'wspace': 0}),
+        'I': i.subplots(1, len(CONTRAST_PANEL_TARGETS), squeeze=False,
+                        gridspec_kw={'wspace': 0}),
     }
     panels['F'] = np.array([[panels['F']]])
     return fig, panels
