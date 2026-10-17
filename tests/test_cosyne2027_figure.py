@@ -117,7 +117,7 @@ def test_svg_box_is_axes_extent_in_points_from_top_left():
 # =========================================================================
 
 def test_draw_state_traces_targets_in_columns_session_halves_in_rows():
-    time = np.linspace(*fig1.TRACE_XLIM, 5)
+    time = np.linspace(*fig1.ETA_XLIM, 5)
     traces = pd.DataFrame([
         {'target_NM': target_nm, 'half': half, 'engagement': engagement,
          'time': t, 'sem': 0.1,
@@ -155,6 +155,18 @@ def test_label_engagement_keeps_extreme_states_only():
         {'trial': 0, 'engagement': 'disengaged'},
         {'trial': 1, 'engagement': 'engaged'},
         {'trial': 3, 'engagement': 'engaged'}]
+
+
+def test_response_time_curves_scale_each_outcome_to_its_own_peak():
+    """Errors are rarer than correct trials but each curve peaks at 1, so the
+    error distribution keeps its shape on the schematic."""
+    rng = np.random.default_rng(0)
+    response_times = pd.DataFrame({
+        'feedbackType': [1] * 900 + [-1] * 100,
+        'response_time': np.exp(rng.normal(-0.5, 0.5, 1000))})
+    t = np.linspace(0.01, 3.0, 300)
+    curves = fig1.response_time_curves(response_times, t)
+    assert [curves[o].max() for o in (1, -1)] == pytest.approx([1.0, 1.0])
 
 
 def test_paired_fibers_keeps_halves_holding_both_states_per_fiber():
