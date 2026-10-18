@@ -166,3 +166,54 @@ def test_signed_contrast_keeps_signed_zero_distinct():
                        'engaged,signed_contrast=0.0',
                        'intermediate,signed_contrast=-100.0'])
     assert lk.signed_contrast(split).tolist() == ['-0.0', '0.0', '-100.0']
+
+
+# =========================================================================
+# stimulus_features
+# =========================================================================
+
+def _stimulus_cells(labels: list[str], hemisphere: str = 'l',
+                    level: float = 2.0, slope: float = 0.5,
+                    side_effect: float = 0.3) -> pd.DataFrame:
+    """Noiseless contrast cells: value = level + slope·contrast + side_effect·side.
+
+    Contrast is centered log2 |contrast| (zero → 0); side +0.5 contra, −0.5
+    ipsi, contra = right for a left or blank hemisphere.
+    """
+    magnitude = np.array([abs(float(label)) for label in labels])
+    coded = np.where(magnitude > 0, np.log2(np.where(magnitude > 0, magnitude, 1)), 0.0)
+    contrast = coded - coded.mean()
+    left = np.array([label.startswith('-') for label in labels])
+    contra = ~left if hemisphere in ('l', '') else left
+    side = np.where(contra, 0.5, -0.5)
+    return pd.DataFrame({
+        'contrast_label': labels,
+        'value': level + slope * contrast + side_effect * side,
+        'uncertainty': np.linspace(0.1, 0.3, len(labels)),
+        'hemisphere': hemisphere,
+    })
+
+
+def test_stimulus_features_recovers_noiseless_level_and_contrast():
+    labels = ['-100.0', '-25.0', '-6.25', '-0.0', '0.0', '12.5', '25.0', '100.0']
+    out = lk.stimulus_features(_stimulus_cells(labels))
+    assert out['level'] == pytest.approx(2.0)
+    assert out['contrast'] == pytest.approx(0.5)
+    assert out['level_se'] == pytest.approx(0.0, abs=1e-8)
+    assert out['contrast_se'] == pytest.approx(0.0, abs=1e-8)
+
+
+def test_stimulus_features_two_cells_give_none():
+    assert lk.stimulus_features(_stimulus_cells(['-25.0', '25.0'])) is None
+
+
+@pytest.mark.parametrize('hemisphere, expected', [
+    ('l', [0.5, -0.5, -0.5, 0.5]),
+    ('', [0.5, -0.5, -0.5, 0.5]),
+    ('r', [-0.5, 0.5, 0.5, -0.5]),
+])
+def test_stimulus_design_codes_side_by_hemisphere(hemisphere, expected):
+    """Right stimuli are contra to a left (or blank) fiber; '-0.0' is left."""
+    cells = pd.DataFrame({'contrast_label': ['25.0', '-25.0', '-0.0', '0.0'],
+                          'hemisphere': hemisphere})
+    assert lk.stimulus_design(cells)['side'].tolist() == expected

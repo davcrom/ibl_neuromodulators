@@ -19,9 +19,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import statsmodels.api as sm
 
 from iblnm.analysis import paule_mandel_tau2
-from iblnm.config import RESULTS_DIR
+from iblnm.config import PREDICTOR_TRANSFORMS, RESULTS_DIR
 
 KERNEL_DIR = RESULTS_DIR / 'lagged-regression'
 KERNEL_WINDOWS = ('baseline', 'stimulus', 'movement', 'rewarded', 'unrewarded')
@@ -31,6 +32,8 @@ STATE_NAMES = ('engaged', 'intermediate', 'disengaged')
 # The columns identifying one session's recording in one DDM state.
 SESSION_STATE_KEYS = ['eid', 'brain_region', 'subject', 'target_NM',
                       'hemisphere', 'state', 'PC1']
+# The stimulus fit has three coefficients; fewer cells leave it unidentified.
+MIN_CONTRAST_CELLS = 3
 
 
 def read_kernels(kernel_dir: Path = KERNEL_DIR) -> dict[str, pd.DataFrame]:
@@ -132,3 +135,40 @@ def combine_sessions(kernels: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
 def signed_contrast(split: pd.Series) -> pd.Series:
     """The signed contrast in each ``split``, as str so ``-0.0`` ≠ ``0.0``."""
     return split.str.split('signed_contrast=').str[1]
+
+
+def stimulus_design(cells: pd.DataFrame) -> pd.DataFrame:
+    """Intercept, contrast and side columns for one fiber-state's contrast cells.
+
+    Coded as the abstract's OLS: ``contrast`` is
+    ``PREDICTOR_TRANSFORMS['contrast']`` of |signed contrast|, centered over
+    these cells; ``side`` is ``PREDICTOR_TRANSFORMS['side']``, +0.5 contra /
+    −0.5 ipsi to the fiber's ``hemisphere``. A ``contrast_label`` starting
+    with ``-`` is a left stimulus (so ``'-0.0'`` is left); contra is right
+    for hemisphere ``'l'`` or blank, left for ``'r'``, as
+    ``task.add_relative_contrast``.
+    """
+    labels = cells['contrast_label']
+    contra = labels.str.startswith('-') == (cells['hemisphere'] == 'r')
+    return pd.DataFrame({
+        'Intercept': 1.0,
+        'contrast': PREDICTOR_TRANSFORMS['contrast'][0](labels.astype(float).abs()),
+        'side': PREDICTOR_TRANSFORMS['side'][0](contra.map({True: 'contra', False: 'ipsi'})),
+    }, index=cells.index)
+
+
+def stimulus_features(cells: pd.DataFrame) -> pd.Series | None:
+    """Level and contrast slope of one fiber-state's stimulus kernels.
+
+    Weighted least squares of ``value`` on ``stimulus_design``, weights
+    1/``uncertainty``². ``cells`` holds one row per contrast cell:
+    ``contrast_label`` (str), ``value``, ``uncertainty``, ``hemisphere``.
+    Returns ``level`` (intercept), ``level_se``, ``contrast``,
+    ``contrast_se``; None with fewer than ``MIN_CONTRAST_CELLS`` cells.
+    """
+    if len(cells) < MIN_CONTRAST_CELLS:
+        return None
+    fit = sm.WLS(cells['value'], stimulus_design(cells),
+                 weights=cells['uncertainty'] ** -2).fit()
+    return pd.Series({'level': fit.params['Intercept'], 'level_se': fit.bse['Intercept'],
+                      'contrast': fit.params['contrast'], 'contrast_se': fit.bse['contrast']})
