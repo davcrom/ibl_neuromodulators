@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from iblnm.analysis import paule_mandel_tau2
 from iblnm.config import RESULTS_DIR
 
 KERNEL_DIR = RESULTS_DIR / 'lagged-regression'
@@ -115,6 +116,17 @@ def combine_contrasts(kernels: pd.DataFrame) -> pd.DataFrame:
     ``uncertainty``; ``split`` is dropped.
     """
     return _combine(kernels, SESSION_STATE_KEYS, lambda values, variances: 0.0)
+
+
+def combine_sessions(kernels: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    """Collapse sessions per ``keys`` group by random-effects weighting.
+
+    τ² is ``paule_mandel_tau2`` of the group's values and squared
+    uncertainties, so a one-session group returns its own value and
+    uncertainty. ``keys`` is ``[*FIBER_KEYS, 'state', 'PC1']``, plus
+    ``'contrast_label'`` for the stimulus window.
+    """
+    return _combine(kernels, keys, paule_mandel_tau2)
 
 
 def signed_contrast(split: pd.Series) -> pd.Series:

@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 import scripts.lagged_kernels as lk
+from scripts.ddm_hmm_cca import FIBER_KEYS
 
 
 # =========================================================================
@@ -111,6 +112,48 @@ def test_combine_contrasts_fixed_effect_over_contrast_rows():
     row = out.iloc[0]
     assert (row['value'], row['uncertainty']) == pytest.approx((1.5, np.sqrt(0.75)))
     assert (row['eid'], row['state'], row['PC1'], row['hemisphere']) == ('e1', 2, 0.5, 'l')
+
+
+# =========================================================================
+# combine_sessions
+# =========================================================================
+
+FIBER_STATE_KEYS = [*FIBER_KEYS, 'state', 'PC1']
+
+
+def test_combine_sessions_one_session_returns_itself():
+    kernels = _kernel_rows(value=[1.7], uncertainty=[0.3])
+    out = lk.combine_sessions(kernels, FIBER_STATE_KEYS)
+    assert out[['value', 'uncertainty']].iloc[0].tolist() == pytest.approx([1.7, 0.3])
+
+
+def test_combine_sessions_equal_values_reduce_to_inverse_variance_mean():
+    """Equal values leave tau2 = 0, so the fixed-effect uncertainty holds."""
+    kernels = _kernel_rows(eid=['e1', 'e2'], value=[2.0, 2.0],
+                           uncertainty=[1.0, np.sqrt(3)])
+    out = lk.combine_sessions(kernels, FIBER_STATE_KEYS)
+    assert len(out) == 1
+    assert out[['value', 'uncertainty']].iloc[0].tolist() == pytest.approx(
+        [2.0, np.sqrt(0.75)])
+
+
+def test_combine_sessions_heterogeneous_values_widen_uncertainty():
+    """Values differing beyond their variances get tau2 > 0 added to each."""
+    kernels = _kernel_rows(eid=['e1', 'e2'], value=[0.0, 10.0],
+                           uncertainty=[1.0, 1.0])
+    out = lk.combine_sessions(kernels, FIBER_STATE_KEYS).iloc[0]
+    assert out['value'] == pytest.approx(5.0)
+    assert out['uncertainty'] > 1 / np.sqrt(2)
+
+
+def test_combine_sessions_keeps_contrast_label_groups():
+    """A contrast_label key keeps '-0.0' and '0.0' as separate rows."""
+    kernels = _kernel_rows(eid=['e1', 'e2', 'e1'], value=[1.0, 1.0, 5.0],
+                           uncertainty=[1.0, 1.0, 1.0],
+                           contrast_label=['-0.0', '-0.0', '0.0'])
+    out = lk.combine_sessions(kernels, [*FIBER_STATE_KEYS, 'contrast_label'])
+    assert out.set_index('contrast_label')['value'].to_dict() == {'-0.0': 1.0,
+                                                                  '0.0': 5.0}
 
 
 # =========================================================================
