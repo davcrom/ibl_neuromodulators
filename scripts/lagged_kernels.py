@@ -23,6 +23,7 @@ import statsmodels.api as sm
 
 from iblnm.analysis import paule_mandel_tau2
 from iblnm.config import PREDICTOR_TRANSFORMS, RESULTS_DIR
+from scripts.ddm_hmm_cca import FIBER_KEYS
 
 KERNEL_DIR = RESULTS_DIR / 'lagged-regression'
 KERNEL_WINDOWS = ('baseline', 'stimulus', 'movement', 'rewarded', 'unrewarded')
@@ -32,6 +33,8 @@ STATE_NAMES = ('engaged', 'intermediate', 'disengaged')
 # The columns identifying one session's recording in one DDM state.
 SESSION_STATE_KEYS = ['eid', 'brain_region', 'subject', 'target_NM',
                       'hemisphere', 'state', 'PC1']
+# The columns identifying one fiber in one DDM state, sessions pooled.
+FIBER_STATE_KEYS = [*FIBER_KEYS, 'state', 'PC1']
 # The stimulus fit has three coefficients; fewer cells leave it unidentified.
 MIN_CONTRAST_CELLS = 3
 
@@ -126,7 +129,7 @@ def combine_sessions(kernels: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
 
     τ² is ``paule_mandel_tau2`` of the group's values and squared
     uncertainties, so a one-session group returns its own value and
-    uncertainty. ``keys`` is ``[*FIBER_KEYS, 'state', 'PC1']``, plus
+    uncertainty. ``keys`` is ``FIBER_STATE_KEYS``, plus
     ``'contrast_label'`` for the stimulus window.
     """
     return _combine(kernels, keys, paule_mandel_tau2)
@@ -172,3 +175,18 @@ def stimulus_features(cells: pd.DataFrame) -> pd.Series | None:
                  weights=cells['uncertainty'] ** -2).fit()
     return pd.Series({'level': fit.params['Intercept'], 'level_se': fit.bse['Intercept'],
                       'contrast': fit.params['contrast'], 'contrast_se': fit.bse['contrast']})
+
+
+def feedback_features(rewarded: pd.DataFrame, unrewarded: pd.DataFrame) -> pd.DataFrame:
+    """Feedback ``level`` and ``outcome`` per fiber-state from its two outcomes.
+
+    ``rewarded`` (r) and ``unrewarded`` (u) are ``combine_sessions`` output
+    keyed by ``FIBER_STATE_KEYS``. ``level`` = (r + u)/2 and ``outcome`` =
+    r − u, standard errors propagated as independent. A fiber-state missing
+    either outcome has no row.
+    """
+    both = rewarded.merge(unrewarded, on=FIBER_STATE_KEYS, suffixes=('_r', '_u'))
+    combined_se = np.hypot(both['uncertainty_r'], both['uncertainty_u'])
+    return both[FIBER_STATE_KEYS].assign(
+        level=(both['value_r'] + both['value_u']) / 2, level_se=combined_se / 2,
+        outcome=both['value_r'] - both['value_u'], outcome_se=combined_se)

@@ -4,7 +4,6 @@ import pandas as pd
 import pytest
 
 import scripts.lagged_kernels as lk
-from scripts.ddm_hmm_cca import FIBER_KEYS
 
 
 # =========================================================================
@@ -118,7 +117,7 @@ def test_combine_contrasts_fixed_effect_over_contrast_rows():
 # combine_sessions
 # =========================================================================
 
-FIBER_STATE_KEYS = [*FIBER_KEYS, 'state', 'PC1']
+FIBER_STATE_KEYS = lk.FIBER_STATE_KEYS
 
 
 def test_combine_sessions_one_session_returns_itself():
@@ -205,6 +204,21 @@ def test_stimulus_features_recovers_noiseless_level_and_contrast():
 
 def test_stimulus_features_two_cells_give_none():
     assert lk.stimulus_features(_stimulus_cells(['-25.0', '25.0'])) is None
+
+
+def test_feedback_features_level_outcome_and_propagated_errors():
+    """Level the midpoint, outcome the difference; one-outcome fiber-states drop."""
+    fibers = {'subject': ['M1', 'M2'], 'target_NM': ['VTA-DA'] * 2,
+              'hemisphere': ['l'] * 2, 'state': [1, 1], 'PC1': [0.5, -0.5]}
+    rewarded = pd.DataFrame({**fibers, 'value': [3.0, 9.0], 'uncertainty': [0.3, 0.3]})
+    unrewarded = pd.DataFrame({k: v[:1] for k, v in fibers.items()}
+                              | {'value': [1.0], 'uncertainty': [0.4]})
+    out = lk.feedback_features(rewarded, unrewarded)
+    assert len(out) == 1
+    row = out.iloc[0]
+    assert (row['subject'], row['PC1']) == ('M1', 0.5)
+    assert (row['level'], row['outcome']) == pytest.approx((2.0, 2.0))
+    assert (row['level_se'], row['outcome_se']) == pytest.approx((0.25, 0.5))
 
 
 @pytest.mark.parametrize('hemisphere, expected', [
