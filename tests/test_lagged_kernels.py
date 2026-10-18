@@ -356,3 +356,16 @@ def test_plot_pc1_contrast_colors_states_by_pc1_rank():
         colors = ax.collections[0].get_facecolors()
         assert tuple(colors[0][:3]) == pytest.approx(to_rgb(STATE_RANK_COLORS[0]))
     plt.close(fig)
+
+
+def test_plot_figures_saves_both_panels(tmp_path):
+    """Panels F and H drawn from the saved tables alone."""
+    rows = _pc1_rows().replace({'target_NM': {'LC-NE': 'SNc-DA'}})
+    lk.write_tables(rows, lk.pc1_correlations(rows, n_permutations=20),
+                    results_dir=tmp_path / 'results')
+
+    lk.plot_figures(results_dir=tmp_path / 'results',
+                    figures_dir=tmp_path / 'figures')
+
+    assert {path.name for path in (tmp_path / 'figures').iterdir()} == {
+        'pc1_panel.svg', 'pc1_contrast.svg'}

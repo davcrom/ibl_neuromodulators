@@ -27,7 +27,7 @@ from iblnm.config import (
     PREDICTOR_TRANSFORMS, PROJECT_ROOT, RESULTS_DIR, STATE_RANK_COLORS,
     TARGETNM_COLORS,
 )
-from iblnm.vis import draw_state_encoding_panel
+from iblnm.vis import draw_state_encoding_panel, plot_pc1_panel
 from scripts.ddm_hmm_cca import (
     CONTRAST_PANEL_TARGETS, FIBER_KEYS, N_PERMUTATIONS, SEED, _fiber_ids,
     _permuted_rho,
@@ -36,10 +36,16 @@ from scripts.ddm_hmm_overview import engagement_ranks
 
 KERNEL_DIR = RESULTS_DIR / 'lagged-regression'
 RESULTS_DIR_OUT = RESULTS_DIR / 'lagged-kernels'
+FIGURES_DIR_OUT = PROJECT_ROOT / 'figures/lagged-kernels'
 KERNEL_WINDOWS = ('baseline', 'stimulus', 'movement', 'rewarded', 'unrewarded')
+# Panel F: window -> (feature -> column label).
+PANEL_FEATURES = {'baseline': {'level': 'level'},
+                  'stimulus': {'level': 'level', 'contrast': 'contrast'},
+                  'movement': {'level': 'level'},
+                  'feedback': {'level': 'level', 'outcome': 'outcome'}}
 # The features of each window in the fiber-state table, each tested against PC1.
-WINDOW_FEATURES = {'baseline': ['level'], 'stimulus': ['level', 'contrast'],
-                   'movement': ['level'], 'feedback': ['level', 'outcome']}
+WINDOW_FEATURES = {window: list(features)
+                   for window, features in PANEL_FEATURES.items()}
 # The collaborator's state names, in order of within-mouse rank of the DDM
 # drift gain k, descending.
 STATE_NAMES = ('engaged', 'intermediate', 'disengaged')
@@ -323,3 +329,20 @@ def plot_pc1_contrast(rows: pd.DataFrame) -> plt.Figure:
     axes[0, 0].set_ylabel('Contrast coefficient')
     fig.supxlabel('PC1: disengagement')
     return fig
+
+
+def plot_figures(results_dir: Path = RESULTS_DIR_OUT,
+                 figures_dir: Path = FIGURES_DIR_OUT) -> None:
+    """Draw panel F (``pc1_panel.svg``) and panel H (``pc1_contrast.svg``)
+    into ``figures_dir`` from the tables ``write_tables`` left in
+    ``results_dir``."""
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    figures = {
+        'pc1_panel': plot_pc1_panel(pd.read_csv(results_dir / 'pc1_rho.csv'),
+                                    PANEL_FEATURES),
+        'pc1_contrast': plot_pc1_contrast(
+            pd.read_parquet(results_dir / 'states.parquet')),
+    }
+    for name, fig in figures.items():
+        fig.savefig(figures_dir / f'{name}.svg', bbox_inches='tight')
+        plt.close(fig)
