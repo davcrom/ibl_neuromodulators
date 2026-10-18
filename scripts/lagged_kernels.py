@@ -89,3 +89,8 @@ def precision_mean(values, variances, tau2: float = 0.0) -> tuple[float, float]:
     """
     weights = 1 / (np.asarray(variances, dtype=float) + tau2)
     return float(np.average(values, weights=weights)), float(weights.sum() ** -0.5)
+
+
+def signed_contrast(split: pd.Series) -> pd.Series:
+    """The signed contrast in each ``split``, as str so ``-0.0`` ≠ ``0.0``."""
+    return split.str.split('signed_contrast=').str[1]

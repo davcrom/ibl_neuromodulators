@@ -85,3 +85,15 @@ def test_scope_kernels_drops_out_of_scope_and_adds_hemisphere():
 def test_precision_mean_hand_values(variances, tau2, expected):
     """Weights 1/(variance + tau2); uncertainty (sum of weights)^(-1/2)."""
     assert lk.precision_mean([1, 3], variances, tau2=tau2) == pytest.approx(expected)
+
+
+# =========================================================================
+# signed_contrast
+# =========================================================================
+
+def test_signed_contrast_keeps_signed_zero_distinct():
+    """The label is the str after 'signed_contrast='; '-0.0' and '0.0' differ."""
+    split = pd.Series(['engaged,signed_contrast=-0.0',
+                       'engaged,signed_contrast=0.0',
+                       'intermediate,signed_contrast=-100.0'])
+    assert lk.signed_contrast(split).tolist() == ['-0.0', '0.0', '-100.0']
