@@ -221,6 +221,40 @@ def test_feedback_features_level_outcome_and_propagated_errors():
     assert (row['level_se'], row['outcome_se']) == pytest.approx((0.25, 0.5))
 
 
+def test_fiber_state_rows_stacks_window_features():
+    """Each window's features per fiber-state; too few contrasts, no stimulus row."""
+    def window(labels: list[str], subjects: list[str], values: list[float]) -> pd.DataFrame:
+        return _kernel_rows(subject=subjects, split=labels, value=values,
+                            uncertainty=[1.0] * len(values))
+
+    def contrast_split(labels: list[str]) -> list[str]:
+        return [f'engaged,signed_contrast={c}' for c in labels]
+
+    stimulus_labels = ['-25.0', '0.0', '25.0', '-25.0', '25.0']
+    stimulus_cells = _stimulus_cells(stimulus_labels[:3])
+    kernels = {
+        'baseline': window(contrast_split(['-0.0', '0.0']), ['M1', 'M1'], [1.0, 3.0]),
+        'stimulus': window(contrast_split(stimulus_labels), ['M1'] * 3 + ['M2'] * 2,
+                           [*stimulus_cells['value'], 1.0, 1.0]),
+        'movement': window(['engaged'] * 2, ['M1', 'M2'], [4.0, 5.0]),
+        'rewarded': window(['engaged,feedbackType=1.0'], ['M1'], [3.0]),
+        'unrewarded': window(['engaged,feedbackType=-1.0'], ['M1'], [1.0]),
+    }
+    out = lk.fiber_state_rows(kernels)
+    counts = out.groupby('window')['subject'].apply(sorted).to_dict()
+    assert counts == {'baseline': ['M1'], 'stimulus': ['M1'],
+                      'movement': ['M1', 'M2'], 'feedback': ['M1']}
+    rows = out.set_index(['window', 'subject'])
+    assert rows.loc[('baseline', 'M1'), ['level', 'level_se']].tolist() == pytest.approx(
+        [2.0, 1 / np.sqrt(2)])
+    assert rows.loc[('stimulus', 'M1'), 'contrast'] == pytest.approx(0.5)
+    assert rows.loc[('movement', 'M2'), 'level'] == pytest.approx(5.0)
+    assert rows.loc[('feedback', 'M1'), 'outcome'] == pytest.approx(2.0)
+    assert np.isnan(rows.loc[('movement', 'M1'), 'contrast'])
+    assert set(out.columns) >= {*lk.FIBER_STATE_KEYS, 'window', 'level_se',
+                                'contrast_se', 'outcome', 'outcome_se'}
+
+
 @pytest.mark.parametrize('hemisphere, expected', [
     ('l', [0.5, -0.5, -0.5, 0.5]),
     ('', [0.5, -0.5, -0.5, 0.5]),

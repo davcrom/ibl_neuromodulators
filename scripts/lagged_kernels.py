@@ -190,3 +190,47 @@ def feedback_features(rewarded: pd.DataFrame, unrewarded: pd.DataFrame) -> pd.Da
     return both[FIBER_STATE_KEYS].assign(
         level=(both['value_r'] + both['value_u']) / 2, level_se=combined_se / 2,
         outcome=both['value_r'] - both['value_u'], outcome_se=combined_se)
+
+
+def _stimulus_rows(stimulus: pd.DataFrame) -> pd.DataFrame:
+    """``stimulus_features`` per fiber-state over its session-pooled contrast cells."""
+    cells = combine_sessions(
+        stimulus.assign(contrast_label=signed_contrast(stimulus['split'])),
+        [*FIBER_STATE_KEYS, 'contrast_label'])
+    features = {key: stimulus_features(group)
+                for key, group in cells.groupby(FIBER_STATE_KEYS, dropna=False)}
+    return pd.DataFrame(
+        [(*key, *row) for key, row in features.items() if row is not None],
+        columns=[*FIBER_STATE_KEYS, 'level', 'level_se', 'contrast', 'contrast_se'])
+
+
+def _level_rows(combined: pd.DataFrame) -> pd.DataFrame:
+    """A combined ``value``/``uncertainty`` frame as ``level``/``level_se``."""
+    return combined.rename(columns={'value': 'level', 'uncertainty': 'level_se'})
+
+
+def fiber_state_rows(kernels: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Every window's features per (fiber, state), stacked into one table.
+
+    ``kernels`` maps each of ``KERNEL_WINDOWS`` to its kernel rows, scoped and
+    with DDM states assigned. Baseline is collapsed over contrasts and then
+    over sessions; stimulus is pooled over sessions per contrast and fitted by
+    ``stimulus_features``; movement and the two outcomes are pooled over
+    sessions, the outcomes then joined by ``feedback_features``.
+
+    Returns one row per (``window``, fiber, state): ``window`` ∈ {baseline,
+    stimulus, movement, feedback}, ``FIBER_STATE_KEYS``, each feature and its
+    ``{feature}_se``, NaN where the window lacks the feature.
+    """
+    def pool(window: str) -> pd.DataFrame:
+        return combine_sessions(kernels[window], FIBER_STATE_KEYS)
+
+    windows = {
+        'baseline': _level_rows(combine_sessions(combine_contrasts(kernels['baseline']),
+                                                 FIBER_STATE_KEYS)),
+        'stimulus': _stimulus_rows(kernels['stimulus']),
+        'movement': _level_rows(pool('movement')),
+        'feedback': feedback_features(pool('rewarded'), pool('unrewarded')),
+    }
+    return (pd.concat(windows, names=['window'])
+            .reset_index('window').reset_index(drop=True))
