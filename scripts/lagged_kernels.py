@@ -68,9 +68,16 @@ MIN_CONTRAST_CELLS = 3
 
 
 def read_kernels(kernel_dir: Path = KERNEL_DIR) -> dict[str, pd.DataFrame]:
-    """Each window's kernel table, ``split`` as str (keeps ``-0.0`` apart)."""
-    return {window: pd.read_csv(kernel_dir / f'{window}.csv', dtype={'split': str})
-            for window in KERNEL_WINDOWS}
+    """Each window's kernel table, ``split`` as str (keeps ``-0.0`` apart).
+
+    Rows with zero uncertainty are dropped: ridge returns exactly 0 ± 0 only
+    for a regressor with no trials, so they are missing cells, not zero
+    responses, and would take infinite weight in the pooling.
+    """
+    tables = {window: pd.read_csv(kernel_dir / f'{window}.csv', dtype={'split': str})
+              for window in KERNEL_WINDOWS}
+    return {window: table[table['uncertainty'] > 0]
+            for window, table in tables.items()}
 
 
 def scope_kernels(kernels: pd.DataFrame, recordings: pd.DataFrame) -> pd.DataFrame:

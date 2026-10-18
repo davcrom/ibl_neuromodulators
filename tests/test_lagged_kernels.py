@@ -57,6 +57,26 @@ def test_assign_states_replaces_names_and_drops_missing():
 
 
 # =========================================================================
+# read_kernels
+# =========================================================================
+
+def test_read_kernels_drops_zero_uncertainty_rows(tmp_path):
+    """A 0 ± 0 row is an empty ridge regressor, not a measurement: dropped.
+    A zero value with nonzero uncertainty is kept."""
+    table = pd.DataFrame({
+        'split': ['engaged,signed_contrast=-0.0', 'engaged,signed_contrast=0.0',
+                  'engaged,signed_contrast=6.25'],
+        'value': [0.0, 0.0, 0.4],
+        'uncertainty': [0.0, 0.1, 0.2],
+    })
+    for window in lk.KERNEL_WINDOWS:
+        table.to_csv(tmp_path / f'{window}.csv', index=False)
+    for window, out in lk.read_kernels(tmp_path).items():
+        assert out['split'].tolist() == ['engaged,signed_contrast=0.0',
+                                         'engaged,signed_contrast=6.25']
+
+
+# =========================================================================
 # scope_kernels
 # =========================================================================
 
