@@ -20,10 +20,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
+from matplotlib import pyplot as plt
 
 from iblnm.analysis import add_fdr_qvalues, paule_mandel_tau2
-from iblnm.config import PREDICTOR_TRANSFORMS, RESULTS_DIR
-from scripts.ddm_hmm_cca import FIBER_KEYS, N_PERMUTATIONS, SEED, _permuted_rho
+from iblnm.config import (
+    PREDICTOR_TRANSFORMS, PROJECT_ROOT, RESULTS_DIR, STATE_RANK_COLORS,
+    TARGETNM_COLORS,
+)
+from iblnm.vis import draw_state_encoding_panel
+from scripts.ddm_hmm_cca import (
+    CONTRAST_PANEL_TARGETS, FIBER_KEYS, N_PERMUTATIONS, SEED, _fiber_ids,
+    _permuted_rho,
+)
+from scripts.ddm_hmm_overview import engagement_ranks
 
 KERNEL_DIR = RESULTS_DIR / 'lagged-regression'
 RESULTS_DIR_OUT = RESULTS_DIR / 'lagged-kernels'
@@ -283,3 +292,34 @@ def write_tables(rows: pd.DataFrame, pairs: pd.DataFrame,
     results_dir.mkdir(parents=True, exist_ok=True)
     rows.to_parquet(results_dir / 'states.parquet', index=False)
     pairs.to_csv(results_dir / 'pc1_rho.csv', index=False)
+
+
+def plot_pc1_contrast(rows: pd.DataFrame) -> plt.Figure:
+    """Panel H: stimulus contrast coefficient against PC1, one axes per
+    ``CONTRAST_PANEL_TARGETS`` cohort, each with its own y-range.
+
+    One line per fiber over its states, points colored by the state's
+    within-mouse PC1 rank (``ddm_hmm_overview.engagement_ranks``). ``rows`` is
+    ``fiber_state_rows`` output; only its stimulus rows are drawn.
+    """
+    stimulus = rows[rows['window'] == 'stimulus']
+    ranks = engagement_ranks(stimulus.rename(columns={'subject': 'mouse'}))
+    cells = stimulus.assign(
+        recording=_fiber_ids(stimulus), value=stimulus['contrast'],
+        point_color=stimulus.merge(
+            ranks.rename(columns={'mouse': 'subject'}),
+            on=['subject', 'state'], how='left')['rank'].set_axis(
+                stimulus.index).map(lambda r: STATE_RANK_COLORS[r - 1]))
+    fig, axes = plt.subplots(1, len(CONTRAST_PANEL_TARGETS), squeeze=False,
+                             figsize=(3.2 * len(CONTRAST_PANEL_TARGETS), 3.2),
+                             layout='constrained')
+    for ax, target_nm in zip(axes[0], CONTRAST_PANEL_TARGETS):
+        cell = cells[cells['target_NM'] == target_nm]
+        draw_state_encoding_panel(ax, cell, 'PC1', 'black',
+                                  dict.fromkeys(cell['recording'], 'o'),
+                                  cell['point_color'])
+        ax.axhline(0, color='gray', linestyle='--', linewidth=0.5)
+        ax.set_title(target_nm, color=TARGETNM_COLORS[target_nm])
+    axes[0, 0].set_ylabel('Contrast coefficient')
+    fig.supxlabel('PC1: disengagement')
+    return fig

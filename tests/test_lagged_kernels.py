@@ -1,9 +1,15 @@
 """Tests for scripts/lagged_kernels.py."""
+import matplotlib
+matplotlib.use('Agg')
+
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib import pyplot as plt
+from matplotlib.colors import to_rgb
 
 import scripts.lagged_kernels as lk
+from iblnm.config import STATE_RANK_COLORS
 
 
 # =========================================================================
@@ -322,3 +328,31 @@ def test_write_tables_round_trips(tmp_path):
         pd.read_parquet(tmp_path / 'out' / 'states.parquet'), rows)
     pd.testing.assert_frame_equal(
         pd.read_csv(tmp_path / 'out' / 'pc1_rho.csv'), pairs)
+
+
+# =========================================================================
+# plot_pc1_contrast, plot_figures, CLI
+# =========================================================================
+
+def test_plot_pc1_contrast_colors_states_by_pc1_rank():
+    """Each cohort's axes holds its fiber's stimulus contrast line, sorted by
+    PC1; the lowest-PC1 state's point takes the first rank color. Feedback
+    rows carry a decoy contrast that must not be drawn."""
+    pc1 = {1: 0.5, 2: -1.0, 3: 2.0}
+    rows = pd.DataFrame([
+        {'window': window, 'subject': f'M{c}', 'target_NM': target_nm,
+         'hemisphere': 'l', 'state': state, 'PC1': pc1[state],
+         'contrast': (10 * c + state) if window == 'stimulus' else 99.0}
+        for c, target_nm in enumerate(lk.CONTRAST_PANEL_TARGETS)
+        for window in ('stimulus', 'feedback') for state in pc1])
+
+    fig = lk.plot_pc1_contrast(rows)
+
+    for c, (ax, target_nm) in enumerate(zip(fig.axes, lk.CONTRAST_PANEL_TARGETS)):
+        assert ax.get_title() == target_nm
+        fiber_lines = [line for line in ax.lines if line.get_linestyle() == '-']
+        assert [line.get_ydata().tolist() for line in fiber_lines] == [
+            [10 * c + s for s in (2, 1, 3)]]
+        colors = ax.collections[0].get_facecolors()
+        assert tuple(colors[0][:3]) == pytest.approx(to_rgb(STATE_RANK_COLORS[0]))
+    plt.close(fig)
