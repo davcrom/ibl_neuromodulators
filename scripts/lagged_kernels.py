@@ -353,9 +353,13 @@ def plot_figures(results_dir: Path = RESULTS_DIR_OUT,
     into ``figures_dir`` from the tables ``write_tables`` left in
     ``results_dir``."""
     figures_dir.mkdir(parents=True, exist_ok=True)
+    panel = plot_pc1_panel(pd.read_csv(results_dir / 'pc1_rho.csv'),
+                           PANEL_FEATURES)
+    # Tilt the window titles: the one-column blocks are too narrow for them.
+    for ax in panel.axes[:len(PANEL_FEATURES)]:
+        ax.title.set(rotation=30, ha='left', x=0.0)
     figures = {
-        'pc1_panel': plot_pc1_panel(pd.read_csv(results_dir / 'pc1_rho.csv'),
-                                    PANEL_FEATURES),
+        'pc1_panel': panel,
         'pc1_contrast': plot_pc1_contrast(
             pd.read_parquet(results_dir / 'states.parquet')),
     }
