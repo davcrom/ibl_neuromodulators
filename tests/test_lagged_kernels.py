@@ -369,3 +369,8 @@ def test_plot_figures_saves_both_panels(tmp_path):
 
     assert {path.name for path in (tmp_path / 'figures').iterdir()} == {
         'pc1_panel.svg', 'pc1_contrast.svg'}
+
+
+def test_parse_args_plot_only():
+    assert lk.parse_args(['--plot-only']).plot_only
+    assert not lk.parse_args([]).plot_only

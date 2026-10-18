@@ -9,11 +9,19 @@ window), ``config.DDM_HMM_RESULTS_DIR / 'encoding_values.parquet'`` (each DDM
 state's ``k`` and ``PC1``) and the session catalog and store, read through
 ``PhotometrySessionGroup`` for scope and ``hemisphere`` only.
 
+Outputs: ``results/lagged-kernels/states.parquet`` (features per window,
+fiber and state), ``results/lagged-kernels/pc1_rho.csv`` (within-fiber ρ of
+each feature against PC1) and ``figures/lagged-kernels/pc1_panel.svg``,
+``pc1_contrast.svg`` (panels F and H).
+
+Run as ``python -m scripts.lagged_kernels [--plot-only]``.
+
 The collaborator names states by ranking ``k`` within mouse; those names are
 mapped back to the DDM state index, so states match the abstract's.
 
 Spec: ``specs/lagged-kernel-states.md``.
 """
+import argparse
 from collections.abc import Callable
 from pathlib import Path
 
@@ -24,9 +32,10 @@ from matplotlib import pyplot as plt
 
 from iblnm.analysis import add_fdr_qvalues, paule_mandel_tau2
 from iblnm.config import (
-    PREDICTOR_TRANSFORMS, PROJECT_ROOT, RESULTS_DIR, STATE_RANK_COLORS,
-    TARGETNM_COLORS,
+    DDM_HMM_RESULTS_DIR, PREDICTOR_TRANSFORMS, PROJECT_ROOT, RESULTS_DIR,
+    SESSIONS_FPATH, SESSIONS_H5_DIR, STATE_RANK_COLORS, TARGETNM_COLORS,
 )
+from iblnm.data import PhotometrySessionGroup
 from iblnm.vis import draw_state_encoding_panel, plot_pc1_panel
 from scripts.ddm_hmm_cca import (
     CONTRAST_PANEL_TARGETS, FIBER_KEYS, N_PERMUTATIONS, SEED, _fiber_ids,
@@ -346,3 +355,42 @@ def plot_figures(results_dir: Path = RESULTS_DIR_OUT,
     for name, fig in figures.items():
         fig.savefig(figures_dir / f'{name}.svg', bbox_inches='tight')
         plt.close(fig)
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        '--plot-only', action='store_true',
+        help="redraw the figures from the saved tables without recomputing")
+    return parser.parse_args(argv)
+
+
+def main(one=None, plot_only: bool = False) -> None:
+    """Write both tables over the neural pass's recordings, then draw panels
+    F and H; ``plot_only`` skips straight to the figures.
+
+    The group is scoped as ``ddm_hmm_cca.main``'s neural pass and used for its
+    recordings only, so ``one`` is passed through and never called.
+    """
+    if not plot_only:
+        group = PhotometrySessionGroup.from_catalog(
+            pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
+        group.filter_sessions(session_types=('biased', 'ephys'))
+        group.deduplicate()
+        index = state_index(pd.read_parquet(
+            DDM_HMM_RESULTS_DIR / 'encoding_values.parquet'))
+        kernels = {window: assign_states(scope_kernels(table, group.recordings), index)
+                   for window, table in read_kernels().items()}
+        rows = fiber_state_rows(kernels)
+        pairs = pc1_correlations(rows)
+        write_tables(rows, pairs)
+        print(f"Wrote {len(rows)} (window, fiber, state) rows and {len(pairs)} "
+              f"ρ tests to {RESULTS_DIR_OUT}")
+        print(rows.drop_duplicates(FIBER_KEYS).groupby('target_NM').size()
+              .rename('fibers').to_string())
+    plot_figures()
+    print(f"Wrote figures to {FIGURES_DIR_OUT}")
+
+
+if __name__ == '__main__':
+    main(plot_only=parse_args().plot_only)
