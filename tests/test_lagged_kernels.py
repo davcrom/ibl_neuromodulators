@@ -1,0 +1,70 @@
+"""Tests for scripts/lagged_kernels.py."""
+import pandas as pd
+
+import scripts.lagged_kernels as lk
+
+
+# =========================================================================
+# state_index
+# =========================================================================
+
+def test_state_index_names_by_descending_k():
+    """Names follow k, not PC1; repeated rows collapse to one per state."""
+    values = pd.DataFrame({
+        'mouse': ['M1'] * 6,
+        'state': [1, 2, 3, 1, 2, 3],
+        'k': [0.5, 2.0, 1.0] * 2,
+        'PC1': [-1.0, 0.5, 2.0] * 2,
+        'other': range(6),
+    })
+    index = lk.state_index(values).set_index('name')
+    assert len(index) == 3
+    assert index['state'].to_dict() == {'engaged': 2, 'intermediate': 3,
+                                        'disengaged': 1}
+    assert index['PC1'].to_dict() == {'engaged': 0.5, 'intermediate': 2.0,
+                                      'disengaged': -1.0}
+    assert (index['subject'] == 'M1').all()
+
+
+# =========================================================================
+# assign_states
+# =========================================================================
+
+def test_assign_states_replaces_names_and_drops_missing():
+    """Names become DDM state indices with PC1; a name the mouse lacks drops."""
+    index = pd.DataFrame({
+        'subject': ['M1', 'M1'],
+        'name': ['engaged', 'intermediate'],
+        'state': [2, 1],
+        'PC1': [-0.5, 1.5],
+    })
+    kernels = pd.DataFrame({
+        'subject': ['M1', 'M1', 'M1'],
+        'state': ['engaged', 'intermediate', 'disengaged'],
+        'value': [1.0, 2.0, 3.0],
+    })
+    out = lk.assign_states(kernels, index).sort_values('value')
+    assert out['state'].tolist() == [2, 1]
+    assert out['PC1'].tolist() == [-0.5, 1.5]
+
+
+# =========================================================================
+# scope_kernels
+# =========================================================================
+
+def test_scope_kernels_drops_out_of_scope_and_adds_hemisphere():
+    """Rows absent from recordings drop; kept rows gain hemisphere, '' kept."""
+    kernels = pd.DataFrame({
+        'eid': ['e1', 'e1', 'e2', 'e3'],
+        'brain_region': ['VTA', 'NBM-r', 'DR', 'VTA'],
+        'value': [1.0, 2.0, 3.0, 4.0],
+    })
+    recordings = pd.DataFrame({
+        'eid': ['e1', 'e1', 'e2'],
+        'brain_region': ['VTA', 'NBM-r', 'DR'],
+        'hemisphere': ['l', 'r', ''],
+        'target_NM': ['VTA-DA', 'NBM-ACh', 'DR-5HT'],
+    })
+    out = lk.scope_kernels(kernels, recordings).sort_values('value')
+    assert out['value'].tolist() == [1.0, 2.0, 3.0]
+    assert out['hemisphere'].tolist() == ['l', 'r', '']
