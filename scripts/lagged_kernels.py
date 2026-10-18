@@ -21,12 +21,16 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 
-from iblnm.analysis import paule_mandel_tau2
+from iblnm.analysis import add_fdr_qvalues, paule_mandel_tau2
 from iblnm.config import PREDICTOR_TRANSFORMS, RESULTS_DIR
-from scripts.ddm_hmm_cca import FIBER_KEYS
+from scripts.ddm_hmm_cca import FIBER_KEYS, N_PERMUTATIONS, SEED, _permuted_rho
 
 KERNEL_DIR = RESULTS_DIR / 'lagged-regression'
+RESULTS_DIR_OUT = RESULTS_DIR / 'lagged-kernels'
 KERNEL_WINDOWS = ('baseline', 'stimulus', 'movement', 'rewarded', 'unrewarded')
+# The features of each window in the fiber-state table, each tested against PC1.
+WINDOW_FEATURES = {'baseline': ['level'], 'stimulus': ['level', 'contrast'],
+                   'movement': ['level'], 'feedback': ['level', 'outcome']}
 # The collaborator's state names, in order of within-mouse rank of the DDM
 # drift gain k, descending.
 STATE_NAMES = ('engaged', 'intermediate', 'disengaged')
@@ -234,3 +238,39 @@ def fiber_state_rows(kernels: dict[str, pd.DataFrame]) -> pd.DataFrame:
     }
     return (pd.concat(windows, names=['window'])
             .reset_index('window').reset_index(drop=True))
+
+
+def pc1_correlations(rows: pd.DataFrame, n_permutations: int = N_PERMUTATIONS,
+                     seed: int = SEED) -> pd.DataFrame:
+    """Within-fiber Spearman ρ of every window's features against PC1.
+
+    Mirrors ``ddm_hmm_cca.pair_correlations`` over ``WINDOW_FEATURES``: per
+    (window, cohort) and feature, ``_permuted_rho`` against ``PC1`` over the
+    rows that carry the feature, the null reassigning PC1 among each mouse's
+    states. q is Benjamini–Hochberg within each cohort across every window.
+    Every cohort is tested whatever its size; an undefined ρ stays NaN.
+
+    Parameters
+    ----------
+    rows : pandas.DataFrame
+        ``fiber_state_rows`` output: ``window``, ``FIBER_STATE_KEYS`` and the
+        ``WINDOW_FEATURES`` columns.
+    n_permutations : int
+        Draws in each pair's null.
+    seed : int
+        Seed of each pair's draws.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per (window, target_NM, feature): ``window``, ``target_NM``,
+        ``feature``, ``param`` (``'PC1'``), ``rho``, ``p_value``, ``q_value``.
+    """
+    pairs = pd.DataFrame([
+        dict(zip(['window', 'target_NM', 'feature', 'param', 'rho', 'p_value'],
+                 [window, target_nm, feature, 'PC1', *_permuted_rho(
+                     cohort.dropna(subset=feature).reset_index(drop=True),
+                     feature, 'PC1', n_permutations, seed)]))
+        for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
+        for feature in WINDOW_FEATURES[window]])
+    return add_fdr_qvalues(pairs, group_cols=['target_NM'])

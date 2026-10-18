@@ -265,3 +265,45 @@ def test_stimulus_design_codes_side_by_hemisphere(hemisphere, expected):
     cells = pd.DataFrame({'contrast_label': ['25.0', '-25.0', '-0.0', '0.0'],
                           'hemisphere': hemisphere})
     assert lk.stimulus_design(cells)['side'].tolist() == expected
+
+
+# =========================================================================
+# pc1_correlations
+# =========================================================================
+
+def _pc1_rows() -> pd.DataFrame:
+    """Every window's (fiber, state) rows for two cohorts of three mice.
+
+    ``level`` rises with PC1 within every fiber; ``contrast`` and ``outcome``
+    follow a per-mouse order unrelated to PC1.
+    """
+    unrelated = [[0.0, 2.0, 1.0], [1.0, 0.0, 2.0], [2.0, 1.0, 0.0]]
+    return pd.DataFrame([
+        {'window': window, 'subject': f'{cohort}{m}', 'target_NM': cohort,
+         'hemisphere': 'l', 'state': state, 'PC1': float(state) + m,
+         'level': 2.0 * state + 10 * m,
+         'contrast': unrelated[m][state], 'outcome': unrelated[m][state]}
+        for window in lk.WINDOW_FEATURES for cohort in ['VTA-DA', 'LC-NE']
+        for m in range(3) for state in range(3)])
+
+
+def test_pc1_correlations_within_fiber_rho():
+    """A feature monotone in PC1 within every fiber gives ρ = 1; one with no
+    within-fiber relation gives |ρ| < 1."""
+    pairs = lk.pc1_correlations(_pc1_rows(), n_permutations=20).set_index(
+        ['window', 'target_NM', 'feature'])
+    assert pairs.xs('level', level='feature')['rho'].tolist() == pytest.approx([1.0] * 8)
+    assert (pairs.xs('contrast', level='feature')['rho'].abs() < 1).all()
+    assert (pairs.xs('outcome', level='feature')['rho'].abs() < 1).all()
+
+
+def test_pc1_correlations_one_row_per_window_feature():
+    """One row per (window, cohort, window feature), param PC1, q present."""
+    pairs = lk.pc1_correlations(_pc1_rows(), n_permutations=20)
+    expected = {(window, target_nm, feature)
+                for window, features in lk.WINDOW_FEATURES.items()
+                for target_nm in ['VTA-DA', 'LC-NE'] for feature in features}
+    keys = list(zip(pairs['window'], pairs['target_NM'], pairs['feature']))
+    assert len(keys) == len(expected) and set(keys) == expected
+    assert (pairs['param'] == 'PC1').all()
+    assert pairs['q_value'].notna().all()
