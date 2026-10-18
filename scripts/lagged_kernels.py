@@ -274,3 +274,12 @@ def pc1_correlations(rows: pd.DataFrame, n_permutations: int = N_PERMUTATIONS,
         for (window, target_nm), cohort in rows.groupby(['window', 'target_NM'])
         for feature in WINDOW_FEATURES[window]])
     return add_fdr_qvalues(pairs, group_cols=['target_NM'])
+
+
+def write_tables(rows: pd.DataFrame, pairs: pd.DataFrame,
+                 results_dir: Path = RESULTS_DIR_OUT) -> None:
+    """Write the fiber-state rows to ``states.parquet`` and the ρ table to
+    ``pc1_rho.csv`` in ``results_dir``, creating it."""
+    results_dir.mkdir(parents=True, exist_ok=True)
+    rows.to_parquet(results_dir / 'states.parquet', index=False)
+    pairs.to_csv(results_dir / 'pc1_rho.csv', index=False)

@@ -307,3 +307,18 @@ def test_pc1_correlations_one_row_per_window_feature():
     assert len(keys) == len(expected) and set(keys) == expected
     assert (pairs['param'] == 'PC1').all()
     assert pairs['q_value'].notna().all()
+
+
+# =========================================================================
+# write_tables
+# =========================================================================
+
+def test_write_tables_round_trips(tmp_path):
+    """Both tables read back equal to what was written."""
+    rows = _pc1_rows()
+    pairs = lk.pc1_correlations(rows, n_permutations=20)
+    lk.write_tables(rows, pairs, results_dir=tmp_path / 'out')
+    pd.testing.assert_frame_equal(
+        pd.read_parquet(tmp_path / 'out' / 'states.parquet'), rows)
+    pd.testing.assert_frame_equal(
+        pd.read_csv(tmp_path / 'out' / 'pc1_rho.csv'), pairs)
