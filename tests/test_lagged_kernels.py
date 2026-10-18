@@ -1,5 +1,7 @@
 """Tests for scripts/lagged_kernels.py."""
+import numpy as np
 import pandas as pd
+import pytest
 
 import scripts.lagged_kernels as lk
 
@@ -68,3 +70,18 @@ def test_scope_kernels_drops_out_of_scope_and_adds_hemisphere():
     out = lk.scope_kernels(kernels, recordings).sort_values('value')
     assert out['value'].tolist() == [1.0, 2.0, 3.0]
     assert out['hemisphere'].tolist() == ['l', 'r', '']
+
+
+# =========================================================================
+# precision_mean
+# =========================================================================
+
+@pytest.mark.parametrize('variances, tau2, expected', [
+    ([1, 1], 0.0, (2.0, 1 / np.sqrt(2))),
+    ([1, 3], 0.0, (1.5, np.sqrt(0.75))),
+    # weights 1/2 and 1/4
+    ([1, 3], 1.0, ((1 / 2 + 3 / 4) / (3 / 4), np.sqrt(4 / 3))),
+])
+def test_precision_mean_hand_values(variances, tau2, expected):
+    """Weights 1/(variance + tau2); uncertainty (sum of weights)^(-1/2)."""
+    assert lk.precision_mean([1, 3], variances, tau2=tau2) == pytest.approx(expected)

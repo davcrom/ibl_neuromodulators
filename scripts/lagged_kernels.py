@@ -16,6 +16,7 @@ Spec: ``specs/lagged-kernel-states.md``.
 """
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from iblnm.config import RESULTS_DIR
@@ -77,3 +78,14 @@ def assign_states(kernels: pd.DataFrame, index: pd.DataFrame) -> pd.DataFrame:
     return (kernels.rename(columns={'state': 'name'})
             .merge(index, on=['subject', 'name'])
             .drop(columns='name'))
+
+
+def precision_mean(values, variances, tau2: float = 0.0) -> tuple[float, float]:
+    """Precision-weighted mean of estimates and its standard error.
+
+    Weights are 1 / (variance + tau2): ``tau2 = 0`` is the fixed-effect
+    (inverse-variance) mean, a Paule-Mandel τ² the random-effects one. The
+    standard error is (Σ weights)^(−1/2).
+    """
+    weights = 1 / (np.asarray(variances, dtype=float) + tau2)
+    return float(np.average(values, weights=weights)), float(weights.sum() ** -0.5)
