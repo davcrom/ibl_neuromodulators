@@ -14,6 +14,7 @@ mapped back to the DDM state index, so states match the abstract's.
 
 Spec: ``specs/lagged-kernel-states.md``.
 """
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +27,9 @@ KERNEL_WINDOWS = ('baseline', 'stimulus', 'movement', 'rewarded', 'unrewarded')
 # The collaborator's state names, in order of within-mouse rank of the DDM
 # drift gain k, descending.
 STATE_NAMES = ('engaged', 'intermediate', 'disengaged')
+# The columns identifying one session's recording in one DDM state.
+SESSION_STATE_KEYS = ['eid', 'brain_region', 'subject', 'target_NM',
+                      'hemisphere', 'state', 'PC1']
 
 
 def read_kernels(kernel_dir: Path = KERNEL_DIR) -> dict[str, pd.DataFrame]:
@@ -89,6 +93,28 @@ def precision_mean(values, variances, tau2: float = 0.0) -> tuple[float, float]:
     """
     weights = 1 / (np.asarray(variances, dtype=float) + tau2)
     return float(np.average(values, weights=weights)), float(weights.sum() ** -0.5)
+
+
+def _combine(kernels: pd.DataFrame, keys: list[str],
+             tau2: Callable[[np.ndarray, np.ndarray], float]) -> pd.DataFrame:
+    """One ``precision_mean`` row per ``keys`` group, τ² from ``tau2(values, variances)``."""
+    def combine(rows: pd.DataFrame) -> pd.Series:
+        variances = rows['uncertainty'].to_numpy() ** 2
+        values = rows['value'].to_numpy()
+        return pd.Series(precision_mean(values, variances, tau2(values, variances)),
+                         index=['value', 'uncertainty'])
+    return (kernels.groupby(keys, dropna=False)[['value', 'uncertainty']]
+            .apply(combine).reset_index())
+
+
+def combine_contrasts(kernels: pd.DataFrame) -> pd.DataFrame:
+    """Collapse each session-state's signed-contrast rows by fixed-effect weighting.
+
+    One row per (``eid``, ``brain_region``, ``subject``, ``target_NM``,
+    ``hemisphere``, ``state``, ``PC1``) with its ``value`` and
+    ``uncertainty``; ``split`` is dropped.
+    """
+    return _combine(kernels, SESSION_STATE_KEYS, lambda values, variances: 0.0)
 
 
 def signed_contrast(split: pd.Series) -> pd.Series:

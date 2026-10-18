@@ -88,6 +88,32 @@ def test_precision_mean_hand_values(variances, tau2, expected):
 
 
 # =========================================================================
+# combine_contrasts
+# =========================================================================
+
+def _kernel_rows(**columns) -> pd.DataFrame:
+    """Kernel rows of one session-state, fiber columns filled in."""
+    n = len(columns['value'])
+    base = {'eid': ['e1'] * n, 'brain_region': ['VTA'] * n,
+            'subject': ['M1'] * n, 'target_NM': ['VTA-DA'] * n,
+            'hemisphere': ['l'] * n, 'state': [2] * n, 'PC1': [0.5] * n}
+    return pd.DataFrame({**base, **columns})
+
+
+def test_combine_contrasts_fixed_effect_over_contrast_rows():
+    """Two contrast rows collapse to their inverse-variance mean; split drops."""
+    kernels = _kernel_rows(
+        split=['engaged,signed_contrast=-0.0', 'engaged,signed_contrast=0.0'],
+        value=[1.0, 3.0], uncertainty=[1.0, np.sqrt(3)])
+    out = lk.combine_contrasts(kernels)
+    assert len(out) == 1
+    assert 'split' not in out
+    row = out.iloc[0]
+    assert (row['value'], row['uncertainty']) == pytest.approx((1.5, np.sqrt(0.75)))
+    assert (row['eid'], row['state'], row['PC1'], row['hemisphere']) == ('e1', 2, 0.5, 'l')
+
+
+# =========================================================================
 # signed_contrast
 # =========================================================================
 
