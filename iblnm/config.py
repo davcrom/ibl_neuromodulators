@@ -209,6 +209,17 @@ LINE2NM = {
     'Ai148-G6f-cdh x Chat-cre': 'ACh',  # non-standard format, should be Ai148xChat
 }
 
+# Catalog `line` -> the cross as figures print it: Cre driver x GCaMP reporter.
+LINE2GENOTYPE = {
+    'Ai148xSert': 'SERT-Cre × Ai148',
+    'Ai148xDat': 'DAT-Cre × Ai148',
+    'Ai148xDbh': 'DbH-Cre × Ai148',
+    'Ai148xTh': 'TH-Cre × Ai148',
+    'Ai148xChat': 'ChAT-Cre × Ai148',
+    'Ai148xChAT': 'ChAT-Cre × Ai148',
+    'Ai148-G6f-cdh x Chat-cre': 'ChAT-Cre × Ai148',
+}
+
 VALID_NEUROMODULATORS = [
     'DA',
     '5HT',
