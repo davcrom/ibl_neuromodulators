@@ -9,7 +9,7 @@ from matplotlib import pyplot as plt
 from unittest.mock import MagicMock
 
 from iblnm.config import (PERSESSION_REGRESSORS, RESPONSE_DROPPED_TERMS,
-                          SESSION_GROUPS)
+                          SESSION_GROUPS, TARGETNM_COLORS)
 from iblnm.util import label_session_groups
 from iblnm.vis import dropone_term_classes, plot_relative_contrast
 
@@ -2742,17 +2742,22 @@ class TestTargetOverviewBarplotHorizontal:
 
 
 class TestTargetOverviewBarplotGroupColoring:
-    """Segments are stacked and colored by `config.SESSION_GROUPS`."""
+    """Segments stack by session group, hue from the target, alpha from the group."""
 
-    def test_segment_colors_are_group_colors(self):
+    def test_segment_hue_is_target_alpha_is_group(self):
         from iblnm.vis import target_overview_barplot
 
-        ax = target_overview_barplot(_make_barplot_recordings())
-        drawn = {container.get_label(): container[0].get_facecolor()
+        ax = target_overview_barplot(
+            _make_barplot_recordings(),
+            group_alpha={'training': 0.5, 'proficient': 1.0})
+        drawn = {container.get_label(): [patch.get_facecolor()
+                                         for patch in container]
                  for container in ax.containers}
+        # TARGETNM2POSITION order: VTA-DA, DR-5HT
         assert drawn == {
-            label: colors.to_rgba(SESSION_GROUPS[label]['color'])
-            for label in ['training', 'proficient']
+            group: [colors.to_rgba(TARGETNM_COLORS[target], alpha)
+                    for target in ['VTA-DA', 'DR-5HT']]
+            for group, alpha in [('training', 0.5), ('proficient', 1.0)]
         }
         plt.close('all')
 
@@ -2844,16 +2849,20 @@ class TestMouseOverviewBarplotStacking:
         assert _segment_heights(ax) == {'training': [1, 0], 'proficient': [0, 0]}
         plt.close('all')
 
-    def test_segment_colors_are_group_colors(self):
+    def test_segment_hue_is_target_alpha_is_group(self):
         from iblnm.vis import mouse_overview_barplot
 
-        ax = mouse_overview_barplot(_make_mouse_barplot_recordings(),
-                                    min_sessions=1)
-        drawn = {container.get_label(): container[0].get_facecolor()
+        ax = mouse_overview_barplot(
+            _make_mouse_barplot_recordings(), min_sessions=1,
+            group_alpha={'training': 0.5, 'proficient': 1.0})
+        drawn = {container.get_label(): [patch.get_facecolor()
+                                         for patch in container]
                  for container in ax.containers}
+        # TARGETNM2POSITION order: VTA-DA, DR-5HT
         assert drawn == {
-            label: colors.to_rgba(SESSION_GROUPS[label]['color'])
-            for label in ['training', 'proficient']
+            group: [colors.to_rgba(TARGETNM_COLORS[target], alpha)
+                    for target in ['VTA-DA', 'DR-5HT']]
+            for group, alpha in [('training', 0.5), ('proficient', 1.0)]
         }
         plt.close('all')
 

@@ -277,14 +277,27 @@ def session_overview_matrix(background: pd.DataFrame,
     return ax
 
 
+def _segment_colors(targets: Sequence[str], alpha: float) -> list[tuple]:
+    """RGBA fill of each target's bar segment: its target color at ``alpha``."""
+    return [colors.to_rgba(TARGETNM_COLORS[target], alpha) for target in targets]
+
+
+def _group_legend(ax: plt.Axes, groups: Sequence[str],
+                  group_alpha: Mapping[str, float]) -> None:
+    """Legend of the session groups as gray swatches at each group's alpha."""
+    ax.legend(handles=[Patch(facecolor=colors.to_rgba('gray', group_alpha[group]),
+                             label=group)
+                       for group in groups])
+
+
 def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
-                            color_by='session_group', split_color_map=None,
+                            color_by='session_group', group_alpha=None,
                             horizontal=False):
     """Stacked bar plot of recording counts per target region.
 
-    Each bar stacks the categories of ``color_by``, a segment's fill taken from
-    ``split_color_map[category]``. The map's key order is the stacking order,
-    bottom to top.
+    Each bar stacks the `config.SESSION_GROUPS` categories of ``color_by``
+    bottom to top in config order. A segment takes its target's
+    `config.TARGETNM_COLORS` hue at its group's ``group_alpha``.
 
     Parameters
     ----------
@@ -295,13 +308,12 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
     barwidth : float
     color_by : str
         Column whose categories are stacked within each target's bar.
-    split_color_map : dict, optional
-        Maps ``color_by`` category to fill color, in stacking order. Defaults to
-        the SESSION_GROUPS colors.
+    group_alpha : dict, optional
+        Session group -> segment alpha. Defaults to every group opaque.
     horizontal : bool
         If True, draw horizontal bars.
     """
-    _color_map = split_color_map or _session_group_colors()
+    group_alpha = group_alpha or dict.fromkeys(SESSION_GROUPS, 1.0)
 
     if len(df_sessions) == 0:
         if ax is None:
@@ -326,10 +338,10 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
     positions = list(range(len(df_n)))
     cumulative = np.zeros(len(df_n))
 
-    categories = [c for c in _color_map if c in df_n.columns]
+    categories = [c for c in SESSION_GROUPS if c in df_n.columns]
     for category in categories:
         ns = df_n[category]
-        color = _color_map[category]
+        color = _segment_colors(df_n.index, group_alpha[category])
         if horizontal:
             ax.barh(positions, ns, left=cumulative, height=barwidth,
                     color=color, label=category)
@@ -366,7 +378,7 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
     # Let matplotlib pick a handful of round count ticks instead of one per 100.
     count_axis.set_major_locator(MaxNLocator(nbins=6, integer=True))
 
-    ax.legend()
+    _group_legend(ax, categories, group_alpha)
 
     n_recordings = len(df_sessions)
     n_sessions = df_sessions['eid'].nunique()
@@ -448,14 +460,16 @@ def _furthest_group(df_target, color_by, categories, min_sessions):
 
 
 def mouse_overview_barplot(df_sessions, min_sessions, ax=None, barwidth=0.8,
-                           color_by='session_group', split_color_map=None,
+                           color_by='session_group', group_alpha=None,
                            horizontal=False):
     """Stacked bar plot of mouse counts per target region.
 
-    One bar per target, stacking the groups of ``color_by`` bottom to top in
-    the map's key order. Each mouse is counted exactly once, in the furthest
-    group where it has at least ``min_sessions`` sessions, so a target's
-    segments sum to the mice that reach the threshold anywhere.
+    One bar per target, stacking the `config.SESSION_GROUPS` groups of
+    ``color_by`` bottom to top in config order, a segment in its target's
+    `config.TARGETNM_COLORS` hue at its group's ``group_alpha``. Each mouse is
+    counted exactly once, in the furthest group where it has at least
+    ``min_sessions`` sessions, so a target's segments sum to the mice that
+    reach the threshold anywhere.
 
     Parameters
     ----------
@@ -468,13 +482,12 @@ def mouse_overview_barplot(df_sessions, min_sessions, ax=None, barwidth=0.8,
     barwidth : float
     color_by : str
         Column holding the session group label.
-    split_color_map : dict, optional
-        Maps group label to fill color, in stacking and ranking order. Defaults
-        to the SESSION_GROUPS colors.
+    group_alpha : dict, optional
+        Session group -> segment alpha. Defaults to every group opaque.
     horizontal : bool
         If True, draw horizontal bars.
     """
-    _color_map = split_color_map or _session_group_colors()
+    group_alpha = group_alpha or dict.fromkeys(SESSION_GROUPS, 1.0)
 
     if ax is None:
         fig, ax = plt.subplots()
@@ -489,7 +502,7 @@ def mouse_overview_barplot(df_sessions, min_sessions, ax=None, barwidth=0.8,
 
     has_hemisphere = 'hemisphere' in df_sessions.columns
 
-    categories = [c for c in _color_map if c in df_sessions[color_by].values]
+    categories = [c for c in SESSION_GROUPS if c in df_sessions[color_by].values]
     by_target = {
         target_nm: _furthest_group(df_sessions[df_sessions['target_NM'] == target_nm],
                                    color_by, categories, min_sessions)
@@ -510,12 +523,13 @@ def mouse_overview_barplot(df_sessions, min_sessions, ax=None, barwidth=0.8,
                 n_l = segment_df[segment_df['hemisphere'] == 'l']['subject'].nunique()
                 n_r = segment_df[segment_df['hemisphere'] == 'r']['subject'].nunique()
                 hemi_counts.append((n_l, n_r))
+        color = _segment_colors(target_nms, group_alpha[category])
         if horizontal:
             ax.barh(xpos, counts, barwidth, left=cumulative,
-                    color=_color_map[category], label=category)
+                    color=color, label=category)
         else:
             ax.bar(xpos, counts, barwidth, bottom=cumulative,
-                   color=_color_map[category], label=category)
+                   color=color, label=category)
         _add_bar_labels(ax, xpos, counts, hemi_counts, horizontal=horizontal,
                         bottoms=cumulative)
         cumulative += counts
@@ -532,7 +546,7 @@ def mouse_overview_barplot(df_sessions, min_sessions, ax=None, barwidth=0.8,
         ax.tick_params(axis='x', rotation=90)
         ax.set_ylabel('N Mice')
         ax.set_xlabel('Target-NM')
-    ax.legend()
+    _group_legend(ax, categories, group_alpha)
     ax.set_title(f'Mouse training progress by target (≥{min_sessions} sessions)')
 
     return ax
