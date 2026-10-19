@@ -48,7 +48,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |
 | Session/subject exclusions | `config.py → SUBJECTS_TO_EXCLUDE, EIDS_TO_DROP` |
-| Attrition flow (the ordered steps a recording can fail, their per-step masks and counts) and its Sankey (`figures/dataset_overview/`) | `config.py → QC_BLOCKER_STEPS, POSE_QC_THRESHOLDS`; `data.py → PhotometrySessionGroup.filter_sessions, filter_masks, recordings_after, duplicate_log`; `vis.py → attrition_flows, plot_attrition_flow, session_overview_matrix`; `scripts/dataset_overview.py → SESSION_TYPE_STEPS, flow_stages, pose_splits, flow_counts`; spec `specs/dataset-funnel.md` |
+| Attrition flow (the ordered steps a recording can fail, their per-step masks and counts) and its Sankey (`figures/dataset_overview/`) | `config.py → QC_BLOCKER_STEPS, POSE_QC_THRESHOLDS`; `data.py → PhotometrySessionGroup.filter_sessions, filter_masks, recordings_after, duplicate_log`; `vis.py → attrition_flows, plot_attrition_flow, session_overview_matrix, fiber_label`, target-colored barplots `target_overview_barplot, mouse_overview_barplot(group_alpha=)`; `scripts/dataset_overview.py → SESSION_TYPE_STEPS, GROUP_ALPHA, flow_stages, pose_splits, flow_counts, pack_sessions` (packed valid-session grid); spec `specs/dataset-funnel.md` |
 | Custom exceptions | `validation.py` |
 | Validate functions | `validation.py → validate_subject, validate_strain, ...` |
 | Alyx/ONE queries | `io.py → get_subject_info, get_brain_region, get_datasets, ...` |
@@ -743,7 +743,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_util.py` | Session utilities, error log merging, schema enforcement |
 | `test_io.py` | Query functions (mocked ONE) |
 | `test_vis.py` | Plotting functions |
-| `test_dataset_overview.py` | Attrition flow counts, error-log assembly |
+| `test_dataset_overview.py` | Attrition flow counts, valid-session packing, error-log assembly |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
 | `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, baseline-tercile trials, figure loops, CLI |
 | `test_download.py` | Catalog fixups, the per-modality build pass, the download CLI |

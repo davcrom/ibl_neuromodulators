@@ -218,9 +218,14 @@ stored check counts as no pose.
 | File | Content |
 |---|---|
 | `0_attrition.svg` | Sankey of recordings through each step, with the session-group and pose split at the end |
-| `{n}_{stage}.svg` | One session matrix per stage: the starting band faded, that stage's survivors solid. A (subject, day) cell holding two sessions shows the earliest |
+| `{n}_{stage}.svg` | One session matrix per stage, one row per fiber (`subject region-hemisphere`), colored by session group: the starting band faded, that stage's survivors solid. A (fiber, session) cell holding two sessions shows the earliest |
 | `target_overview.svg` | Surviving recordings per target, over `TARGETNMS_TO_ANALYZE` |
 | `mouse_overview.svg` | Mice per target, over the same recordings |
+| `valid_sessions.svg` | The same recordings, one row per fiber grouped by target, each fiber's sessions packed left in date order with no gaps |
+
+The barplots and `valid_sessions.svg` take each target's `TARGETNM_COLORS`
+hue, training sessions faded and proficient ones opaque. The script takes no
+arguments: `python -m scripts.dataset_overview`.
 
 It also writes the unified `metadata/errors.pqt`: the scanned error logs plus
 the `TrueDuplicateSession` entries deduplication logged.
