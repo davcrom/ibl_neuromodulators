@@ -48,21 +48,25 @@ ICON_GAP = 0.15  # between the two schematics, in schematic heights
 # trials only.
 COLUMNS = {'stimulus onset': ('stimulus', 1), 'reward': ('feedback', 1),
            'omission': ('feedback', -1)}
-COLUMN_TITLES = {'stimulus onset': 'Stimulus onset (correct)',
-                 'reward': 'Feedback (reward)',
-                 'omission': 'Feedback (omission)'}
+# Each column's icon, as (file in SCHEMATICS_DIR, outlined): omission is the
+# reward drop drawn as a dashed outline.
+COLUMN_ICONS = {'stimulus onset': ('gabor.png', False),
+                'reward': ('reward.png', False),
+                'omission': ('reward.png', True)}
+OUTLINE_COLOR = '#3aa8e0'  # the reward drop's blue
 YLABEL = r'$\Delta F/F$ (z)'  # as vis.plot_mean_response_traces
 
 
-def cohort_label(cohort: pd.DataFrame) -> str:
-    """The caption under a row's schematics: the target-NM, each genotype its
-    mice carry, one per line, and its sessions and mice, counted over
-    ``cohort`` (its ``group.recordings`` rows) as ``scripts/responses.py``
-    counts them."""
-    genotypes = sorted({LINE2GENOTYPE[line] for line in cohort['line']})
-    return '\n'.join([cohort['target_NM'].iloc[0], *genotypes,
-                      f"{cohort['eid'].nunique()} sessions, "
-                      f"{cohort['subject'].nunique()} mice"])
+def cohort_labels(cohort: pd.DataFrame) -> dict[str, str]:
+    """A row's captions, by where :func:`draw_schematics` puts them: the
+    target-NM, each genotype its mice carry, one per line, and its sessions
+    and mice, counted over ``cohort`` (its ``group.recordings`` rows) as
+    ``scripts/responses.py`` counts them."""
+    return {'target': cohort['target_NM'].iloc[0],
+            'genotype': '\n'.join(sorted({LINE2GENOTYPE[line]
+                                          for line in cohort['line']})),
+            'counts': f"{cohort['eid'].nunique()} sessions, "
+                      f"{cohort['subject'].nunique()} mice"}
 
 
 def column_cell(traces: dict[str, pd.DataFrame], target_nm: str,
@@ -89,20 +93,48 @@ def window_traces(group: PhotometrySessionGroup, window: str) -> pd.DataFrame:
                             magnitudes, RESPONSES[window]['masking_events'])
 
 
-def draw_schematics(ax: plt.Axes, target_nm: str, label: str) -> None:
+def draw_schematics(ax: plt.Axes, target_nm: str,
+                    labels: dict[str, str]) -> None:
     """The row's molecule and target schematics side by side at one height,
-    ``label`` centered beneath them in the target's color."""
+    captioned in bold in the target's color (:func:`cohort_labels`): the
+    genotype under the molecule, the target-NM over the target schematic and
+    the counts under it, each centered on its schematic."""
     x = 0.0
+    centers = []
     for fname in (NM_ICONS[target_nm.split('-')[-1]], TARGET_ICONS[target_nm]):
         image = plt.imread(SCHEMATICS_DIR / fname)
         width = image.shape[1] / image.shape[0]
         ax.imshow(image, extent=(x, x + width, 0, 1))
+        centers.append(x + width / 2)
         x += width + ICON_GAP
     ax.set_xlim(0, x - ICON_GAP)
     ax.set_ylim(0, 1)
     ax.axis('off')
-    ax.text(0.5, -0.04, label, transform=ax.transAxes, ha='center', va='top',
-            color=TARGETNM_COLORS[target_nm], fontsize=TICKFONTSIZE)
+    molecule, target = centers
+    text = {'ha': 'center', 'color': TARGETNM_COLORS[target_nm],
+            'fontsize': TICKFONTSIZE, 'fontweight': 'bold'}
+    ax.text(molecule, -0.04, labels['genotype'], va='top', **text)
+    ax.text(target, 1.04, labels['target'], va='bottom', **text)
+    ax.text(target, -0.04, labels['counts'], va='top', **text)
+
+
+def draw_column_icon(ax: plt.Axes, column: str) -> None:
+    """The column's icon (``COLUMN_ICONS``), centered above ``ax``; an
+    outlined icon is its image's silhouette drawn as a dashed line."""
+    fname, outlined = COLUMN_ICONS[column]
+    image = plt.imread(SCHEMATICS_DIR / fname)
+    height, width = image.shape[:2]
+    icon_ax = ax.inset_axes([0.3, 1.08, 0.4, 0.45])
+    if outlined:
+        # Flipped: contour's y runs up, an image's rows down.
+        icon_ax.contour(image[::-1, :, 3], levels=[0.5], colors=OUTLINE_COLOR,
+                        linestyles='--', linewidths=2)
+    else:
+        icon_ax.imshow(image, extent=(0, width, 0, height))
+    icon_ax.set_xlim(0, width)
+    icon_ax.set_ylim(0, height)
+    icon_ax.set_aspect('equal')
+    icon_ax.axis('off')
 
 
 def plot_grid(traces: dict[str, pd.DataFrame],
@@ -126,7 +158,7 @@ def plot_grid(traces: dict[str, pd.DataFrame],
         gridspec_kw={'width_ratios': [2.2] + [1] * len(COLUMNS),
                      'hspace': 0.6, 'wspace': 0.3})
     for row, target_nm in zip(axes, targets):
-        draw_schematics(row[0], target_nm, cohort_label(
+        draw_schematics(row[0], target_nm, cohort_labels(
             recordings[recordings['target_NM'] == target_nm]))
         for ax, column in zip(row[1:], COLUMNS):
             cell = column_cell(traces, target_nm, column)
@@ -138,7 +170,7 @@ def plot_grid(traces: dict[str, pd.DataFrame],
                        title_fontsize=TICKFONTSIZE, loc='upper left',
                        bbox_to_anchor=(1.03, 1))
     for ax, column in zip(axes[0, 1:], COLUMNS):
-        ax.set_title(COLUMN_TITLES[column])
+        draw_column_icon(ax, column)
     for ax in axes[-1, 1:]:
         ax.set_xlabel('Time (s)')
     return fig

@@ -1,7 +1,7 @@
 """Tests for scripts/response_traces.py, the cross-population trace grid."""
 import pandas as pd
 
-from scripts.response_traces import cohort_label, column_cell
+from scripts.response_traces import cohort_labels, column_cell
 
 
 def test_column_cell_takes_each_column_from_its_window_and_outcome():
@@ -20,12 +20,14 @@ def test_column_cell_takes_each_column_from_its_window_and_outcome():
                       'omission': ['feedback VTA-DA omission']}
 
 
-def test_cohort_label_names_target_genotypes_and_counts():
+def test_cohort_labels_name_target_genotypes_and_counts():
     cohort = pd.DataFrame({
         'target_NM': ['LC-NE'] * 3,
         'eid': ['a', 'a', 'b'],
         'subject': ['m1', 'm1', 'm2'],
         'line': ['Ai148xTh', 'Ai148xTh', 'Ai148xDbh'],
     })
-    assert cohort_label(cohort) == (
-        'LC-NE\nDbH-Cre × Ai148\nTH-Cre × Ai148\n2 sessions, 2 mice')
+    assert cohort_labels(cohort) == {
+        'target': 'LC-NE',
+        'genotype': 'DbH-Cre × Ai148\nTH-Cre × Ai148',
+        'counts': '2 sessions, 2 mice'}
