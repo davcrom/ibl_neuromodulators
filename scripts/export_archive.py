@@ -119,16 +119,20 @@ def _from_yaml_native(value, default):
 
     The inverse of `_to_yaml_native`, with the filter's default naming the
     target type: a list becomes a tuple, set or frozenset where the default
-    is one, and a list inside a mapping becomes a tuple, which restores the
-    `(comparison, cutoff)` pairs of `photometry_qc`. `None`, a key left
-    empty, becomes `False`. Anything else passes through.
+    is one, and a list inside a mapping takes the type of the default
+    mapping's values, which restores the `(comparison, cutoff)` pairs of
+    `photometry_qc` and the error-type sets of `qc_blockers`; a tuple where
+    the default holds no mapping. `None`, a key left empty, becomes `False`.
+    Anything else passes through.
     """
     if value is None:
         return False
     if isinstance(default, (tuple, set, frozenset)):
         return type(default)(value)
     if isinstance(value, dict):
-        return {key: tuple(item) if isinstance(item, list) else item
+        item_type = (type(next(iter(default.values())))
+                     if isinstance(default, dict) and default else tuple)
+        return {key: item_type(item) if isinstance(item, list) else item
                 for key, item in value.items()}
     return value
 

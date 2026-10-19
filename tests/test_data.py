@@ -4970,8 +4970,9 @@ class TestFilterPhotometryQc:
             qc_blockers=set(), min_performance=False, required_contrasts=False)
 
         printed = capsys.readouterr().out
-        assert 'filter_sessions: 3 -> 1 recordings' in printed
-        assert '-   2 session_type' in printed
+        assert 'filter_sessions: 3 recordings' in printed
+        assert f"-    2 {'session_type':<22} -> 1" in printed
+        assert 'filter_sessions: 1 recordings kept' in printed
 
     def test_one_failing_band_fails_the_recording(self, tmp_path):
         store_photometry_qc(tmp_path, 'eid-1', {
@@ -5018,7 +5019,7 @@ class TestFilterPhotometryQc:
         self._filter(group)
 
         printed = capsys.readouterr().out
-        assert '-   1 photometry_qc' in printed
+        assert f"-    1 {'photometry_qc':<22} -> 1" in printed
 
 
 # Level written into every (label, event, window) cell the pose rollup must not
@@ -5566,14 +5567,17 @@ class TestCatalogScan:
         assert catalog.loc['eid-fail', 'contrasts'] == [0.0, 100.0]
 
     def test_filters_drop_the_hand_computed_sessions(self, tmp_path, capsys):
-        """min_performance and required_contrasts both bite, and say so."""
+        """min_performance and required_contrasts both bite; the printout
+        counts the failing session once, at the first of them."""
         group = _performance_group(tmp_path)
         group.filter_sessions(session_types=False, targetnms=False,
                               qc_blockers=set(), photometry_qc=False)
         assert set(group.sessions['eid']) == {'eid-pass'}
+        masks = group.filter_masks
+        assert (~masks[['performance', 'contrasts']]).sum().tolist() == [1, 1]
         printed = capsys.readouterr().out
-        assert '-   1 performance' in printed
-        assert '-   1 contrasts' in printed
+        assert f"-    1 {'performance':<22} -> 1" in printed
+        assert 'contrasts' not in printed
 
     def test_session_without_the_product_fails_both_filters(self, tmp_path):
         """No stored performance is not a free pass: NaN and [] fail, not skip."""
@@ -6329,6 +6333,72 @@ class TestDecodeTarget:
 # =============================================================================
 # filter_sessions Tests
 # =============================================================================
+
+def _flow_group():
+    """Four one-fiber sessions: A and B lack raw data, B and C are inverted."""
+    from iblnm.data import PhotometrySessionGroup
+    df = _make_sessions_df(n_eids=4, regions_per=1)
+    df['eid'] = ['A', 'B', 'C', 'D']
+    df['logged_errors'] = [['MissingRawData'],
+                           ['MissingRawData', 'QCValidationError'],
+                           ['QCValidationError'], []]
+    return PhotometrySessionGroup(df, one=MagicMock())
+
+
+# Every filter but qc_blockers switched off.
+FLOW_FILTERS_OFF = dict(
+    session_types=False, exclude_subjects=False, exclude_eids=False,
+    targetnms=False, photometry_qc=False, min_performance=False,
+    required_contrasts=False)
+
+
+class TestFilterFlow:
+    """filter_sessions keeps its masks in flow order and reports them cumulatively."""
+
+    def test_error_table_gives_one_mask_per_step(self):
+        from iblnm.config import QC_BLOCKER_STEPS
+        group = _flow_group()
+        group.filter_sessions(**FLOW_FILTERS_OFF)
+        assert list(group.filter_masks.columns) == list(QC_BLOCKER_STEPS)
+        assert list(group.recordings['eid']) == ['D']
+
+    def test_printout_counts_each_recording_at_its_first_step(self, capsys):
+        """B fails both steps and is counted once, at missing raw data; steps
+        that remove nothing are not listed."""
+        group = _flow_group()
+        group.filter_sessions(**FLOW_FILTERS_OFF)
+        lines = capsys.readouterr().out.splitlines()
+        assert lines == [
+            'filter_sessions: 4 recordings',
+            f"  -{2:5d} {'missing raw data':<22} -> 2",
+            f"  -{1:5d} {'band inversion':<22} -> 1",
+            'filter_sessions: 1 recordings kept',
+        ]
+
+    def test_masks_run_in_flow_order(self):
+        """Session type and data-quality steps first, curation and behavior last."""
+        from iblnm.config import QC_BLOCKER_STEPS
+        group = _flow_group()
+        group._catalog['fraction_correct'] = 0.9
+        group._catalog['contrasts'] = [[0, 100]] * 4
+        group.filter_sessions(
+            targetnms=['target-0'], photometry_qc=False,
+            min_performance=0.5, required_contrasts={0, 100})
+        assert list(group.filter_masks.columns) == [
+            'excluded_subjects', 'target_NM', 'session_type',
+            *QC_BLOCKER_STEPS, 'excluded_eids', 'performance', 'contrasts']
+
+    def test_flat_blocker_set_gives_one_mask(self):
+        group = _flow_group()
+        group.filter_sessions(qc_blockers={'MissingRawData'}, **FLOW_FILTERS_OFF)
+        assert list(group.filter_masks.columns) == ['qc_errors']
+        assert list(group.recordings['eid']) == ['C', 'D']
+
+    def test_recordings_after_a_step_pass_every_mask_up_to_it(self):
+        group = _flow_group()
+        group.filter_sessions(**FLOW_FILTERS_OFF)
+        assert list(group.recordings_after('missing raw data')['eid']) == ['C', 'D']
+
 
 class TestFilterSessions:
 

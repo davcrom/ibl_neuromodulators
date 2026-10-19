@@ -57,7 +57,8 @@ def test_template_writes_filter_defaults_as_yaml_native_values(template):
     filters = yaml.safe_load(template.read_text())['filters']
 
     assert filters['session_types'] == list(config.SESSION_TYPES_TO_ANALYZE)
-    assert filters['qc_blockers'] == sorted(config.ANALYSIS_QC_BLOCKERS)
+    assert filters['qc_blockers'] == {
+        label: sorted(errors) for label, errors in config.QC_BLOCKER_STEPS.items()}
     assert filters['photometry_qc']['n_unique_samples_GCaMP'] == ['>=', 0.005]
 
 
