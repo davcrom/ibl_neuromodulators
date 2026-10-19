@@ -5,8 +5,7 @@ from datetime import datetime
 
 from iblnm.config import (
     VALID_TARGETNMS, DATASET_CATEGORIES,
-    EXCLUDE_SESSION_TYPES, PROTOCOL_RED_FLAGS, SESSION_TYPES,
-    SUBJECTS_TO_EXCLUDE,
+    PROTOCOL_RED_FLAGS, SESSION_TYPES,
     QC_VALUE_ORDER, REGION_NAME_FIXES,
     log2_contrast, log2_contrast_inverse,
 )
@@ -255,58 +254,6 @@ def resolve_duplicate_group(group, disqualifying_errors=DEFAULT_DISQUALIFYING_ER
         f"Multiple valid sessions: {list(good['eid'])}",
         fallback_row=good.iloc[0],
     )
-
-
-def clean_sessions(df, exclude_subjects=None, exclude_session_types=None, verbose=True):
-    """
-    Remove excluded subjects and session types from sessions dataframe.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Sessions dataframe
-    exclude_subjects : list, optional
-        Subjects to exclude. Defaults to SUBJECTS_TO_EXCLUDE from config.
-    exclude_session_types : list, optional
-        Session types to exclude. Defaults to EXCLUDE_SESSION_TYPES from config.
-    verbose : bool
-        Print summary of removed data
-
-    Returns
-    -------
-    pd.DataFrame
-        Cleaned sessions dataframe
-    """
-    if exclude_subjects is None:
-        exclude_subjects = SUBJECTS_TO_EXCLUDE
-    if exclude_session_types is None:
-        exclude_session_types = EXCLUDE_SESSION_TYPES
-
-    n_initial = len(df)
-    removed = {}
-
-    # Remove excluded subjects
-    mask_subjects = df['subject'].isin(exclude_subjects)
-    if mask_subjects.any():
-        removed['subjects'] = df.loc[mask_subjects, 'subject'].value_counts().to_dict()
-        df = df[~mask_subjects].copy()
-
-    # Remove excluded session types
-    mask_types = df['session_type'].isin(exclude_session_types)
-    if mask_types.any():
-        removed['session_types'] = df.loc[mask_types, 'session_type'].value_counts().to_dict()
-        df = df[~mask_types].copy()
-
-    n_final = len(df)
-
-    if verbose:
-        print(f"Cleaned sessions: {n_initial} → {n_final} ({n_initial - n_final} removed)")
-        if 'subjects' in removed:
-            print(f"  Excluded subjects: {removed['subjects']}")
-        if 'session_types' in removed:
-            print(f"  Excluded session types: {removed['session_types']}")
-
-    return df
 
 
 def _is_heterogeneous(col):

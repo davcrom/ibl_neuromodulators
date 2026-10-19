@@ -375,5 +375,26 @@ def test_causal_outcomes():
     assert config.CAUSAL_STIMULUS_WINDOW == (0.01, 0.2)
 
 
+def test_qc_blocker_steps_in_flow_order():
+    assert list(config.QC_BLOCKER_STEPS) == [
+        'missing raw data', 'not extracted', 'insufficient trials',
+        'bad trial data', 'band inversion']
+    assert config.QC_BLOCKER_STEPS['bad trial data'] == {
+        'IncompleteEventTimes', 'MissingBlockInfo', 'TrialsNotInPhotometryTime'}
+
+
+def test_analysis_qc_blockers_are_the_union_of_the_steps():
+    assert config.ANALYSIS_QC_BLOCKERS == set().union(
+        *config.QC_BLOCKER_STEPS.values())
+    assert config.ANALYSIS_QC_BLOCKERS == {
+        'MissingExtractedData', 'MissingRawData', 'InsufficientTrials',
+        'IncompleteEventTimes', 'TrialsNotInPhotometryTime',
+        'QCValidationError', 'MissingBlockInfo'}
+
+
+def test_pose_qc_thresholds():
+    assert config.POSE_QC_THRESHOLDS == {'min_peak_val': ('>', 0.5)}
+
+
 def test_persession_thresholds():
     assert config.MIN_TRIALS_PERSESSION == 50

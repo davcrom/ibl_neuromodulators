@@ -312,7 +312,6 @@ SESSION_TYPES = [
 ]
 
 SESSION_TYPES_TO_ANALYZE = ('training', 'biased', 'ephys')
-SESSION_TYPES_TO_EXCLUDE = ('advanced', 'neuromodulator', 'misc')
 
 # Resampling
 TARGET_FS = 30    # Hz, target sampling rate for photometry signals
@@ -357,12 +356,19 @@ MIN_SESSIONLENGTH = 20 * 60  # seconds
 # read off the photometry does not block: the cross-session fill in
 # `util.fix_catalog` runs after the error is logged and repairs most of them,
 # so blocking on it would drop the sessions the fill exists to recover.
-ANALYSIS_QC_BLOCKERS = {
-    'MissingExtractedData', 'MissingRawData',
-    'InsufficientTrials', 'IncompleteEventTimes',
-    'TrialsNotInPhotometryTime', 'QCValidationError',
-    'MissingBlockInfo',
+#
+# Each entry is one step of the attrition flow, step label -> the error types
+# it blocks on. The table order is the flow order `filter_sessions` reports:
+# a recording is counted out at the first step that removes it.
+QC_BLOCKER_STEPS = {
+    'missing raw data': {'MissingRawData'},
+    'not extracted': {'MissingExtractedData'},
+    'insufficient trials': {'InsufficientTrials'},
+    'bad trial data': {
+        'IncompleteEventTimes', 'MissingBlockInfo', 'TrialsNotInPhotometryTime'},
+    'band inversion': {'QCValidationError'},
 }
+ANALYSIS_QC_BLOCKERS = set().union(*QC_BLOCKER_STEPS.values())
 
 # The error types that disqualify a session from the behavioral DDM-HMM fit and
 # its overview. The three photometry-side blockers are dropped from the
@@ -383,15 +389,6 @@ PROTOCOL_RED_FLAGS = [
     'RPE',
     'DELAY',
     'delay'
-]
-
-EXCLUDE_SESSION_TYPES = [
-    'habituation',
-    'advanced',
-    'neuromodulator',
-    'passive',
-    'misc',
-    'histology'
 ]
 
 
@@ -534,6 +531,11 @@ PHOTOMETRY_QC_THRESHOLDS = {
     'n_unique_samples_GCaMP':      ('>=', 0.005),
     'n_unique_samples_Isosbestic': ('>=', 0.005),
 }
+
+# Paw-wheel timing cutoff for `filter_sessions(pose_qc=...)`, same form as
+# above. `min_peak_val` is the weakest third of the session's paw-wheel
+# cross-correlation peak; a session with no stored check holds NaN and fails.
+POSE_QC_THRESHOLDS = {'min_peak_val': ('>', 0.5)}
 
 
 # Analysis parameters
