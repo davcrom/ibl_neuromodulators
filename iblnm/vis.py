@@ -178,22 +178,33 @@ def plot_attrition_flow(n_start: int, steps: Sequence[tuple[str, int]],
     return ax
 
 
-def session_overview_matrix(group, columns='session_n', ax=None,
-                            color_by='session_group', split_color_map=None):
+def session_overview_matrix(background: pd.DataFrame,
+                            foreground: pd.DataFrame,
+                            columns: str = 'session_n',
+                            ax: plt.Axes | None = None,
+                            color_by: str = 'session_group',
+                            split_color_map: dict | None = None) -> plt.Axes:
     """
     Plot a matrix of sessions per subject, one color layer per session group.
 
     Each group is painted as its own layer: cells belonging to the group carry
     the group's color, every other cell is NaN and stays transparent, so the
-    layers stack without hiding one another. All sessions in group._catalog are
-    shown at 50% opacity. Sessions in group.sessions (passing the current
-    filter) are overlaid at 100% opacity.
+    layers stack without hiding one another. Sessions in ``background`` are
+    shown at 50% opacity, sessions in ``foreground`` overlaid at 100%.
+
+    Both tables are recording- or session-level and are reduced to one row per
+    ``eid``. A (subject, ``columns``) cell holding more than one session shows
+    the one with the earliest ``start_time``: flow stages before deduplication
+    still hold same-day pairs.
 
     Parameters
     ----------
-    group : PhotometrySessionGroup
-        Group object with current filter applied. _catalog provides the
-        background; sessions provides the highlighted foreground.
+    background : pandas.DataFrame
+        Sessions drawn faded; also fixes the rows (subjects, ordered by their
+        earliest ``start_time``) and columns. Needs ``eid``, ``subject``,
+        ``start_time``, ``columns`` and ``color_by``.
+    foreground : pandas.DataFrame
+        Sessions drawn solid, same columns as ``background``.
     columns : str
         Column to use for x-axis (e.g., 'day_n', 'session_n').
     ax : matplotlib.axes.Axes, optional
@@ -203,36 +214,24 @@ def session_overview_matrix(group, columns='session_n', ax=None,
     split_color_map : dict, optional
         Mapping from color_by values to colors, in the order the layers are
         drawn and the legend is listed. Defaults to the SESSION_GROUPS colors.
-
-    Raises
-    ------
-    ValueError
-        If there is more than one session per (subject, columns) cell in _catalog.
     """
     _color_map = split_color_map or _session_group_colors()
 
-    df_base = group._catalog
-    df_overlay = group.sessions
+    def cell_matrix(df):
+        """Pivot to subject x columns, the earliest session filling each cell."""
+        return (df.drop_duplicates('eid')
+                .sort_values('start_time')
+                .drop_duplicates(['subject', columns])
+                .pivot(index='subject', columns=columns, values=color_by))
 
-    # Subject order: earliest start_time across all catalog sessions
-    first_start = df_base.groupby('subject')['start_time'].min().sort_values()
-    subject_order = first_start.index.tolist()
+    # Subject order: earliest start_time across all background sessions
+    subject_order = (background.groupby('subject')['start_time'].min()
+                     .sort_values().index)
 
-    # Check for duplicates in the catalog
-    duplicates = df_base.groupby(['subject', columns]).size()
-    if (duplicates > 1).any():
-        dup_cells = duplicates[duplicates > 1]
-        raise ValueError(
-            f"Multiple sessions per cell. Remove duplicates before plotting.\n"
-            f"Duplicates:\n{dup_cells}"
-        )
-
-    base_matrix = df_base.pivot(index='subject', columns=columns, values=color_by)
-    base_matrix = base_matrix.reindex(subject_order)
+    base_matrix = cell_matrix(background).reindex(subject_order)
     # Reindex overlay to the same shape as base; cells it lacks are not painted
-    overlay_matrix = df_overlay.pivot(
-        index='subject', columns=columns, values=color_by
-    ).reindex(index=subject_order, columns=base_matrix.columns)
+    overlay_matrix = cell_matrix(foreground).reindex(
+        index=subject_order, columns=base_matrix.columns)
 
     groups_present = [label for label in _color_map
                       if (base_matrix == label).any().any()]
@@ -273,7 +272,7 @@ def session_overview_matrix(group, columns='session_n', ax=None,
 def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
                             color_by='session_group', split_color_map=None,
                             horizontal=False):
-    """Stacked bar plot of session counts per target region.
+    """Stacked bar plot of recording counts per target region.
 
     Each bar stacks the categories of ``color_by``, a segment's fill taken from
     ``split_color_map[category]``. The map's key order is the stacking order,
@@ -302,7 +301,7 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
         ax.set_title("No data to plot")
         return ax
 
-    # Create a target_NM x color_by matrix with session counts
+    # Create a target_NM x color_by matrix with recording counts
     df_n = df_sessions.pivot_table(
         columns=color_by,
         index='target_NM',
@@ -347,14 +346,14 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
         ax.set_yticks(positions)
         ax.set_yticklabels(tick_labels)
         ax.invert_yaxis()
-        ax.set_xlabel('N Sessions')
+        ax.set_xlabel('N Recordings')
         ax.set_ylabel('Target-NM')
     else:
         ax.set_xticks(positions)
         ax.set_xticklabels(tick_labels)
         ax.set_xlim(right=max(positions) + barwidth)
         ax.tick_params(axis='x', rotation=90)
-        ax.set_ylabel('N Sessions')
+        ax.set_ylabel('N Recordings')
         ax.set_xlabel('Target-NM')
     # Let matplotlib pick a handful of round count ticks instead of one per 100.
     count_axis.set_major_locator(MaxNLocator(nbins=6, integer=True))

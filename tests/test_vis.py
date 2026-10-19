@@ -2210,16 +2210,26 @@ def _make_group(subjects_targets, session_n_per_subject=2):
     return group
 
 
-def _make_grouped_catalog(session_types, logged_errors=None):
+def _make_grouped_catalog(session_types):
     """Catalog with one session per subject, one subject per session type."""
     rows = [
         {'eid': f'e{i}', 'subject': f'S{i}', 'session_n': 0, 'day_n': 0,
          'session_type': session_type, 'start_time': f'2024-0{i + 1}-01',
          'brain_region': ['VTA'], 'hemisphere': ['l'],
-         'target_NM': ['VTA-DA'],
-         'logged_errors': [] if logged_errors is None else logged_errors[i]}
+         'target_NM': ['VTA-DA']}
         for i, session_type in enumerate(session_types)
     ]
+    return label_session_groups(pd.DataFrame(rows), SESSION_GROUPS)
+
+
+def _recording_table(sessions):
+    """Recording-level table, one row per fiber of each (eid, subject, day_n,
+    start_time, session_type, n_fibers) session."""
+    rows = [{'eid': eid, 'subject': subject, 'day_n': day_n,
+             'start_time': start_time, 'session_type': session_type,
+             'brain_region': f'R{fiber}'}
+            for eid, subject, day_n, start_time, session_type, n_fibers
+            in sessions for fiber in range(n_fibers)]
     return label_session_groups(pd.DataFrame(rows), SESSION_GROUPS)
 
 
@@ -2293,30 +2303,16 @@ class TestSessionOverviewMatrixGroupLayers:
     def test_layer_pair_per_group(self):
         """Each group present is drawn as a base layer and an overlay."""
         from iblnm.vis import session_overview_matrix
-        from iblnm.data import PhotometrySessionGroup
-
-        group = PhotometrySessionGroup(
-            _make_grouped_catalog(['training', 'biased']), one=MagicMock()
-        )
-        group.filter_sessions(session_types=False, qc_blockers=set(),
-                              targetnms=False, min_performance=False,
-                              required_contrasts=False, photometry_qc=False)
-        ax = session_overview_matrix(group)
+        df = _make_grouped_catalog(['training', 'biased'])
+        ax = session_overview_matrix(df, df)
         assert len(ax.images) == 4
         plt.close('all')
 
     def test_legend_labels_in_config_order(self):
         """Legend carries the groups present, in SESSION_GROUPS order."""
         from iblnm.vis import session_overview_matrix
-        from iblnm.data import PhotometrySessionGroup
-
-        group = PhotometrySessionGroup(
-            _make_grouped_catalog(['ephys', 'training']), one=MagicMock()
-        )
-        group.filter_sessions(session_types=False, qc_blockers=set(),
-                              targetnms=False, min_performance=False,
-                              required_contrasts=False, photometry_qc=False)
-        ax = session_overview_matrix(group)
+        df = _make_grouped_catalog(['ephys', 'training'])
+        ax = session_overview_matrix(df, df)
         labels = [t.get_text() for t in ax.get_legend().get_texts()]
         assert labels == ['training', 'proficient']
         plt.close('all')
@@ -2324,15 +2320,8 @@ class TestSessionOverviewMatrixGroupLayers:
     def test_group_color_per_layer(self):
         """Each layer is drawn in its group's configured color."""
         from iblnm.vis import session_overview_matrix
-        from iblnm.data import PhotometrySessionGroup
-
-        group = PhotometrySessionGroup(
-            _make_grouped_catalog(['training', 'biased']), one=MagicMock()
-        )
-        group.filter_sessions(session_types=False, qc_blockers=set(),
-                              targetnms=False, min_performance=False,
-                              required_contrasts=False, photometry_qc=False)
-        ax = session_overview_matrix(group)
+        df = _make_grouped_catalog(['training', 'biased'])
+        ax = session_overview_matrix(df, df)
         expected = [colors.to_rgba(SESSION_GROUPS[label]['color'])
                     for label in ['training', 'proficient'] for _ in range(2)]
         drawn = [tuple(im.cmap(1.0)) for im in ax.images]
@@ -2342,15 +2331,8 @@ class TestSessionOverviewMatrixGroupLayers:
     def test_no_colorbar(self):
         """The colorbar is replaced by the legend."""
         from iblnm.vis import session_overview_matrix
-        from iblnm.data import PhotometrySessionGroup
-
-        group = PhotometrySessionGroup(
-            _make_grouped_catalog(['biased']), one=MagicMock()
-        )
-        group.filter_sessions(session_types=False, qc_blockers=set(),
-                              targetnms=False, min_performance=False,
-                              required_contrasts=False, photometry_qc=False)
-        ax = session_overview_matrix(group)
+        df = _make_grouped_catalog(['biased'])
+        ax = session_overview_matrix(df, df)
         assert ax.images[0].colorbar is None
         plt.close('all')
 
@@ -2365,7 +2347,7 @@ class TestSessionOverviewMatrixSubjectOrder:
             ('mouse_early', 'VTA-DA', '2024-01-01'),
             ('mouse_mid', 'VTA-DA', '2024-03-01'),
         ])
-        ax = session_overview_matrix(group)
+        ax = session_overview_matrix(group.recordings, group.recordings)
         labels = [t.get_text() for t in ax.get_yticklabels()]
         assert labels == ['mouse_early', 'mouse_mid', 'mouse_late']
         plt.close('all')
@@ -2373,61 +2355,45 @@ class TestSessionOverviewMatrixSubjectOrder:
     def test_one_row_per_subject(self):
         """A subject recording from two targets gets one row."""
         from iblnm.vis import session_overview_matrix
-        from unittest.mock import MagicMock
-        from iblnm.data import PhotometrySessionGroup
-
-        df = label_session_groups(pd.DataFrame([{
-            'eid': 'eid-0',
-            'subject': 'multi',
-            'session_n': 0,
-            'day_n': 0,
-            'session_type': 'biased',
-            'start_time': '2024-01-01',
-            'brain_region': ['VTA', 'DR'],
-            'hemisphere': ['l', 'r'],
-            'target_NM': ['VTA-DA', 'DR-5HT'],
-        }]), SESSION_GROUPS)
-        group = PhotometrySessionGroup(df, one=MagicMock())
-        group.filter_sessions(
-            session_types=False, qc_blockers=set(), photometry_qc=False,
-            targetnms=False, min_performance=False, required_contrasts=False,
-        )
-        ax = session_overview_matrix(group)
+        df = _recording_table([('eid-0', 'multi', 0, '2024-01-01', 'biased', 2)])
+        ax = session_overview_matrix(df, df, columns='day_n')
         labels = [t.get_text() for t in ax.get_yticklabels()]
         assert labels == ['multi']
         plt.close('all')
 
-    def test_catalog_faded_sessions_solid(self):
-        """_catalog sessions appear in base layer; only filtered sessions in overlay."""
+
+class TestSessionOverviewMatrixTables:
+
+    def test_foreground_cells_solid_rest_faded(self):
+        """Every background cell is faded; only foreground cells are solid."""
         from iblnm.vis import session_overview_matrix
-        from unittest.mock import MagicMock
-        from iblnm.data import PhotometrySessionGroup
-
-        # Two subjects; only one has logged_errors so it gets dropped by qc_blockers
-        df = _make_grouped_catalog(
-            ['biased', 'biased'], logged_errors=[[], ['MissingRawData']]
-        )
-        group = PhotometrySessionGroup(df, one=MagicMock())
-        group.filter_sessions(session_types=False, qc_blockers={'MissingRawData'},
-                              targetnms=False, min_performance=False,
-                              required_contrasts=False, photometry_qc=False)
-
-        # _catalog has 2 subjects; sessions has 1
-        assert len(group._catalog) == 2
-        assert len(group.sessions) == 1
-
-        ax = session_overview_matrix(group)
-        # Both subjects appear on y-axis (from _catalog)
-        labels = [t.get_text() for t in ax.get_yticklabels()]
-        assert labels == ['S0', 'S1']
-        # One group present: one base layer (faded) and one overlay (solid)
-        assert len(ax.images) == 2
+        background = _recording_table([
+            ('a0', 'A', 0, '2024-01-01T08:00', 'biased', 2),
+            ('a1', 'A', 1, '2024-01-02T08:00', 'biased', 2),
+            ('b0', 'B', 0, '2024-01-03T08:00', 'biased', 1),
+        ])
+        foreground = background[background['eid'] == 'a1']
+        ax = session_overview_matrix(background, foreground, columns='day_n')
         base, overlay = [np.ma.filled(im.get_array().astype(float), np.nan)
                          for im in ax.images]
-        # The filtered-out subject is painted in the base layer only
-        assert base[1, 0] == 1.0
-        assert np.isnan(overlay[1, 0])
-        assert overlay[0, 0] == 1.0
+        assert np.nansum(base) == 3
+        assert np.nansum(overlay) == 1
+        assert overlay[0, 1] == 1.0
+        assert [im.get_alpha() for im in ax.images] == [0.5, 1]
+        plt.close('all')
+
+    def test_shared_cell_shows_earliest_session(self):
+        """Two sessions on one day: the cell takes the earlier one's group."""
+        from iblnm.vis import session_overview_matrix
+        background = _recording_table([
+            ('late', 'A', 0, '2024-01-01T09:00', 'biased', 1),
+            ('early', 'A', 0, '2024-01-01T08:00', 'training', 1),
+        ])
+        ax = session_overview_matrix(background, background, columns='day_n')
+        labels = [t.get_text() for t in ax.get_legend().get_texts()]
+        assert labels == ['training']
+        drawn = {colors.to_hex(im.cmap(1.0)) for im in ax.images}
+        assert drawn == {colors.to_hex(SESSION_GROUPS['training']['color'])}
         plt.close('all')
 
 
@@ -2771,7 +2737,7 @@ class TestTargetOverviewBarplotHorizontal:
         df = _make_barplot_recordings()
         ax = target_overview_barplot(df, horizontal=True)
         assert 'Target' in ax.get_ylabel() or 'target' in ax.get_ylabel().lower()
-        assert 'Session' in ax.get_xlabel() or 'session' in ax.get_xlabel().lower()
+        assert 'recording' in ax.get_xlabel().lower()
         plt.close('all')
 
 
