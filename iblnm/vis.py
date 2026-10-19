@@ -178,6 +178,12 @@ def plot_attrition_flow(n_start: int, steps: Sequence[tuple[str, int]],
     return ax
 
 
+def fiber_label(recordings: pd.DataFrame) -> pd.Series:
+    """One label per fiber: ``'{subject} {brain_region}-{hemisphere}'``."""
+    return (recordings['subject'] + ' ' + recordings['brain_region'] + '-'
+            + recordings['hemisphere'])
+
+
 def session_overview_matrix(background: pd.DataFrame,
                             foreground: pd.DataFrame,
                             columns: str = 'session_n',
@@ -185,17 +191,17 @@ def session_overview_matrix(background: pd.DataFrame,
                             color_by: str = 'session_group',
                             split_color_map: dict | None = None) -> plt.Axes:
     """
-    Plot a matrix of sessions per subject, one color layer per session group.
+    Plot a matrix of sessions per fiber, one color layer per session group.
 
     Each group is painted as its own layer: cells belonging to the group carry
     the group's color, every other cell is NaN and stays transparent, so the
     layers stack without hiding one another. Sessions in ``background`` are
     shown at 50% opacity, sessions in ``foreground`` overlaid at 100%.
 
-    Both tables are recording- or session-level and are reduced to one row per
-    ``eid``. A (subject, ``columns``) cell holding more than one session shows
-    the one with the earliest ``start_time``: flow stages before deduplication
-    still hold same-day pairs.
+    Both tables are recording-level, one row of the matrix per fiber
+    (`fiber_label`). A (fiber, ``columns``) cell holding more than one session
+    shows the one with the earliest ``start_time``: flow stages before
+    deduplication still hold same-day pairs.
 
     Parameters
     ----------
@@ -218,20 +224,22 @@ def session_overview_matrix(background: pd.DataFrame,
     _color_map = split_color_map or _session_group_colors()
 
     def cell_matrix(df):
-        """Pivot to subject x columns, the earliest session filling each cell."""
-        return (df.drop_duplicates('eid')
+        """Pivot to fiber x columns, the earliest session filling each cell."""
+        return (df.assign(fiber=fiber_label(df))
                 .sort_values('start_time')
-                .drop_duplicates(['subject', columns])
-                .pivot(index='subject', columns=columns, values=color_by))
+                .drop_duplicates(['fiber', columns])
+                .pivot(index='fiber', columns=columns, values=color_by))
 
-    # Subject order: earliest start_time across all background sessions
-    subject_order = (background.groupby('subject')['start_time'].min()
-                     .sort_values().index)
+    # Row order: subjects by earliest start_time, a subject's fibers together
+    first_start = background.groupby('subject')['start_time'].transform('min')
+    row_order = (background.assign(fiber=fiber_label(background),
+                                   first_start=first_start)
+                 .sort_values(['first_start', 'fiber'])['fiber'].unique())
 
-    base_matrix = cell_matrix(background).reindex(subject_order)
+    base_matrix = cell_matrix(background).reindex(row_order)
     # Reindex overlay to the same shape as base; cells it lacks are not painted
     overlay_matrix = cell_matrix(foreground).reindex(
-        index=subject_order, columns=base_matrix.columns)
+        index=row_order, columns=base_matrix.columns)
 
     groups_present = [label for label in _color_map
                       if (base_matrix == label).any().any()]
@@ -253,7 +261,7 @@ def session_overview_matrix(background: pd.DataFrame,
     # Format axes
     ax.set_yticks(np.arange(len(base_matrix)))
     ax.set_yticklabels(base_matrix.index)
-    ax.set_ylabel('Subject')
+    ax.set_ylabel('Fiber')
     ax.xaxis.tick_top()
     ax.set_xticks(np.arange(0, len(base_matrix.columns) + 1, 10))
     ax.tick_params(axis='x', rotation=90)

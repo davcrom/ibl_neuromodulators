@@ -2215,8 +2215,7 @@ def _make_grouped_catalog(session_types):
     rows = [
         {'eid': f'e{i}', 'subject': f'S{i}', 'session_n': 0, 'day_n': 0,
          'session_type': session_type, 'start_time': f'2024-0{i + 1}-01',
-         'brain_region': ['VTA'], 'hemisphere': ['l'],
-         'target_NM': ['VTA-DA']}
+         'brain_region': 'VTA', 'hemisphere': 'l', 'target_NM': 'VTA-DA'}
         for i, session_type in enumerate(session_types)
     ]
     return label_session_groups(pd.DataFrame(rows), SESSION_GROUPS)
@@ -2227,7 +2226,7 @@ def _recording_table(sessions):
     start_time, session_type, n_fibers) session."""
     rows = [{'eid': eid, 'subject': subject, 'day_n': day_n,
              'start_time': start_time, 'session_type': session_type,
-             'brain_region': f'R{fiber}'}
+             'brain_region': f'R{fiber}', 'hemisphere': 'l'}
             for eid, subject, day_n, start_time, session_type, n_fibers
             in sessions for fiber in range(n_fibers)]
     return label_session_groups(pd.DataFrame(rows), SESSION_GROUPS)
@@ -2349,16 +2348,17 @@ class TestSessionOverviewMatrixSubjectOrder:
         ])
         ax = session_overview_matrix(group.recordings, group.recordings)
         labels = [t.get_text() for t in ax.get_yticklabels()]
-        assert labels == ['mouse_early', 'mouse_mid', 'mouse_late']
+        assert labels == ['mouse_early VTA-l', 'mouse_mid VTA-l',
+                          'mouse_late VTA-l']
         plt.close('all')
 
-    def test_one_row_per_subject(self):
-        """A subject recording from two targets gets one row."""
+    def test_one_row_per_fiber(self):
+        """A subject recording from two fibers gets one row per fiber."""
         from iblnm.vis import session_overview_matrix
         df = _recording_table([('eid-0', 'multi', 0, '2024-01-01', 'biased', 2)])
         ax = session_overview_matrix(df, df, columns='day_n')
         labels = [t.get_text() for t in ax.get_yticklabels()]
-        assert labels == ['multi']
+        assert labels == ['multi R0-l', 'multi R1-l']
         plt.close('all')
 
 
@@ -2368,8 +2368,8 @@ class TestSessionOverviewMatrixTables:
         """Every background cell is faded; only foreground cells are solid."""
         from iblnm.vis import session_overview_matrix
         background = _recording_table([
-            ('a0', 'A', 0, '2024-01-01T08:00', 'biased', 2),
-            ('a1', 'A', 1, '2024-01-02T08:00', 'biased', 2),
+            ('a0', 'A', 0, '2024-01-01T08:00', 'biased', 1),
+            ('a1', 'A', 1, '2024-01-02T08:00', 'biased', 1),
             ('b0', 'B', 0, '2024-01-03T08:00', 'biased', 1),
         ])
         foreground = background[background['eid'] == 'a1']
