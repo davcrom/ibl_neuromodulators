@@ -167,8 +167,8 @@ dr/
   dr.yaml             # the config that produced the archive
 ```
 
-`recordings.csv` is `group.recordings` after the filters and `deduplicate()`,
-without its list-valued columns. It is the record of which fibers the archive
+`recordings.csv` is `group.recordings` after the filters, deduplication the
+last of them, without its list-valued columns. It is the record of which fibers the archive
 holds: a session's `metadata` group is copied as stored, and can name a fiber
 whose signals a filter left out. Under `photometry/`, only the regions listed
 for that session in `recordings.csv` are copied. The reader's docstring shows
@@ -194,9 +194,36 @@ what the group's filters admit. The pose table is the slow one: the eight
 leftCamera QC labels live only on Alyx and nothing here stores them, so they
 cost one REST call per session.
 
-### `dataset_overview.py` — Session coverage figures
+### `dataset_overview.py` — Recording attrition flow
 
-Joins `sessions.pqt`, `qc_photometry.pqt`, `performance.pqt`, and the errors scanned from the H5 `/errors` groups. Produces session-by-session overview matrices at each processing stage, plus barplots of complete recordings per brain target and per mouse. Writes the unified `metadata/errors.pqt`.
+Follows every catalogued recording through one `filter_sessions` call and draws
+where each one leaves. It reads `sessions.pqt` through
+`PhotometrySessionGroup.from_catalog`, whose store scan supplies the logged
+errors, the raw photometry QC and the paw-wheel check, and filters with the
+analysis defaults except: every valid target, `EIDS_TO_DROP` kept, and no
+performance or contrast filter.
+
+Excluded subjects, invalid targets and histology sessions are counted out before
+the starting band. The steps after it, in order: invalid session type,
+habituation, passive, other task (advanced, neuromodulator), then the five
+`config.QC_BLOCKER_STEPS` entries (missing raw data, not extracted,
+insufficient trials, bad trial data, band inversion), photometry QC, and
+duplicate session. A recording is counted at the first step that removes it.
+The survivors split by session group and then by pose quality: good pose clears
+`config.POSE_QC_THRESHOLDS` (`min_peak_val > 0.5`), and a recording with no
+stored check counts as no pose.
+
+**Output**: `figures/dataset_overview/`
+
+| File | Content |
+|---|---|
+| `0_attrition.svg` | Sankey of recordings through each step, with the session-group and pose split at the end |
+| `{n}_{stage}.svg` | One session matrix per stage: the starting band faded, that stage's survivors solid. A (subject, day) cell holding two sessions shows the earliest |
+| `target_overview.svg` | Surviving recordings per target, over `TARGETNMS_TO_ANALYZE` |
+| `mouse_overview.svg` | Mice per target, over the same recordings |
+
+It also writes the unified `metadata/errors.pqt`: the scanned error logs plus
+the `TrueDuplicateSession` entries deduplication logged.
 
 Every figure is colored by **session group**. `config.SESSION_GROUPS` is an
 ordered `{label: {'criteria': ..., 'color': ...}}` dict; `criteria` is
@@ -205,15 +232,15 @@ keys plus `fraction_correct`, `contrasts`, `day_n` and `session_n` — ANDed, wi
 operators `in`, `>=`, `<=`, `==` and `superset`. `util.label_session_groups`
 writes a `session_group` column, giving each session the **last** group it
 satisfies, so overlapping criteria still yield one label per session and
-`other` where none match. The shipped default is one group per session type.
+`other` where none match. The shipped default is two groups: `training`, and
+`proficient` (biased and ephys).
 
-That single label carries three roles at once: the matrix draws one color layer
-per group, both barplots stack their segments in `SESSION_GROUPS` order, and
-`mouse_overview_barplot` counts each mouse once, in the furthest group where it
-reaches `min_sessions` sessions. Grouping only labels the sessions —
-`SESSION_TYPES_TO_ANALYZE` still decides which ones are plotted.
-
-**Output**: `figures/dataset_overview/`
+That single label carries four roles at once: the Sankey splits the survivors
+by it, the matrix draws one color layer per group, both barplots stack their
+segments in `SESSION_GROUPS` order, and `mouse_overview_barplot` counts each
+mouse once, in the furthest group where it reaches `min_sessions` sessions.
+Grouping only labels the sessions — `SESSION_TYPES_TO_ANALYZE` still decides
+which ones survive.
 
 ### Analysis scripts
 
@@ -491,7 +518,13 @@ group.filter_sessions(
     # peak correlation and `abs_lag` the largest lag of the three, in seconds.
     # A session with no stored check fails.
     pose_qc={'min_peak_val': ('>=', 0.5), 'abs_lag': ('<=', 0.055)},
+    # Last step, on by default: one session per (subject, day_n) among those
+    # every other filter kept, the earliest start_time winning.
+    deduplicate=True,
 )
+# Per-step masks in flow order, and the recordings left after any one step
+group.filter_masks
+group.recordings_after('photometry_qc')
 
 # Boolean mask
 group.filter(group.recordings['NM'] == 'DA')

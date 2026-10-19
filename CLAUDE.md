@@ -47,7 +47,8 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Colors and plot params | `config.py → NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR` |
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |
-| Session/subject exclusions | `config.py → SUBJECTS_TO_EXCLUDE, EIDS_TO_DROP, EXCLUDE_SESSION_TYPES` |
+| Session/subject exclusions | `config.py → SUBJECTS_TO_EXCLUDE, EIDS_TO_DROP` |
+| Attrition flow (the ordered steps a recording can fail, their per-step masks and counts) and its Sankey (`figures/dataset_overview/`) | `config.py → QC_BLOCKER_STEPS, POSE_QC_THRESHOLDS`; `data.py → PhotometrySessionGroup.filter_sessions, filter_masks, recordings_after, duplicate_log`; `vis.py → attrition_flows, plot_attrition_flow, session_overview_matrix`; `scripts/dataset_overview.py → SESSION_TYPE_STEPS, flow_stages, pose_splits, flow_counts`; spec `specs/dataset-funnel.md` |
 | Custom exceptions | `validation.py` |
 | Validate functions | `validation.py → validate_subject, validate_strain, ...` |
 | Alyx/ONE queries | `io.py → get_subject_info, get_brain_region, get_datasets, ...` |
@@ -221,13 +222,16 @@ and `video/pose/qc`. That scan is `complete_catalog`, and it leaves
 `contrasts` and the paw-wheel scalars (`data._XCORR_SCALARS`) on `_catalog`,
 and the per-recording QC on `group.photometry_qc`.
 `filter_sessions(qc_blockers=...)` then drops sessions carrying a blocking
-error type. Pass `h5_dir=None` (the default, e.g. in tests), or
+error type. `qc_blockers` takes either the ordered `config.QC_BLOCKER_STEPS`
+table (step label → error types, the default: one mask per step, so the
+printout names each step) or a flat set (one mask, `qc_errors`);
+`config.ANALYSIS_QC_BLOCKERS` is that table's union. Pass `h5_dir=None` (the default, e.g. in tests), or
 `scan_h5=False`, to skip the scan; the columns are then defaulted empty, which
 fails the filters reading them rather than passing them by absence.
 
 ```python
 group = PhotometrySessionGroup.from_catalog(df, one=one, h5_dir=SESSIONS_H5_DIR)
-group.filter_sessions(qc_blockers=ANALYSIS_QC_BLOCKERS)
+group.filter_sessions(qc_blockers=QC_BLOCKER_STEPS)
 ```
 
 `group.collect_session_errors()` returns that scan's `['eid', 'logged_errors']`
@@ -600,15 +604,13 @@ performance metric per session rather than the two the filters read.
 ```python
 group = PhotometrySessionGroup.from_catalog(SESSIONS_FPATH, one=one)
 group.filter_sessions(session_types=('biased', 'ephys'), targetnms=TARGETNMS_TO_ANALYZE)
-group.deduplicate()
 ```
 
 - `group.recordings` — property, and the table of record: one row per region,
   scalar columns, plus `fiber_idx`. `_catalog` exploded on the parallel list
-  columns, then narrowed to the rows `filter_sessions` kept and the sessions
-  `deduplicate` kept. Every filter is a test of one of these rows and there is
-  one mask over them, so nothing else decides what is in scope. Always
-  reflects the current filter and dedup state.
+  columns, then narrowed to the rows `filter_sessions` kept. Every filter is a
+  test of one of these rows and there is one mask over them, so nothing else
+  decides what is in scope. Always reflects the last `filter_sessions` call.
 - `group.sessions` — property: the sessions of `recordings`, one row each,
   with the `brain_region`, `hemisphere` and `target_NM` lists rebuilt from the
   recordings that survived. A regrouping of `recordings` with no mask of its
@@ -623,7 +625,28 @@ group.deduplicate()
 constructing the object. `filter_sessions(targetnms=TARGETNMS_TO_ANALYZE)` is
 the explicit default — pass `targetnms=False` to skip the target filter.
 
-`filter_sessions` prints its removal counts over recordings, for every filter.
+`filter_sessions` builds one bool mask per filter that runs and keeps them,
+in flow order, as the columns of `group.filter_masks`: excluded subjects,
+target-NM, session type, one column per `qc_blockers` step, photometry QC,
+then excluded eids, lab, start time, pose QC, performance, contrasts and, last,
+`duplicate session`. `_filter_mask` is their row-wise AND, and
+`group.recordings_after(step)` the recordings passing every column up to and
+including `step` — one stage of the flow. The printout is cumulative: the
+starting count, then each step that removes recordings every earlier step
+kept, with the count left after it, so a recording is counted once, at the
+first step it fails. A step removing nothing is not printed. The column order
+is the flow order the dataset overview draws, so it must match
+`config.QC_BLOCKER_STEPS`.
+
+Deduplication is the last step (`deduplicate=True`; `False` skips it). It
+resolves each (subject, `day_n`) among the sessions every earlier mask kept,
+so a session another filter removed never competes. Every day still holding
+more than one session keeps the earliest `start_time` and logs
+`TrueDuplicateSession` in `group.duplicate_log`, read by
+`scripts/responses.py` and `scripts/dataset_overview.py`. `deduplicate=False`
+leaves `duplicate_log` unset; `scripts/photometry_qc.py` passes it so every
+recording is scored.
+
 Two filters judge a fiber rather than a session and can keep one of a
 session's fibers while dropping another: the target-NM filter and
 `filter_sessions(photometry_qc=PHOTOMETRY_QC_THRESHOLDS)`. A session whose
@@ -719,7 +742,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_util.py` | Session utilities, error log merging, schema enforcement |
 | `test_io.py` | Query functions (mocked ONE) |
 | `test_vis.py` | Plotting functions |
-| `test_dataset_overview.py` | Dataset flag construction |
+| `test_dataset_overview.py` | Attrition flow counts, error-log assembly |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
 | `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, baseline-tercile trials, figure loops, CLI |
 | `test_download.py` | Catalog fixups, the per-modality build pass, the download CLI |
