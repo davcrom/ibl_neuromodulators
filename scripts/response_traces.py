@@ -19,9 +19,10 @@ import pandas as pd
 
 matplotlib.use('Agg')  # batch figure generation; never open interactive windows
 from matplotlib import pyplot as plt
+from matplotlib.lines import Line2D
 
 from iblnm.config import (
-    FIGURE_DPI, LINE2GENOTYPE, PROJECT_ROOT, RESPONSES, RESPONSES_DIR,
+    FIGURE_DPI, LABELFONTSIZE, LINE2GENOTYPE, PROJECT_ROOT, RESPONSES, RESPONSES_DIR,
     SESSIONS_FPATH, SESSIONS_H5_DIR, TARGETNM2POSITION, TARGETNM_COLORS,
     TICKFONTSIZE, TRACE_INSET_TARGETNMS,
 )
@@ -48,12 +49,15 @@ ICON_GAP = 0.15  # between the two schematics, in schematic heights
 # trials only.
 COLUMNS = {'stimulus onset': ('stimulus', 1), 'reward': ('feedback', 1),
            'omission': ('feedback', -1)}
-# Each column's icon, as (file in SCHEMATICS_DIR, outlined): omission is the
-# reward drop drawn as a dashed outline.
-COLUMN_ICONS = {'stimulus onset': ('gabor.png', False),
-                'reward': ('reward.png', False),
-                'omission': ('reward.png', True)}
-OUTLINE_COLOR = '#3aa8e0'  # the reward drop's blue
+# Each column's icon in SCHEMATICS_DIR; omission is the reward drop's outline,
+# dashed.
+COLUMN_ICONS = {'stimulus onset': 'gabor.png', 'reward': 'reward.png',
+                'omission': 'omission.png'}
+# Column icons and headers, in top-row axes heights above the axes' bottom:
+# the icons span ICON_BOX's, the feedback bar and the headers sit above them.
+ICON_BOX = [0.3, 1.08, 0.4, 0.45]  # axes fractions: x0, y0, width, height
+HEADER_BAR_Y = 1.62
+HEADER_TEXT_Y = 1.66
 YLABEL = r'$\Delta F/F$ (z)'  # as vis.plot_mean_response_traces
 
 
@@ -119,22 +123,30 @@ def draw_schematics(ax: plt.Axes, target_nm: str,
 
 
 def draw_column_icon(ax: plt.Axes, column: str) -> None:
-    """The column's icon (``COLUMN_ICONS``), centered above ``ax``; an
-    outlined icon is its image's silhouette drawn as a dashed line."""
-    fname, outlined = COLUMN_ICONS[column]
-    image = plt.imread(SCHEMATICS_DIR / fname)
-    height, width = image.shape[:2]
-    icon_ax = ax.inset_axes([0.3, 1.08, 0.4, 0.45])
-    if outlined:
-        # Flipped: contour's y runs up, an image's rows down.
-        icon_ax.contour(image[::-1, :, 3], levels=[0.5], colors=OUTLINE_COLOR,
-                        linestyles='--', linewidths=2)
-    else:
-        icon_ax.imshow(image, extent=(0, width, 0, height))
-    icon_ax.set_xlim(0, width)
-    icon_ax.set_ylim(0, height)
-    icon_ax.set_aspect('equal')
+    """The column's icon (``COLUMN_ICONS``), centered above ``ax``."""
+    icon_ax = ax.inset_axes(ICON_BOX)
+    icon_ax.imshow(plt.imread(SCHEMATICS_DIR / COLUMN_ICONS[column]))
     icon_ax.axis('off')
+
+
+def draw_column_headers(stimulus: plt.Axes, reward: plt.Axes,
+                        omission: plt.Axes) -> None:
+    """'Stimulus responses' over the stimulus column; 'Feedback responses'
+    over a black bar spanning the reward and omission columns. Placed in
+    figure coordinates from the top-row axes, so call it once they are laid
+    out."""
+    fig = stimulus.figure
+    stim, rew, omi = (ax.get_position() for ax in (stimulus, reward, omission))
+    height = stim.height
+    text = {'ha': 'center', 'va': 'bottom', 'fontsize': LABELFONTSIZE,
+            'fontweight': 'bold'}
+    fig.text((stim.x0 + stim.x1) / 2, stim.y0 + HEADER_TEXT_Y * height,
+             'Stimulus responses', **text)
+    fig.text((rew.x0 + omi.x1) / 2, rew.y0 + HEADER_TEXT_Y * height,
+             'Feedback responses', **text)
+    bar_y = rew.y0 + HEADER_BAR_Y * height
+    fig.add_artist(Line2D([rew.x0, omi.x1], [bar_y, bar_y], color='k',
+                          linewidth=2, transform=fig.transFigure))
 
 
 def plot_grid(traces: dict[str, pd.DataFrame],
@@ -171,6 +183,7 @@ def plot_grid(traces: dict[str, pd.DataFrame],
                        bbox_to_anchor=(1.03, 1))
     for ax, column in zip(axes[0, 1:], COLUMNS):
         draw_column_icon(ax, column)
+    draw_column_headers(*axes[0, 1:])
     for ax in axes[-1, 1:]:
         ax.set_xlabel('Time (s)')
     return fig
