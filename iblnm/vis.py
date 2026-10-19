@@ -3112,6 +3112,48 @@ def _draw_traces(ax, df_cell, contrasts, shade_map):
                         mean_trace + sem_trace, color=color, alpha=0.2)
 
 
+def draw_trace_panel(ax, df_cell, target_nm, contrasts, ylim=(-1.5, 3),
+                     inset=False):
+    """One event x outcome panel of contrast-split traces.
+
+    The panel :func:`plot_mean_response_traces` draws in each cell of its
+    grid: one line per contrast, shaded ± SEM in the target's NM colormap, a
+    dashed line at the event, the ``RESPONSE_MAGNITUDE_WINDOW`` shaded. No
+    labels or titles; those are the caller's layout.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+    df_cell : pd.DataFrame
+        One (event, feedbackType) cell of the aggregate frame, with ``time``,
+        ``mean``, ``sem`` and ``contrast``.
+    target_nm : str
+        Target-NM label; its NM picks the colormap.
+    contrasts : list
+        Contrast levels drawn, in plotting order.
+    ylim : tuple of float
+        Y-limits of the panel, in the units of ``mean``.
+    inset : bool
+        Add an inset redrawing the same traces on their own y-scale, for
+        cohorts whose responses are too small to read at ``ylim``.
+    """
+    cmap = NM_CMAPS.get(target_nm.split('-')[-1], NM_CMAPS['DA'])
+    n_levels = len(ANALYSIS_CONTRASTS)
+    shade_map = {c: cmap(0.3 + 0.7 * i / (n_levels - 1))
+                 for i, c in enumerate(ANALYSIS_CONTRASTS)}
+    _draw_traces(ax, df_cell, contrasts, shade_map)
+    ax.axvline(0, color='gray', linewidth=0.5, linestyle='--')
+    ax.set_ylim(*ylim)
+    ax.axvspan(*RESPONSE_MAGNITUDE_WINDOW, alpha=0.12, color='gray', zorder=0)
+    # The inset autoscales, leaving the shared limits to the panel underneath.
+    if inset:
+        ax_inset = ax.inset_axes([0.62, 0.58, 0.36, 0.38])
+        _draw_traces(ax_inset, df_cell, contrasts, shade_map)
+        ax_inset.axvline(0, color='gray', linewidth=0.5, linestyle='--')
+        ax_inset.tick_params(labelsize=TICKFONTSIZE * 0.7)
+        ax_inset.set_xticklabels([])
+
+
 def plot_mean_response_traces(agg_df, target_nm, count_label=None,
                               inset=False, ax_size=AXES_SIZES['medium'],
                               ylim=(-1.5, 3), ylabel=r'$\Delta F/F$ (z)'):
@@ -3165,16 +3207,8 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
     fb_labels = {1: 'Reward', -1: 'Omission'}
     contrasts = sorted(agg_df['contrast'].unique())
 
-    # Build color map: NM colormap with shades per contrast level
-    nm = target_nm.split('-')[-1]
-    cmap = NM_CMAPS.get(nm, NM_CMAPS['DA'])
-    n_levels = len(ANALYSIS_CONTRASTS)
-    shade_map = {c: cmap(0.3 + 0.7 * i / (n_levels - 1))
-                 for i, c in enumerate(ANALYSIS_CONTRASTS)}
-
     fig, axes = plt.subplots(2, n_events, sharey=True, squeeze=False)
 
-    cells = {}
     for col, event in enumerate(events):
         for row, fb in enumerate(feedback_types):
             ax = axes[row, col]
@@ -3182,31 +3216,12 @@ def plot_mean_response_traces(agg_df, target_nm, count_label=None,
                 (agg_df['event'] == event)
                 & (agg_df['feedbackType'] == fb)
             ]
-            cells[row, col] = df_cell
-
-            _draw_traces(ax, df_cell, contrasts, shade_map)
-
-            ax.axvline(0, color='gray', linewidth=0.5, linestyle='--')
-            ax.set_ylim(*ylim)
-
-            # Shaded response window
-            ax.axvspan(*RESPONSE_MAGNITUDE_WINDOW, alpha=0.12, color='gray',
-                       zorder=0)
-
+            draw_trace_panel(ax, df_cell, target_nm, contrasts, ylim=ylim,
+                             inset=inset)
             ax.set_xlabel('Time (s)')
             if col == 0:
                 ax.set_ylabel(ylabel)
             ax.set_title(f"{event.replace('_times', '')}, {fb_labels[fb]}")
-
-    # Each inset redraws its panel's traces and autoscales, leaving the shared
-    # limits to the panel underneath.
-    if inset:
-        for (row, col), df_cell in cells.items():
-            ax_inset = axes[row, col].inset_axes([0.62, 0.58, 0.36, 0.38])
-            _draw_traces(ax_inset, df_cell, contrasts, shade_map)
-            ax_inset.axvline(0, color='gray', linewidth=0.5, linestyle='--')
-            ax_inset.tick_params(labelsize=TICKFONTSIZE * 0.7)
-            ax_inset.set_xticklabels([])
 
     # Legend on first axis
     axes[0, 0].legend(title='Contrast', fontsize=TICKFONTSIZE,
