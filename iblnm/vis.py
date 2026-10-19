@@ -3015,7 +3015,7 @@ def _draw_traces(ax, df_cell, contrasts, shade_map):
 
 
 def plot_mean_response_traces(agg_df, target_nm, count_label=None,
-                              inset=False, ax_size=AXES_SIZES['small'],
+                              inset=False, ax_size=AXES_SIZES['medium'],
                               ylim=(-1.5, 3), ylabel=r'$\Delta F/F$ (z)'):
     """Aggregated peri-event response traces for one target-NM.
 
