@@ -909,8 +909,7 @@ if __name__ == '__main__':
     group.filter_sessions(
         session_types=('biased', 'ephys')
     )
-    dup_log = group.deduplicate()
-    print(f"  Deduplicated ({len(dup_log)} true-duplicate groups resolved)")
+    print(f"  Deduplicated ({len(group.duplicate_log)} true-duplicate groups resolved)")
     recordings = group.recordings
     print(f"  Recordings (session x region): {len(recordings)}")
     print(f"  Sessions: {recordings['eid'].nunique()}, "

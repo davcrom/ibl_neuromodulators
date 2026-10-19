@@ -104,7 +104,6 @@ if POSE_FPATH.exists():
 # scan_h5=False: the logged_errors column is already scanned above and
 # carries the synthetic video blockers, which a rescan would drop.
 group = PhotometrySessionGroup.from_catalog(df, one=None, scan_h5=False)
-dedup_errors = group.deduplicate()
 
 # ---- Base filter kwargs ----
 
@@ -235,7 +234,7 @@ if n_rec_a > 0:
 # Save unified error log
 # =============================================================================
 
-upstream_logs = [_scan.collect_errors(), dedup_errors]
+upstream_logs = [_scan.collect_errors(), group.duplicate_log]
 df_errors = deduplicate_log(concat_logs(upstream_logs))
 ERRORS_FPATH.parent.mkdir(parents=True, exist_ok=True)
 df_errors.to_parquet(ERRORS_FPATH)

@@ -387,7 +387,6 @@ def main(one=None, plot_only: bool = False) -> None:
         group = PhotometrySessionGroup.from_catalog(
             pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
         group.filter_sessions(session_types=('biased', 'ephys'))
-        group.deduplicate()
         index = state_index(pd.read_parquet(
             DDM_HMM_RESULTS_DIR / 'encoding_values.parquet'))
         kernels = {window: assign_states(scope_kernels(table, group.recordings), index)

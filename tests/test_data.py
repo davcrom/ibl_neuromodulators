@@ -4387,6 +4387,7 @@ def _make_sessions_df(n_eids=2, regions_per=2):
             'NM': 'NM-0',
             'session_type': 'biased',
             'start_time': '2024-01-01T10:00:00',
+            'day_n': i,
             'number': 1,
             'task_protocol': 'biased_protocol',
         })
@@ -4421,21 +4422,21 @@ class TestFromCatalog:
         """Return a minimal catalog DataFrame with parallel list columns."""
         return pd.DataFrame([
             {
-                'eid': 'eid-1', 'subject': 'mouse_A',
+                'eid': 'eid-1', 'subject': 'mouse_A', 'day_n': 0,
                 'session_type': 'biased', 'start_time': '2024-01-01T10:00:00',
                 'number': 1, 'task_protocol': 'biased_protocol',
                 'brain_region': ['VTA', 'SNc'], 'hemisphere': ['l', 'r'],
                 'target_NM': ['VTA-DA', 'SNc-DA'], 'NM': 'DA',
             },
             {
-                'eid': 'eid-2', 'subject': 'mouse_B',
+                'eid': 'eid-2', 'subject': 'mouse_B', 'day_n': 0,
                 'session_type': 'training', 'start_time': '2024-01-02T10:00:00',
                 'number': 1, 'task_protocol': 'training_protocol',
                 'brain_region': ['DR'], 'hemisphere': ['l'],
                 'target_NM': ['DR-5HT'], 'NM': '5HT',
             },
             {   # Mismatched lengths — should be dropped
-                'eid': 'eid-3', 'subject': 'mouse_C',
+                'eid': 'eid-3', 'subject': 'mouse_C', 'day_n': 0,
                 'session_type': 'biased', 'start_time': '2024-01-03T10:00:00',
                 'number': 1, 'task_protocol': 'biased_protocol',
                 'brain_region': ['VTA'], 'hemisphere': [],
@@ -4512,11 +4513,13 @@ class TestFromCatalog:
         _write_session_h5(tmp_path, 'eid-2', 'mouse_B', 'biased', brain_region=['DR'])
         catalog = pd.DataFrame([
             {'eid': 'eid-1', 'subject': 'mouse_A', 'session_type': 'biased',
-             'start_time': '2024-01-01T10:00:00', 'number': 1, 'brain_region': ['VTA'],
-             'hemisphere': ['l'], 'target_NM': ['VTA-DA'], 'NM': 'DA'},
+             'start_time': '2024-01-01T10:00:00', 'day_n': 0, 'number': 1,
+             'brain_region': ['VTA'], 'hemisphere': ['l'], 'target_NM': ['VTA-DA'],
+             'NM': 'DA'},
             {'eid': 'eid-2', 'subject': 'mouse_B', 'session_type': 'biased',
-             'start_time': '2024-01-02T10:00:00', 'number': 1, 'brain_region': ['DR'],
-             'hemisphere': ['l'], 'target_NM': ['DR-5HT'], 'NM': '5HT'},
+             'start_time': '2024-01-02T10:00:00', 'day_n': 0, 'number': 1,
+             'brain_region': ['DR'], 'hemisphere': ['l'], 'target_NM': ['DR-5HT'],
+             'NM': '5HT'},
         ])
         group = PhotometrySessionGroup.from_catalog(
             catalog, one=MagicMock(), h5_dir=tmp_path)
@@ -4570,7 +4573,7 @@ def _collector_catalog(session_types):
     """Catalog of single-region sessions, one row per (eid -> session_type)."""
     return pd.DataFrame([
         {'eid': eid, 'subject': f'mouse_{eid}', 'session_type': session_type,
-         'start_time': '2024-01-01T10:00:00', 'number': 1,
+         'start_time': '2024-01-01T10:00:00', 'day_n': 0, 'number': 1,
          'brain_region': ['VTA'], 'hemisphere': ['l'],
          'target_NM': ['VTA-DA'], 'NM': 'DA'}
         for eid, session_type in session_types.items()
@@ -4809,7 +4812,7 @@ def qc_group(h5_dir, regions_by_eid, scan_h5=False):
     from iblnm.data import PhotometrySessionGroup
     catalog = pd.DataFrame([
         {'eid': eid, 'subject': f'mouse_{eid}', 'session_type': 'biased',
-         'start_time': '2024-01-01T10:00:00', 'number': 1,
+         'start_time': '2024-01-01T10:00:00', 'day_n': 0, 'number': 1,
          'brain_region': regions, 'hemisphere': ['l'] * len(regions),
          'target_NM': [f'{r}-DA' for r in regions], 'NM': 'DA'}
         for eid, regions in regions_by_eid.items()
@@ -5526,7 +5529,7 @@ def _performance_group(h5_dir, **kwargs):
         [0.0, 100.0], fraction_correct=0.4))
     catalog = pd.DataFrame([
         {'eid': eid, 'subject': f'mouse_{eid}', 'session_type': 'training',
-         'start_time': '2024-01-01T10:00:00', 'number': 1,
+         'start_time': '2024-01-01T10:00:00', 'day_n': 0, 'number': 1,
          'brain_region': ['VTA'], 'hemisphere': ['l'],
          'target_NM': ['VTA-DA'], 'NM': 'DA'}
         for eid in ('eid-pass', 'eid-fail')
@@ -5615,55 +5618,63 @@ class TestCatalogScan:
             'eid-fail', 'eid-pass', 'eid-third']
 
 
-class TestDeduplicate:
-    """Tests for PhotometrySessionGroup.deduplicate."""
+def _same_day_group(e2_errors=(), e1_regions=('VTA',)):
+    """Subject A, day 0: e1 at 09:00 and e2 at 08:00; e3 alone on day 1."""
+    from iblnm.data import PhotometrySessionGroup
 
-    def test_keeps_one_per_subject_day(self):
-        """Deduplicate keeps one session per (subject, day_n)."""
-        from iblnm.data import PhotometrySessionGroup
-        df = pd.DataFrame([
-            {'eid': 'e1', 'subject': 'A', 'day_n': 0, 'session_type': 'biased',
-             'brain_region': ['VTA'], 'hemisphere': ['l'], 'target_NM': ['VTA-DA'],
-             'logged_errors': []},
-            {'eid': 'e2', 'subject': 'A', 'day_n': 0, 'session_type': 'biased',
-             'brain_region': ['VTA'], 'hemisphere': ['l'], 'target_NM': ['VTA-DA'],
-             'logged_errors': ['MissingRawData']},
-            {'eid': 'e3', 'subject': 'A', 'day_n': 1, 'session_type': 'biased',
-             'brain_region': ['VTA'], 'hemisphere': ['l'], 'target_NM': ['VTA-DA'],
-             'logged_errors': []},
-        ])
-        group = PhotometrySessionGroup(df, one=MagicMock())
-        group.deduplicate()
+    def row(eid, day_n, start_time, regions=('VTA',), errors=()):
+        return {'eid': eid, 'subject': 'A', 'day_n': day_n,
+                'start_time': start_time, 'session_type': 'biased',
+                'brain_region': list(regions), 'hemisphere': ['l'] * len(regions),
+                'target_NM': [f'{r}-DA' for r in regions],
+                'logged_errors': list(errors)}
+
+    df = pd.DataFrame([
+        row('e1', 0, '2026-01-01T09:00:00', regions=e1_regions),
+        row('e2', 0, '2026-01-01T08:00:00', errors=e2_errors),
+        row('e3', 1, '2026-01-02T09:00:00'),
+    ])
+    return PhotometrySessionGroup(df, one=MagicMock())
+
+
+class TestFilterDeduplicate:
+    """filter_sessions ends by keeping the earliest session of each day."""
+
+    @staticmethod
+    def _filter(group, deduplicate=True):
+        """Error steps and deduplication only."""
+        group.filter_sessions(**{**FLOW_FILTERS_OFF, 'deduplicate': deduplicate})
+
+    def test_blocked_session_never_competes(self):
+        """e2 is removed by missing raw data, so e1 is kept and nothing logged."""
+        group = _same_day_group(e2_errors=['MissingRawData'])
+        self._filter(group)
         assert set(group.recordings['eid']) == {'e1', 'e3'}
+        assert group.duplicate_log.empty
 
-    def test_keeps_multi_region_recordings(self):
-        """Deduplicate preserves all recordings for the kept session."""
-        from iblnm.data import PhotometrySessionGroup
-        df = pd.DataFrame([
-            {'eid': 'e1', 'subject': 'A', 'day_n': 0, 'session_type': 'biased',
-             'brain_region': ['VTA', 'SNc'], 'hemisphere': ['l', 'r'],
-             'target_NM': ['VTA-DA', 'SNc-DA'], 'logged_errors': []},
-            {'eid': 'e2', 'subject': 'A', 'day_n': 0, 'session_type': 'biased',
-             'brain_region': ['VTA'], 'hemisphere': ['l'], 'target_NM': ['VTA-DA'],
-             'logged_errors': ['MissingRawData']},
-        ])
-        group = PhotometrySessionGroup(df, one=MagicMock())
-        group.deduplicate()
-        assert len(group.recordings) == 2
-        assert set(group.recordings['brain_region']) == {'VTA', 'SNc'}
+    def test_earliest_clean_session_kept_and_logged(self):
+        group = _same_day_group()
+        self._filter(group)
+        assert set(group.recordings['eid']) == {'e2', 'e3'}
+        assert list(group.duplicate_log['error_type']) == ['TrueDuplicateSession']
+        assert list(group.duplicate_log.columns) == [
+            'eid', 'error_type', 'error_message', 'traceback']
+        assert group.filter_masks.columns[-1] == 'duplicate session'
+        removed = ~group.filter_masks['duplicate session']
+        assert list(group._catalog_recordings.loc[removed, 'eid']) == ['e1']
 
-    def test_returns_self(self):
-        """Deduplicate returns self for chaining."""
-        from iblnm.data import PhotometrySessionGroup
-        df = pd.DataFrame([
-            {'eid': 'e1', 'subject': 'A', 'day_n': 0, 'session_type': 'biased',
-             'brain_region': ['VTA'], 'hemisphere': ['l'], 'target_NM': ['VTA-DA'],
-             'logged_errors': []},
-        ])
-        group = PhotometrySessionGroup(df, one=MagicMock())
-        result = group.deduplicate()
-        assert isinstance(result, pd.DataFrame)
-        assert list(result.columns) == ['eid', 'error_type', 'error_message', 'traceback']
+    def test_kept_session_keeps_every_fiber(self):
+        group = _same_day_group(e2_errors=['MissingRawData'],
+                                e1_regions=('VTA', 'SNc'))
+        self._filter(group)
+        kept = group.recordings.query("eid == 'e1'")
+        assert set(kept['brain_region']) == {'VTA', 'SNc'}
+
+    def test_deduplicate_false_keeps_both(self):
+        group = _same_day_group()
+        self._filter(group, deduplicate=False)
+        assert set(group.recordings['eid']) == {'e1', 'e2', 'e3'}
+        assert 'duplicate session' not in group.filter_masks.columns
 
 
 class TestGroupProcess:
@@ -6349,7 +6360,7 @@ def _flow_group():
 FLOW_FILTERS_OFF = dict(
     session_types=False, exclude_subjects=False, exclude_eids=False,
     targetnms=False, photometry_qc=False, min_performance=False,
-    required_contrasts=False)
+    required_contrasts=False, deduplicate=False)
 
 
 class TestFilterFlow:
@@ -6386,7 +6397,8 @@ class TestFilterFlow:
             min_performance=0.5, required_contrasts={0, 100})
         assert list(group.filter_masks.columns) == [
             'excluded_subjects', 'target_NM', 'session_type',
-            *QC_BLOCKER_STEPS, 'excluded_eids', 'performance', 'contrasts']
+            *QC_BLOCKER_STEPS, 'excluded_eids', 'performance', 'contrasts',
+            'duplicate session']
 
     def test_flat_blocker_set_gives_one_mask(self):
         group = _flow_group()
@@ -7309,7 +7321,7 @@ def _persession_recordings(rows):
         {'eid': eid, 'subject': subject, 'brain_region': region,
          'hemisphere': hemi, 'target_NM': target_nm, 'NM': target_nm[-2:],
          'session_type': 'biased', 'start_time': '2024-01-01T10:00:00',
-         'number': 1, 'task_protocol': 'biased'}
+         'day_n': 0, 'number': 1, 'task_protocol': 'biased'}
         for eid, subject, region, hemi, target_nm in rows
     ])
 

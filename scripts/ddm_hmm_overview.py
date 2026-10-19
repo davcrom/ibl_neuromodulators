@@ -804,7 +804,6 @@ def main(one=None, show: bool = False) -> None:
         pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
     group.filter_sessions(session_types=('biased', 'ephys'),
                           qc_blockers=BEHAVIOR_QC_BLOCKERS, photometry_qc=False)
-    group.deduplicate()
     fits = [fit for fit in group.process(load_session_states, k=DDM_HMM_K)
             if fit is not None]
 
@@ -834,7 +833,6 @@ def main(one=None, show: bool = False) -> None:
     # the behavioral pass switches off, since the measures are read off the
     # recordings those filters admit.
     group.filter_sessions(session_types=('biased', 'ephys'))
-    group.deduplicate()
     measured = [result
                 for result in group.process(load_session_measures, k=DDM_HMM_K)
                 if result is not None]

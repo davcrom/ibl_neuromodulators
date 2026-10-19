@@ -70,9 +70,8 @@ group = PhotometrySessionGroup.from_catalog(df_sessions, one=None)
 group.filter_sessions(
     session_types=False, targetnms=VALID_TARGETNMS,
     min_performance=False, required_contrasts=False,
-    qc_blockers=False,
+    qc_blockers=False, deduplicate=False,
 )
-group.deduplicate()
 
 # Explode to one row per recording with target_NM, brain_region, hemisphere
 df_rec = group.recordings

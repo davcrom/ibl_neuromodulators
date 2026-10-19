@@ -746,7 +746,6 @@ def analysis_group(one) -> PhotometrySessionGroup:
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
     group.filter_sessions(session_types=('biased', 'ephys'))
-    group.deduplicate()
     return group
 
 
@@ -773,7 +772,6 @@ def state_traces(group: PhotometrySessionGroup,
     """
     group.filter_sessions(session_types=('biased', 'ephys'),
                           targetnms=list(TRACE_TARGETS))
-    group.deduplicate()
     fits = [fit for fit in group.process(load_session_states, k=DDM_HMM_K)
             if fit is not None]
     states = label_session_half(pd.concat(

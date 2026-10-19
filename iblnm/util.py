@@ -211,48 +211,21 @@ def get_session_length(session):
     return session
 
 
-DEFAULT_DISQUALIFYING_ERRORS = (
-    'MissingRawData',
-    'InsufficientTrials',
-    'TrialsNotInPhotometryTime',
-)
-
-
 @exception_logger
-def resolve_duplicate_group(group, disqualifying_errors=DEFAULT_DISQUALIFYING_ERRORS):
-    """Return the single row to keep from a group of duplicate sessions.
+def resolve_duplicate_group(group: pd.DataFrame, exlog=None) -> pd.Series:
+    """Return the single row to keep from one (subject, day) group of sessions.
 
-    Designed for use with df.groupby(...).apply(resolve_duplicate_group, exlog=...).
-    Raises TrueDuplicateSession when multiple sessions have no disqualifying errors;
-    exception_logger catches this, logs one entry (first eid), and returns the first row.
-
-    Parameters
-    ----------
-    group : pd.DataFrame
-        One group of sessions sharing the same subject/day combination.
-    disqualifying_errors : iterable of str
-        Error types that mark a session as safely droppable.
-
-    Returns
-    -------
-    pd.Series — the row to keep.
+    Designed for use with df.groupby(...).apply(resolve_duplicate_group, exlog=...),
+    over sessions that every blocking filter has already kept. More than one
+    session raises TrueDuplicateSession; exception_logger catches it, logs one
+    entry (first eid), and returns the earliest-`start_time` row. `start_time`
+    is an ISO string, so its string order is its time order.
     """
     if len(group) == 1:
         return group.iloc[0]
-
-    disqualifying_errors = set(disqualifying_errors)
-    is_bad = group['logged_errors'].apply(
-        lambda errs: any(e in disqualifying_errors for e in errs))
-    good = group[~is_bad]
-
-    if len(good) == 0:
-        return group.iloc[0]
-    if len(good) == 1:
-        return good.iloc[0]
-
     raise TrueDuplicateSession(
-        f"Multiple valid sessions: {list(good['eid'])}",
-        fallback_row=good.iloc[0],
+        f"Multiple sessions on one day: {list(group['eid'])}",
+        fallback_row=group.loc[group['start_time'].idxmin()],
     )
 
 

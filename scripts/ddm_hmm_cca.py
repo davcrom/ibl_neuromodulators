@@ -604,11 +604,9 @@ def main(one=None, plot_only: bool = False) -> None:
         group.filter_sessions(session_types=('biased', 'ephys'),
                               qc_blockers=BEHAVIOR_QC_BLOCKERS,
                               photometry_qc=False)
-        group.deduplicate()
         pc1 = behavioral_pc1([fit for fit in group.process(load_session_states, k=K)
                               if fit is not None])
         group.filter_sessions(session_types=('biased', 'ephys'))
-        group.deduplicate()
         states, cohorts, pairs, pc1_pairs = fit_all(group, pc1)
         write_tables(states, cohorts, pairs, pc1_pairs)
         print(f"Wrote {len(states)} (window, fiber, state) rows, "

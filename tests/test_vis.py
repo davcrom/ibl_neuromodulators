@@ -2193,6 +2193,7 @@ def _make_group(subjects_targets, session_n_per_subject=2):
                 'eid': eid,
                 'subject': subject,
                 'session_n': sn,
+                'day_n': sn,
                 'session_type': 'biased',
                 'start_time': start_time,
                 'brain_region': ['VTA'],
@@ -2212,7 +2213,7 @@ def _make_group(subjects_targets, session_n_per_subject=2):
 def _make_grouped_catalog(session_types, logged_errors=None):
     """Catalog with one session per subject, one subject per session type."""
     rows = [
-        {'eid': f'e{i}', 'subject': f'S{i}', 'session_n': 0,
+        {'eid': f'e{i}', 'subject': f'S{i}', 'session_n': 0, 'day_n': 0,
          'session_type': session_type, 'start_time': f'2024-0{i + 1}-01',
          'brain_region': ['VTA'], 'hemisphere': ['l'],
          'target_NM': ['VTA-DA'],
@@ -2314,6 +2315,7 @@ class TestSessionOverviewMatrixSubjectOrder:
             'eid': 'eid-0',
             'subject': 'multi',
             'session_n': 0,
+            'day_n': 0,
             'session_type': 'biased',
             'start_time': '2024-01-01',
             'brain_region': ['VTA', 'DR'],
@@ -2383,6 +2385,7 @@ def _make_mock_group_with_performance():
             'NM': tnm.split('-')[1],
             'session_type': 'biased',
             'start_time': '2024-01-01T10:00:00',
+            'day_n': i,
             'number': 1,
             'task_protocol': 'biased_protocol',
         })
@@ -2427,6 +2430,7 @@ def _make_mock_group_with_performance_multi():
                     'NM': tnm.split('-')[1],
                     'session_type': 'biased',
                     'start_time': '2024-01-01T10:00:00',
+                    'day_n': eid_idx,
                     'number': 1,
                     'task_protocol': 'biased_protocol',
                 })

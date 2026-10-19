@@ -656,7 +656,7 @@ def _group(results_by_fn, process_calls=None):
         return results_by_fn.get(fn, [])
 
     return SimpleNamespace(filter_sessions=lambda **kwargs: None,
-                           deduplicate=lambda: None, process=process)
+                           process=process)
 
 
 def test_main_saves_one_behavior_figure_per_mouse_and_warns_unconverged(

@@ -179,7 +179,6 @@ def analysis_group(one) -> PhotometrySessionGroup:
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
     group.filter_sessions(session_types=('biased', 'ephys'))
-    group.deduplicate()
     return group
 
 

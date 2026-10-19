@@ -50,88 +50,61 @@ class TestHasDataset:
         assert has_dataset(session, 'd') is False
 
 
-def _make_group(eids, error_lists, subject='S1', day_n=1):
+def _make_group(eids, start_times, subject='S1', day_n=1):
     return pd.DataFrame({
         'eid': eids,
         'subject': subject,
         'day_n': day_n,
-        'logged_errors': error_lists,
+        'start_time': start_times,
     })
 
 
 class TestResolveDuplicateGroup:
     def test_single_session_returned_unchanged(self):
         """Single-session group: returned as-is."""
-        group = _make_group(['a'], [[]])
+        group = _make_group(['a'], ['2026-01-01T09:00:00'])
         result = resolve_duplicate_group(group)
         assert result['eid'] == 'a'
 
-    def test_drops_bad_keeps_good(self):
-        """Session with disqualifying error dropped when clean duplicate exists."""
-        group = _make_group(['a', 'b'], [['MissingRawData'], []])
-        result = resolve_duplicate_group(group)
-        assert result['eid'] == 'b'
-
-    def test_keeps_first_when_all_bad(self):
-        """All sessions bad: keep first, no exception."""
-        group = _make_group(['a', 'b'], [['MissingRawData'], ['MissingRawData']])
-        result = resolve_duplicate_group(group)
-        assert result['eid'] == 'a'
-
-    def test_raises_for_genuine_conflict(self):
-        """Multiple clean sessions raise TrueDuplicateSession."""
-        group = _make_group(['a', 'b'], [[], []])
+    def test_raises_for_duplicates(self):
+        """Two sessions on one day raise TrueDuplicateSession."""
+        group = _make_group(['a', 'b'], ['2026-01-01T09:00:00',
+                                         '2026-01-01T08:00:00'])
         with pytest.raises(TrueDuplicateSession):
             resolve_duplicate_group(group)
 
-    def test_logs_conflict_and_returns_first_row(self):
-        """With exlog: conflict logged, first row returned."""
-        group = _make_group(['a', 'b'], [[], []])
+    def test_logs_duplicate_and_returns_earliest(self):
+        """With exlog: one entry logged, earliest start_time row returned."""
+        group = _make_group(['a', 'b', 'c'], ['2026-01-01T09:00:00',
+                                              '2026-01-01T08:00:00',
+                                              '2026-01-01T10:00:00'])
         exlog = []
         result = resolve_duplicate_group(group, exlog=exlog)
-        assert result['eid'] == 'a'
+        assert result['eid'] == 'b'
         assert len(exlog) == 1
         assert exlog[0]['error_type'] == 'TrueDuplicateSession'
 
-    def test_conflict_prefers_good_over_bad(self):
-        """Conflict with one bad + two good: logs conflict, returns first GOOD row."""
-        group = _make_group(['a', 'b', 'c'], [['MissingRawData'], [], []])
-        exlog = []
-        result = resolve_duplicate_group(group, exlog=exlog)
-        assert result['eid'] == 'b'
-        assert len(exlog) == 1
-
-    def test_custom_disqualifying_errors(self):
-        """Custom disqualifying_errors list is respected."""
-        group = _make_group(['a', 'b'], [['CustomError'], []])
-        result = resolve_duplicate_group(group, disqualifying_errors=['CustomError'])
-        assert result['eid'] == 'b'
-
     def test_groupby_apply_integration(self):
-        """groupby.apply with resolve_duplicate_group deduplicates correctly.
+        """groupby.apply keeps the earliest session of each (subject, day_n).
 
         Uses ``include_groups=False`` to match production
-        (``PhotometrySessionGroup.deduplicate``) and stay valid on pandas >=3,
-        where grouping columns are excluded from ``apply``. Production reads
-        only ``eid`` from the result, so the kept eids are what we assert on.
+        (``PhotometrySessionGroup.filter_sessions``) and stay valid on
+        pandas >=3, where grouping columns are excluded from ``apply``.
         """
         df = pd.DataFrame({
-            'eid': ['a', 'b', 'c', 'd', 'e'],
-            'subject': ['S1', 'S1', 'S1', 'S2', 'S2'],
-            'day_n': [1, 1, 2, 1, 1],
-            'logged_errors': [['MissingRawData'], [], [], [], []],
+            'eid': ['a', 'b', 'c', 'd'],
+            'subject': ['S1', 'S1', 'S1', 'S2'],
+            'day_n': [1, 1, 2, 1],
+            'start_time': ['2026-01-01T09:00:00', '2026-01-01T08:00:00',
+                           '2026-01-02T09:00:00', '2026-01-01T09:00:00'],
         })
         exlog = []
         result = (
             df.groupby(['subject', 'day_n'], group_keys=False)
             .apply(resolve_duplicate_group, exlog=exlog, include_groups=False)
-            .reset_index(drop=True)
         )
-        # 'a' dropped (bad duplicate of 'b'); S2 conflict (d,e) logged, keeps 'd'
-        assert len(result) == 3
         assert set(result['eid']) == {'b', 'c', 'd'}
         assert len(exlog) == 1
-        assert exlog[0]['error_type'] == 'TrueDuplicateSession'
 
 
 class TestExceptionLoggerDataFrame:

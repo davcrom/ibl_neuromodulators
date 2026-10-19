@@ -461,6 +461,29 @@ def _clears_thresholds(table: pd.DataFrame, thresholds: dict) -> pd.Series:
     return passing
 
 
+def _duplicate_mask(recordings: pd.DataFrame,
+                    kept: pd.Series) -> tuple[pd.Series, pd.DataFrame]:
+    """Mask out the later sessions of each (subject, day_n) among `kept` rows.
+
+    Only the sessions of the `kept` recordings compete, one row per eid, and
+    `util.resolve_duplicate_group` keeps the earliest of each day. Returns the
+    mask over `recordings`, False for every recording of a session that lost,
+    and the ``TrueDuplicateSession`` log, one entry per day that had more than
+    one session.
+    """
+    exlog = []
+    competing = recordings[kept].drop_duplicates('eid')
+    # Group on the columns themselves: a list of two names over a two-row frame
+    # is read as a key array, which hides a missing column.
+    days = [competing['subject'], competing['day_n']]
+    winners = (competing.groupby(days, group_keys=False)
+               .apply(resolve_duplicate_group, exlog=exlog, include_groups=False))
+    losers = set(competing['eid']) - set(winners['eid'])
+    log = pd.DataFrame(exlog, columns=['eid', 'error_type', 'error_message',
+                                       'traceback'])
+    return ~recordings['eid'].isin(losers), log
+
+
 def trial_mask(trials: pd.DataFrame, exclude_nogo: bool = False,
                min_response_time: float | bool = False,
                probability_left: float | bool = False,
@@ -4413,7 +4436,6 @@ class PhotometrySessionGroup:
         self._filter_mask = None
         # One bool column per filter that ran, in flow order; set by filter_sessions.
         self.filter_masks = pd.DataFrame(index=self._catalog_recordings.index)
-        self._dedup_mask = pd.Series(True, index=self._catalog.index)
         self.one = one
         self.h5_dir = h5_dir if h5_dir is not None else SESSIONS_H5_DIR
         self._sessions = {}  # eid → PhotometrySession cache
@@ -4567,8 +4589,8 @@ class PhotometrySessionGroup:
         """Recording-level view, and the table of record: one row per fiber.
 
         `_catalog_recordings` narrowed to the rows the last `filter_sessions`
-        kept and to the sessions `deduplicate` kept. Nothing else decides what
-        is in scope; `sessions` is this table regrouped.
+        kept, deduplication included. Nothing else decides what is in scope;
+        `sessions` is this table regrouped.
         """
         return self._recordings_passing(self._filter_mask)
 
@@ -4577,18 +4599,16 @@ class PhotometrySessionGroup:
 
         `step` is a column of `filter_masks`; the flow stage it closes is the
         band left after it, read by the dataset overview one stage at a time.
-        Deduplication applies as in `recordings`.
         """
         return self._recordings_passing(
             self.filter_masks.loc[:, :step].all(axis=1))
 
     def _recordings_passing(self, mask: pd.Series | None) -> pd.DataFrame:
-        """`_catalog_recordings` rows passing `mask` (None: all) and dedup."""
+        """`_catalog_recordings` rows passing `mask` (None: all)."""
         df = self._catalog_recordings
-        keep = df['eid'].isin(self._catalog.loc[self._dedup_mask, 'eid'])
         if mask is not None:
-            keep &= mask
-        return df[keep].reset_index(drop=True)
+            df = df[mask]
+        return df.reset_index(drop=True)
 
     def _passing_recordings(self, thresholds: dict) -> set:
         """(eid, brain_region) pairs whose stored raw QC clears `thresholds`.
@@ -4623,7 +4643,8 @@ class PhotometrySessionGroup:
                         photometry_qc=PHOTOMETRY_QC_THRESHOLDS,
                         min_performance=MIN_PERFORMANCE,
                         required_contrasts=REQUIRED_CONTRASTS,
-                        lab=False, start_time_min=False, pose_qc=False):
+                        lab=False, start_time_min=False, pose_qc=False,
+                        deduplicate=True):
         """Choose which recordings are in scope. Non-destructive.
 
         Every filter is a test of one recording, a row of
@@ -4635,7 +4656,8 @@ class PhotometrySessionGroup:
         runs adds one bool column to ``filter_masks`` over it, in flow order:
         excluded subjects, target-NM, session type, one column per
         ``qc_blockers`` step, photometry QC, then excluded eids, lab, start
-        time, pose QC, performance and contrasts. Their row-wise AND is
+        time, pose QC, performance, contrasts and, last, ``duplicate
+        session``. Their row-wise AND is
         `_filter_mask`. Read the result through ``recordings``, or through
         ``sessions``, the sessions those recordings belong to, and a stage of
         the flow through ``recordings_after``. Call again for a different view.
@@ -4691,6 +4713,12 @@ class PhotometrySessionGroup:
             check: a session without one has nothing to compare and is
             dropped. A group built without the scan has no such columns, and
             naming one raises ``KeyError``.
+        deduplicate : bool
+            Resolve each (subject, ``day_n``) among the sessions every other
+            filter kept, keeping the earliest ``start_time``, so a session an
+            earlier filter removed never competes. Each day holding more than
+            one is logged as ``TrueDuplicateSession`` in ``duplicate_log``.
+            ``False`` skips it, leaving ``duplicate_log`` unset.
 
         Returns
         -------
@@ -4753,6 +4781,9 @@ class PhotometrySessionGroup:
             )
 
         self.filter_masks = pd.DataFrame(masks, index=df.index)
+        if deduplicate:
+            self.filter_masks['duplicate session'], self.duplicate_log = (
+                _duplicate_mask(df, self.filter_masks.all(axis=1)))
         self._filter_mask = self.filter_masks.all(axis=1)
 
         # Each recording is counted at the first step that removes it
@@ -4766,35 +4797,6 @@ class PhotometrySessionGroup:
         lines.append(f"filter_sessions: {int(kept.sum())} recordings kept")
         print('\n'.join(lines))
         return None
-
-    def deduplicate(self):
-        """Compute _dedup_mask by resolving duplicate (subject, day_n) sessions.
-
-        Operates on _catalog (full unfiltered table). True duplicates are
-        logged as TrueDuplicateSession entries; one row is kept as fallback.
-        Updates self.recordings to match.
-
-        Returns
-        -------
-        self
-        """
-        if 'logged_errors' not in self._catalog.columns:
-            self._catalog['logged_errors'] = [[] for _ in range(len(self._catalog))]
-
-        exlog = []
-        df_kept = (
-            self._catalog.groupby(['subject', 'day_n'], group_keys=False)
-            .apply(resolve_duplicate_group, exlog=exlog, include_groups=False)
-        )
-        if isinstance(df_kept, pd.DataFrame):
-            kept_eids = set(df_kept['eid'])
-        else:
-            kept_eids = {df_kept['eid']} if isinstance(df_kept, pd.Series) else set()
-
-        self._dedup_mask = self._catalog['eid'].isin(kept_eids)
-        return pd.DataFrame(exlog) if exlog else pd.DataFrame(
-            columns=['eid', 'error_type', 'error_message', 'traceback']
-        )
 
     def __len__(self):
         return len(self.recordings)
@@ -5091,8 +5093,7 @@ class PhotometrySessionGroup:
 
         The read-side counterpart of the filters: a parquet file written by an
         earlier run covers whatever sessions that run analysed, and this keeps
-        the rows the group's own `filter_sessions` and `deduplicate` masks
-        admit. No I/O — the caller reads the file.
+        the rows the group's own `filter_sessions` masks admit. No I/O — the caller reads the file.
 
         Matching is on whichever of `eid` and `brain_region` the frame carries,
         so a per-recording frame loses a region dropped by the photometry-QC or

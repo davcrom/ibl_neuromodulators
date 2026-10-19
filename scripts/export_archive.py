@@ -340,7 +340,6 @@ def main(argv=None) -> None:
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), h5_dir=SESSIONS_H5_DIR)
     group.filter_sessions(**filters)
-    group.deduplicate()
     recordings = group.recordings
     if drop_incomplete:
         recordings = drop_incomplete_sessions(

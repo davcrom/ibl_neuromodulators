@@ -239,7 +239,6 @@ if __name__ == '__main__':
         qc_blockers=BEHAVIOR_QC_BLOCKERS,
         photometry_qc=False,
     )
-    group.deduplicate()
     df_sessions = group.sessions
     print(f"  {len(df_sessions)} sessions in scope")
 
