@@ -1,12 +1,17 @@
 """
 Dataset Overview
 
-Produces session overview matrices and target barplots from the session catalog.
+Follows every catalogued recording through the attrition flow of one
+`filter_sessions` call and draws where each one leaves it.
 
-Plots 1–4: session matrices (all, raw data, complete, QC-passing)
-Plot 5: video-ready matrix (if POSE_FPATH exists)
-Plots 6–7: target/mouse barplots (QC-passing, VALID_TARGETNMS)
-Plots 8–9: target/mouse barplots (QC-passing, TARGETNMS_TO_ANALYZE)
+Outputs, in figures/dataset_overview/:
+    0_attrition.svg          Sankey: recordings through each flow step, the
+                             survivors split by session group and pose quality
+    {n}_{stage}.svg          one session matrix per flow stage, the starting
+                             band faded and the stage's survivors solid
+    target_overview.svg      surviving recordings per target, TARGETNMS_TO_ANALYZE
+    mouse_overview.svg       mice per target over the same recordings
+and the unified error log at config.ERRORS_FPATH.
 
 Sessions are labelled with `config.SESSION_GROUPS`, which sets every figure's
 colors and stacking order.
@@ -18,225 +23,186 @@ Usage:
 import argparse
 import sys
 
+import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
-plt.ioff()
 
 from iblnm.config import (
-    PROJECT_ROOT, SESSIONS_FPATH, SESSIONS_H5_DIR, FIGURE_DPI,
-    ERRORS_FPATH,
-    SESSION_TYPES_TO_ANALYZE, VALID_TARGETNMS,
-    TARGETNMS_TO_ANALYZE, POSE_FPATH, SESSION_GROUPS,
+    ERRORS_FPATH, FIGURE_DPI, PHOTOMETRY_QC_THRESHOLDS, POSE_QC_THRESHOLDS,
+    PROJECT_ROOT, SESSION_GROUPS, SESSIONS_FPATH, SESSIONS_H5_DIR,
+    TARGETNMS_TO_ANALYZE, VALID_TARGETNMS,
 )
-from iblnm.data import PhotometrySessionGroup
+from iblnm.data import PhotometrySessionGroup, _clears_thresholds
 from iblnm.util import concat_logs, deduplicate_log, label_session_groups
 from iblnm.vis import (
-    session_overview_matrix, target_overview_barplot, mouse_overview_barplot, set_plotsize,
+    mouse_overview_barplot, plot_attrition_flow, session_overview_matrix,
+    set_plotsize, target_overview_barplot,
 )
 
-# ---- Error filter sets ----
+FIGURES_DIR = PROJECT_ROOT / 'figures/dataset_overview'
 
-RAW_DATA_BLOCKERS = {'MissingRawData'}
-COMPLETE_DATA_BLOCKERS = RAW_DATA_BLOCKERS | {
-    'MissingExtractedData', 'InsufficientTrials', 'TrialsNotInPhotometryTime',
+# Session types the `session_type` mask removes before the starting band
+PRE_START_SESSION_TYPES = ('histology',)
+# The rest of that mask's removals, one flow branch per entry, in flow order
+SESSION_TYPE_STEPS = {
+    'invalid session type': ('',),
+    'habituation': ('habituation',),
+    'passive': ('passive',),
+    'other task': ('advanced', 'neuromodulator'),
 }
-QC_BLOCKERS = COMPLETE_DATA_BLOCKERS | {'QCValidationError'}
-VIDEO_QC_COLS = [
-    'qc_videoLeft_timestamps', 'qc_videoLeft_dropped_frames', 'qc_videoLeft_pin_state',
-]
-VIDEO_QC_BLOCKERS = QC_BLOCKERS | {'VideoQCFail'}
+POSE_LABELS = ('pose', 'no pose')
 
 
-# ---- argparse ----
+def flow_stages(group: PhotometrySessionGroup) -> list[tuple[str, pd.DataFrame]]:
+    """The recordings left at each stage of the group's last `filter_sessions`.
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--session_x', choices=['session_n', 'day_n'],
-                    default='session_n')
-parser.add_argument('--horizontal', action='store_true',
-                    help='Draw barplots with horizontal bars')
-args = parser.parse_args()
+    The starting band is what survives the excluded-subject and target-NM
+    masks and is not a `PRE_START_SESSION_TYPES` session. The `session_type`
+    mask is split into one stage per `SESSION_TYPE_STEPS` entry; every later
+    `filter_masks` column is a stage of its own.
 
-BAR_W, BAR_H = (12, 24) if args.horizontal else (24, 12)
+    Returns
+    -------
+    list of (str, pandas.DataFrame)
+        ``('start', band)``, then ``(step, survivors)`` per step in flow order.
 
-# ---- Output directory ----
+    Raises
+    ------
+    ValueError
+        If the `session_type` mask removed a session type no step names, so
+        the branches would not account for it.
+    """
+    band = group.recordings_after('target_NM')
+    band = band[~band['session_type'].isin(PRE_START_SESSION_TYPES)]
+    stages = [('start', band)]
+    for label, session_types in SESSION_TYPE_STEPS.items():
+        band = band[~band['session_type'].isin(session_types)]
+        stages.append((label, band))
+    unbranched = set(band['session_type']) - set(
+        group.recordings_after('session_type')['session_type'])
+    if unbranched:
+        raise ValueError(f"No flow step for session types {sorted(unbranched)}")
+    masks = list(group.filter_masks.columns)
+    stages += [(step, group.recordings_after(step))
+               for step in masks[masks.index('session_type') + 1:]]
+    return stages
 
-figures_dir = PROJECT_ROOT / 'figures/dataset_overview'
-figures_dir.mkdir(parents=True, exist_ok=True)
 
-# ---- Load and enrich ----
+def pose_splits(recordings: pd.DataFrame) -> dict[str, dict[str, int]]:
+    """Recordings per `SESSION_GROUPS` group and pose quality.
 
-if not SESSIONS_FPATH.exists():
-    print(f"Sessions file not found: {SESSIONS_FPATH}")
-    sys.exit(1)
+    A recording has good pose when it clears `POSE_QC_THRESHOLDS`; one with
+    no stored paw-wheel check has NaN there and counts as ``'no pose'``.
+    """
+    pose = np.where(_clears_thresholds(recordings, POSE_QC_THRESHOLDS),
+                    *POSE_LABELS)
+    counts = (pd.crosstab(recordings['session_group'].to_numpy(), pose)
+              .reindex(index=list(SESSION_GROUPS), columns=list(POSE_LABELS),
+                       fill_value=0))
+    return {group: {label: int(n) for label, n in row.items()}
+            for group, row in counts.iterrows()}
 
-# Scan the H5 /errors groups and the stored performance once, here, so the
-# video blockers below can be appended before any group filters on them. The
-# scan joins its columns onto the scanning group's own catalog, which is then
-# taken back as the enriched table the plots are built from.
-_scan = PhotometrySessionGroup.from_catalog(
-    pd.read_parquet(SESSIONS_FPATH), one=None, h5_dir=SESSIONS_H5_DIR)
-df = _scan.sessions
 
-# Label once, here: every group rebuilt below carries the column, and the
-# fraction_correct and contrasts columns multi-column criteria may name are
-# already on `df` from the scan above.
-df = label_session_groups(df, SESSION_GROUPS)
+def flow_counts(group: PhotometrySessionGroup) -> tuple[int, list, dict]:
+    """Sankey counts for the group's last `filter_sessions` call.
 
-# Merge video QC flags if available
-if POSE_FPATH.exists():
-    df_video = pd.read_parquet(POSE_FPATH, columns=['eid'] + VIDEO_QC_COLS)
-    df = df.merge(df_video, on='eid', how='left')
-    df['_passes_video_qc'] = (
-        df['qc_videoLeft_timestamps'].eq('PASS')
-        & df['qc_videoLeft_dropped_frames'].eq('PASS')
-        & df['qc_videoLeft_pin_state'].isin(['PASS', 'WARNING'])
-    )
-    df['_video_qc_blocker'] = df['_passes_video_qc'].apply(
-        lambda p: [] if p else ['VideoQCFail']
-    )
-    df['logged_errors'] = df.apply(
-        lambda row: row['logged_errors'] + row['_video_qc_blocker']
-        if isinstance(row['logged_errors'], list) else row['_video_qc_blocker'],
-        axis=1,
-    )
-    df = df.drop(columns=['_passes_video_qc', '_video_qc_blocker'])
+    Returns
+    -------
+    n_start : int
+        Recordings in the starting band.
+    steps : list of (str, int)
+        Recordings each step removes, in flow order, zeros included.
+    splits : dict
+        ``{group: {pose_label: n}}`` over the surviving recordings.
+    """
+    labels, tables = zip(*flow_stages(group))
+    sizes = [len(recordings) for recordings in tables]
+    steps = [(label, before - after)
+             for label, before, after in zip(labels[1:], sizes, sizes[1:])]
+    return sizes[0], steps, pose_splits(group.recordings)
 
-# scan_h5=False: the logged_errors column is already scanned above and
-# carries the synthetic video blockers, which a rescan would drop.
-group = PhotometrySessionGroup.from_catalog(df, one=None, scan_h5=False)
 
-# ---- Base filter kwargs ----
-
-_base = dict(
-    session_types=SESSION_TYPES_TO_ANALYZE,
-    min_performance=False,
-    required_contrasts=False,
-)
-xcol = args.session_x
-
-# =============================================================================
-# Session Overview Matrices
-# =============================================================================
-
-print("\nGenerating session matrices...")
-
-# The catalog for each matrix is derived from structural filters only (no QC).
-# QC filters are then applied to determine which sessions are shown at 100% opacity.
-print("\n[Matrix universe: structural filters, no QC]")
-group.filter_sessions(**_base, qc_blockers=set(), targetnms=VALID_TARGETNMS,
-                      photometry_qc=False)
-df_all = group.sessions.copy()
-# Reuse the logged_errors already scanned into `group`; re-scanning is slow.
-grp = PhotometrySessionGroup.from_catalog(df_all, one=None, scan_h5=False)
-
-print("\n[Plot 1: All sessions]")
-grp.filter_sessions(session_types=False, qc_blockers=set(), targetnms=False,
-                    min_performance=False, required_contrasts=False,
-                    photometry_qc=False)
-ax = session_overview_matrix(grp, columns=xcol)
-ax.set_title(f'All sessions (n={len(grp.sessions)})')
-set_plotsize(w=48, h=32, ax=ax)
-ax.get_figure().savefig(figures_dir / '1_all_sessions.svg', dpi=FIGURE_DPI, bbox_inches='tight')
-plt.close('all')
-
-print("\n[Plot 2: Raw data]")
-grp.filter_sessions(session_types=False, qc_blockers=RAW_DATA_BLOCKERS, targetnms=False,
-                    min_performance=False, required_contrasts=False,
-                    photometry_qc=False)
-ax = session_overview_matrix(grp, columns=xcol)
-ax.set_title(f'Raw data (n={len(grp.sessions)})')
-set_plotsize(w=48, h=32, ax=ax)
-ax.get_figure().savefig(figures_dir / '2_raw_data.svg', dpi=FIGURE_DPI, bbox_inches='tight')
-plt.close('all')
-
-print("\n[Plot 3: Complete data]")
-grp.filter_sessions(session_types=False, qc_blockers=COMPLETE_DATA_BLOCKERS, targetnms=False,
-                    min_performance=False, required_contrasts=False,
-                    photometry_qc=False)
-ax = session_overview_matrix(grp, columns=xcol)
-ax.set_title(f'Complete data (n={len(grp.sessions)})')
-set_plotsize(w=48, h=32, ax=ax)
-ax.get_figure().savefig(figures_dir / '3_complete_data.svg', dpi=FIGURE_DPI, bbox_inches='tight')
-plt.close('all')
-
-print("\n[Plot 4: QC-passing]")
-grp.filter_sessions(session_types=False, qc_blockers=QC_BLOCKERS, targetnms=False,
-                    min_performance=False, required_contrasts=False,
-                    photometry_qc=False)
-ax = session_overview_matrix(grp, columns=xcol)
-ax.set_title(f'QC-passing (n={len(grp.sessions)})')
-set_plotsize(w=48, h=32, ax=ax)
-ax.get_figure().savefig(figures_dir / '4_passes_qc.svg', dpi=FIGURE_DPI, bbox_inches='tight')
-plt.close('all')
-
-if POSE_FPATH.exists():
-    print("\n[Plot 5: Video-ready]")
-    grp.filter_sessions(session_types=False, qc_blockers=VIDEO_QC_BLOCKERS, targetnms=False,
-                        min_performance=False, required_contrasts=False,
-                        photometry_qc=False)
-    ax = session_overview_matrix(grp, columns=xcol)
-    ax.set_title(f'Video-ready (n={len(grp.sessions)})')
-    set_plotsize(w=48, h=32, ax=ax)
-    ax.get_figure().savefig(figures_dir / '5_video_ready.svg', dpi=FIGURE_DPI, bbox_inches='tight')
+def save(ax: plt.Axes, name: str) -> None:
+    ax.get_figure().savefig(FIGURES_DIR / name, dpi=FIGURE_DPI,
+                            bbox_inches='tight')
     plt.close('all')
 
-# =============================================================================
-# Target/Mouse Barplots
-# =============================================================================
 
-# QC-passing, all valid targets
-print("\n[Plots 6-7: Barplots — QC-passing, valid targets]")
-grp.filter_sessions(session_types=False, qc_blockers=QC_BLOCKERS, targetnms=VALID_TARGETNMS,
-                    min_performance=False, required_contrasts=False)
-n_rec = len(grp.recordings)
-n_ses = grp.sessions['eid'].nunique()
+def plot_flow(group: PhotometrySessionGroup, session_x: str) -> None:
+    """The Sankey, then one session matrix per flow stage."""
+    n_start, steps, splits = flow_counts(group)
+    colors = {label: spec['color'] for label, spec in SESSION_GROUPS.items()}
+    ax = plot_attrition_flow(n_start, steps, splits, colors)
+    ax.set_title(f'Recording attrition ({len(group.recordings)} kept)')
+    set_plotsize(w=48, h=24, ax=ax)
+    save(ax, '0_attrition.svg')
 
-if n_rec > 0:
-    ax = target_overview_barplot(grp.recordings, horizontal=args.horizontal)
-    ax.set_title(f'Recordings by target ({n_rec} recordings, {n_ses} sessions)')
-    set_plotsize(w=BAR_W, h=BAR_H, ax=ax)
-    ax.get_figure().savefig(figures_dir / '6_target_overview.svg',
-                            dpi=FIGURE_DPI, bbox_inches='tight')
-    plt.close('all')
+    stages = flow_stages(group)
+    background = stages[0][1]
+    for n, (label, survivors) in enumerate(stages, start=1):
+        ax = session_overview_matrix(background, survivors, columns=session_x)
+        ax.set_title(f'After {label} ({len(survivors)} recordings, '
+                     f"{survivors['eid'].nunique()} sessions)")
+        set_plotsize(w=48, h=32, ax=ax)
+        save(ax, f"{n}_{label.replace(' ', '_')}.svg")
 
-    ax = mouse_overview_barplot(grp.recordings, min_sessions=1,
-                                horizontal=args.horizontal)
-    ax.set_title(f'Mice by target ({n_rec} recordings, {n_ses} sessions)')
-    set_plotsize(w=BAR_W, h=BAR_H, ax=ax)
-    ax.get_figure().savefig(figures_dir / '7_mouse_overview.svg',
-                            dpi=FIGURE_DPI, bbox_inches='tight')
-    plt.close('all')
 
-# QC-passing, analysis-ready targets only
-print("\n[Plots 8-9: Barplots — QC-passing, analysis targets]")
-grp.filter_sessions(session_types=False, qc_blockers=QC_BLOCKERS, targetnms=TARGETNMS_TO_ANALYZE,
-                    min_performance=False, required_contrasts=False)
-n_rec_a = len(grp.recordings)
-n_ses_a = grp.sessions['eid'].nunique()
+def plot_targets(recordings: pd.DataFrame, horizontal: bool) -> None:
+    """Recordings and mice per target, over `TARGETNMS_TO_ANALYZE`."""
+    recordings = recordings[recordings['target_NM'].isin(TARGETNMS_TO_ANALYZE)]
+    counts = (f"{len(recordings)} recordings, "
+              f"{recordings['eid'].nunique()} sessions")
+    w, h = (12, 24) if horizontal else (24, 12)
 
-if n_rec_a > 0:
-    ax = target_overview_barplot(grp.recordings, horizontal=args.horizontal)
-    ax.set_title(f'Analysis-ready by target ({n_rec_a} recordings, {n_ses_a} sessions)')
-    set_plotsize(w=BAR_W, h=BAR_H, ax=ax)
-    ax.get_figure().savefig(figures_dir / '8_target_overview_analyze.svg',
-                            dpi=FIGURE_DPI, bbox_inches='tight')
-    plt.close('all')
+    ax = target_overview_barplot(recordings, horizontal=horizontal)
+    ax.set_title(f'Recordings by target ({counts})')
+    set_plotsize(w=w, h=h, ax=ax)
+    save(ax, 'target_overview.svg')
 
-    ax = mouse_overview_barplot(grp.recordings, min_sessions=1,
-                                horizontal=args.horizontal)
-    ax.set_title(f'Mice (analysis-ready, n={n_ses_a} sessions)')
-    set_plotsize(w=BAR_W, h=BAR_H, ax=ax)
-    ax.get_figure().savefig(figures_dir / '9_mouse_overview_analyze.svg',
-                            dpi=FIGURE_DPI, bbox_inches='tight')
-    plt.close('all')
+    ax = mouse_overview_barplot(recordings, min_sessions=1,
+                                horizontal=horizontal)
+    ax.set_title(f'Mice by target ({counts})')
+    set_plotsize(w=w, h=h, ax=ax)
+    save(ax, 'mouse_overview.svg')
 
-# =============================================================================
-# Save unified error log
-# =============================================================================
 
-upstream_logs = [_scan.collect_errors(), group.duplicate_log]
-df_errors = deduplicate_log(concat_logs(upstream_logs))
-ERRORS_FPATH.parent.mkdir(parents=True, exist_ok=True)
-df_errors.to_parquet(ERRORS_FPATH)
-print(f"\nSaved {len(df_errors)} error entries to {ERRORS_FPATH}")
-print(f"Figures saved to {figures_dir}")
+def parse_args(argv=None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--session_x', choices=['session_n', 'day_n'],
+                        default='session_n')
+    parser.add_argument('--horizontal', action='store_true',
+                        help='Draw barplots with horizontal bars')
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    if not SESSIONS_FPATH.exists():
+        sys.exit(f"Sessions file not found: {SESSIONS_FPATH}")
+    plt.ioff()
+    FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+
+    group = PhotometrySessionGroup.from_catalog(
+        pd.read_parquet(SESSIONS_FPATH), one=None, h5_dir=SESSIONS_H5_DIR)
+    # Label the scanned catalog in place: rebuilding the group from a labelled
+    # table would scan the store a second time.
+    group._catalog = label_session_groups(group._catalog, SESSION_GROUPS)
+    # Read before filtering, while the group still spans every session
+    scanned_errors = group.collect_errors()
+
+    group.filter_sessions(targetnms=VALID_TARGETNMS,
+                          photometry_qc=PHOTOMETRY_QC_THRESHOLDS,
+                          exclude_eids=False, min_performance=False,
+                          required_contrasts=False)
+    plot_flow(group, args.session_x)
+    plot_targets(group.recordings, args.horizontal)
+
+    df_errors = deduplicate_log(concat_logs([scanned_errors, group.duplicate_log]))
+    ERRORS_FPATH.parent.mkdir(parents=True, exist_ok=True)
+    df_errors.to_parquet(ERRORS_FPATH)
+    print(f"\nSaved {len(df_errors)} error entries to {ERRORS_FPATH}")
+    print(f"Figures saved to {FIGURES_DIR}")
+
+
+if __name__ == '__main__':
+    main()

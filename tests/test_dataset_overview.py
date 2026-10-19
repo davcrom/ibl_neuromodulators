@@ -1,8 +1,63 @@
 """Tests for dataset overview helper functions."""
+from unittest.mock import MagicMock
+
+import numpy as np
 import pandas as pd
 
-from iblnm.util import concat_logs, LOG_COLUMNS
+from iblnm.config import SESSION_GROUPS, SUBJECTS_TO_EXCLUDE, VALID_TARGETNMS
+from iblnm.data import PhotometrySessionGroup
+from iblnm.util import concat_logs, label_session_groups, LOG_COLUMNS
 from iblnm.validation import make_log_entry
+from scripts.dataset_overview import flow_counts
+
+
+def _flow_catalog():
+    """One fiber per session, each session leaving the flow at a known step."""
+    def row(eid, day_n, session_type='biased', subject='A', target='VTA-DA',
+            errors=(), hour=9, min_peak_val=np.nan):
+        return {'eid': eid, 'subject': subject, 'day_n': day_n,
+                'start_time': f'2026-01-{day_n + 1:02d}T{hour:02d}:00:00',
+                'session_type': session_type, 'brain_region': ['VTA'],
+                'hemisphere': ['l'], 'target_NM': [target],
+                'logged_errors': list(errors), 'min_peak_val': min_peak_val}
+
+    return pd.DataFrame([
+        row('excluded', 0, subject=SUBJECTS_TO_EXCLUDE[0]),
+        row('bad_target', 1, target='XX-DA'),
+        row('histology', 2, session_type='histology'),
+        row('blank', 3, session_type=''),
+        row('habituation', 4, session_type='habituation'),
+        row('raw', 5, errors=['MissingRawData']),
+        row('late', 6, hour=9),
+        row('early', 6, hour=8),
+        row('training', 7, session_type='training'),
+        row('posed', 8, min_peak_val=0.7),
+    ])
+
+
+class TestFlowCounts:
+
+    def test_counts_each_recording_at_its_first_step(self):
+        """Excluded subject, bad target and histology fall before the start;
+        the later of a same-day pair leaves as a duplicate; survivors split by
+        group and by min_peak_val > 0.5, NaN counting as no pose."""
+        group = PhotometrySessionGroup(
+            label_session_groups(_flow_catalog(), SESSION_GROUPS),
+            one=MagicMock())
+        group.filter_sessions(targetnms=VALID_TARGETNMS, photometry_qc=False,
+                              exclude_eids=False, min_performance=False,
+                              required_contrasts=False)
+
+        n_start, steps, splits = flow_counts(group)
+
+        assert n_start == 7
+        assert steps == [
+            ('invalid session type', 1), ('habituation', 1), ('passive', 0),
+            ('other task', 0), ('missing raw data', 1), ('not extracted', 0),
+            ('insufficient trials', 0), ('bad trial data', 0),
+            ('band inversion', 0), ('duplicate session', 1)]
+        assert splits == {'training': {'pose': 0, 'no pose': 1},
+                          'proficient': {'pose': 1, 'no pose': 1}}
 
 
 class TestConcatLogsIntegration:
