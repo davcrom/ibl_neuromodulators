@@ -1107,6 +1107,11 @@ SESSION_GROUPS = {
     #                'color': SESSIONTYPE2COLOR['ephys']},
 }
 
+# Attrition Sankey (`vis.plot_attrition_flow`): the band of recordings still
+# in play, and the branches leaving it at each step.
+ATTRITION_BAND_COLOR = 'gray'
+ATTRITION_BRANCH_COLOR = 'lightgray'
+
 EVENT2COLOR = {
     'cue': 'blue',
     'movement': 'orange',

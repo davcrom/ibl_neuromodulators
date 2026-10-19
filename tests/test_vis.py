@@ -2223,6 +2223,71 @@ def _make_grouped_catalog(session_types, logged_errors=None):
     return label_session_groups(pd.DataFrame(rows), SESSION_GROUPS)
 
 
+_ATTRITION_STEPS = [('missing raw data', 3), ('band inversion', 0),
+                    ('duplicate session', 1)]
+_ATTRITION_SPLITS = {'training': {'pose': 2, 'no pose': 1},
+                     'proficient': {'pose': 0, 'no pose': 3}}
+
+
+class TestAttritionFlows:
+
+    def _flows(self):
+        from iblnm.vis import attrition_flows
+        return attrition_flows(10, _ATTRITION_STEPS, _ATTRITION_SPLITS)
+
+    def test_each_step_branches_its_removals_off_the_band(self):
+        """A step sends its removals to a branch named after it, the rest on."""
+        branches = {dst: value for _, dst, value in self._flows()
+                    if dst in ('missing raw data', 'duplicate session')}
+        assert branches == {'missing raw data': 3, 'duplicate session': 1}
+        from_start = sorted(value for src, _, value in self._flows()
+                            if src == 'recordings')
+        assert from_start == [3, 7]
+
+    def test_step_removing_nothing_has_no_branch(self):
+        """A zero-removal step draws no branch; the band passes through it."""
+        flows = self._flows()
+        assert all(value > 0 for _, _, value in flows)
+        assert 'band inversion' not in {dst for _, dst, _ in flows}
+        band_values = [value for src, dst, value in flows
+                       if src.startswith('recordings')
+                       and dst.startswith('recordings')]
+        assert band_values == [7, 7, 6]
+
+    def test_survivors_split_by_group_then_pose(self):
+        """The last band node feeds each group, each group its pose nodes."""
+        flows = self._flows()
+        to_groups = {dst: value for _, dst, value in flows
+                     if dst in _ATTRITION_SPLITS}
+        assert to_groups == {'training': 3, 'proficient': 3}
+        by_group = {group: sorted(value for src, _, value in flows
+                                  if src == group)
+                    for group in _ATTRITION_SPLITS}
+        assert by_group == {'training': [1, 2], 'proficient': [3]}
+
+    def test_flow_into_each_inner_node_equals_flow_out(self):
+        flows = self._flows()
+        sources = {src for src, _, _ in flows}
+        targets = {dst for _, dst, _ in flows}
+        for node in sources & targets:
+            inflow = sum(value for _, dst, value in flows if dst == node)
+            outflow = sum(value for src, _, value in flows if src == node)
+            assert inflow == outflow, node
+
+
+class TestPlotAttritionFlow:
+
+    def test_group_nodes_take_their_colors(self):
+        from iblnm.vis import plot_attrition_flow
+        group_colors = {'training': '#123456', 'proficient': '#abcdef'}
+        ax = plot_attrition_flow(10, _ATTRITION_STEPS, _ATTRITION_SPLITS,
+                                 group_colors)
+        facecolors = {colors.to_hex(patch.get_facecolor())
+                      for patch in ax.patches}
+        assert {'#123456', '#abcdef'} <= facecolors
+        plt.close(ax.figure)
+
+
 class TestSessionOverviewMatrixGroupLayers:
 
     def test_layer_pair_per_group(self):

@@ -18,6 +18,7 @@ dependencies = [
     "PyQt5",
     "opencv-python",
     "pyyaml",
+    "sankeyflow",
 ]
 
 [project.optional-dependencies]

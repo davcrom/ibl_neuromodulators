@@ -9,10 +9,12 @@ from matplotlib import colors
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
+from sankeyflow import Sankey
 from sklearn.preprocessing import quantile_transform
 
 from iblnm.config import (
-    ANALYSIS_CONTRASTS, AXES_SIZES, NM_CMAPS, QCCMAP,
+    ANALYSIS_CONTRASTS, ATTRITION_BAND_COLOR, ATTRITION_BRANCH_COLOR,
+    AXES_SIZES, NM_CMAPS, QCCMAP,
     PERSESSION_SIGNIFICANCE_ALPHA, PERSESSION_REGRESSORS,
     RESPONSE_EVENTS, RESPONSE_MAGNITUDE_WINDOW,
     STIM_ONSET_EVENT,
@@ -77,6 +79,103 @@ def _session_group_colors() -> dict:
     """`config.SESSION_GROUPS` as a label -> color map, in config order."""
     return {label: group_spec['color']
             for label, group_spec in SESSION_GROUPS.items()}
+
+
+def _band_node(start_label: str, step_label: str) -> str:
+    """Name of the attrition band node holding the survivors of a step."""
+    return f'{start_label} after {step_label}'
+
+
+def attrition_flows(n_start: int, steps: Sequence[tuple[str, int]],
+                    splits: Mapping[str, Mapping[str, int]],
+                    start_label: str = 'recordings') -> list[tuple]:
+    """
+    The `sankeyflow` flow list of the attrition Sankey.
+
+    The band starts at node ``start_label`` and has one node after each step
+    (``_band_node``), since sankeyflow node names must be unique. Each step
+    flows its survivors to the next band node and its removals to a branch
+    node named after the step. The last band node flows to each group, each
+    group to its pose nodes, named ``'{group} {pose_label}'`` for the same
+    reason. Zero-valued flows are omitted, so a step removing nothing draws no
+    branch.
+
+    Parameters
+    ----------
+    n_start : int
+        Recordings entering the first step.
+    steps : sequence of (str, int)
+        ``(label, n_removed)`` per step, in flow order.
+    splits : mapping
+        ``{group: {pose_label: n}}`` over the final survivors.
+    start_label : str
+
+    Returns
+    -------
+    list of (source, target, value)
+    """
+    flows = []
+    band, n_band = start_label, n_start
+    for label, n_removed in steps:
+        n_band -= n_removed
+        next_band = _band_node(start_label, label)
+        flows += [(band, next_band, n_band), (band, label, n_removed)]
+        band = next_band
+    for group, pose_counts in splits.items():
+        flows.append((band, group, sum(pose_counts.values())))
+        flows += [(group, f'{group} {pose_label}', n)
+                  for pose_label, n in pose_counts.items()]
+    return [flow for flow in flows if flow[2] > 0]
+
+
+def plot_attrition_flow(n_start: int, steps: Sequence[tuple[str, int]],
+                        splits: Mapping[str, Mapping[str, int]],
+                        colors: Mapping[str, str], ax=None,
+                        start_label: str = 'recordings'):
+    """
+    Draw the attrition Sankey: recordings flowing through the filter steps.
+
+    The band of surviving recordings runs left to right in gray, a light gray
+    branch leaving it at each step that removed recordings. The survivors
+    split into session groups, colored from ``colors``, and each group into
+    its pose-quality nodes. Every node is labelled with its recording count.
+
+    Parameters
+    ----------
+    n_start : int
+        Recordings entering the first step.
+    steps : sequence of (str, int)
+        ``(label, n_removed)`` per step, in flow order.
+    splits : mapping
+        ``{group: {pose_label: n}}`` over the final survivors.
+    colors : mapping
+        Group label -> color.
+    ax : matplotlib.axes.Axes, optional
+    start_label : str
+        Label of the first band node; the later band nodes show only counts.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+    """
+    if ax is None:
+        _, ax = plt.subplots()
+    band = {'color': ATTRITION_BAND_COLOR, 'label_format': '{value:,.0f}'}
+    node_opts = {_band_node(start_label, label): band for label, _ in steps}
+    node_opts[start_label] = {'color': ATTRITION_BAND_COLOR}
+    node_opts |= {label: {'color': ATTRITION_BRANCH_COLOR}
+                  for label, _ in steps}
+    for group, pose_counts in splits.items():
+        node_opts[group] = {'color': colors[group]}
+        node_opts |= {f'{group} {pose_label}': {'color': colors[group],
+                                                 'label': pose_label}
+                      for pose_label in pose_counts}
+    flows = attrition_flows(n_start, steps, splits, start_label)
+    nodes =[[[*node, node_opts[node[0]]] for node in level]
+             for level in Sankey.infer_nodes(flows)]
+    Sankey(flows=flows, nodes=nodes, align_y='top',
+           flow_color_mode='dest').draw(ax=ax)
+    return ax
 
 
 def session_overview_matrix(group, columns='session_n', ax=None,
