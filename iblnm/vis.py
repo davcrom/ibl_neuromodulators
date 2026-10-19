@@ -189,7 +189,8 @@ def session_overview_matrix(background: pd.DataFrame,
                             columns: str = 'session_n',
                             ax: plt.Axes | None = None,
                             color_by: str = 'session_group',
-                            split_color_map: dict | None = None) -> plt.Axes:
+                            split_color_map: dict | None = None,
+                            row_order: Sequence[str] | None = None) -> plt.Axes:
     """
     Plot a matrix of sessions per fiber, one color layer per session group.
 
@@ -206,9 +207,9 @@ def session_overview_matrix(background: pd.DataFrame,
     Parameters
     ----------
     background : pandas.DataFrame
-        Sessions drawn faded; also fixes the rows (subjects, ordered by their
-        earliest ``start_time``) and columns. Needs ``eid``, ``subject``,
-        ``start_time``, ``columns`` and ``color_by``.
+        Sessions drawn faded; also fixes the rows and columns. Needs
+        ``subject``, ``brain_region``, ``hemisphere``, ``start_time``,
+        ``columns`` and ``color_by``.
     foreground : pandas.DataFrame
         Sessions drawn solid, same columns as ``background``.
     columns : str
@@ -220,6 +221,9 @@ def session_overview_matrix(background: pd.DataFrame,
     split_color_map : dict, optional
         Mapping from color_by values to colors, in the order the layers are
         drawn and the legend is listed. Defaults to the SESSION_GROUPS colors.
+    row_order : sequence of str, optional
+        `fiber_label` values, top to bottom. Defaults to subjects by earliest
+        ``start_time``, a subject's fibers together.
     """
     _color_map = split_color_map or _session_group_colors()
 
@@ -230,11 +234,11 @@ def session_overview_matrix(background: pd.DataFrame,
                 .drop_duplicates(['fiber', columns])
                 .pivot(index='fiber', columns=columns, values=color_by))
 
-    # Row order: subjects by earliest start_time, a subject's fibers together
-    first_start = background.groupby('subject')['start_time'].transform('min')
-    row_order = (background.assign(fiber=fiber_label(background),
-                                   first_start=first_start)
-                 .sort_values(['first_start', 'fiber'])['fiber'].unique())
+    if row_order is None:
+        first_start = background.groupby('subject')['start_time'].transform('min')
+        row_order = (background.assign(fiber=fiber_label(background),
+                                       first_start=first_start)
+                     .sort_values(['first_start', 'fiber'])['fiber'].unique())
 
     base_matrix = cell_matrix(background).reindex(row_order)
     # Reindex overlay to the same shape as base; cells it lacks are not painted

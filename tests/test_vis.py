@@ -2352,6 +2352,17 @@ class TestSessionOverviewMatrixSubjectOrder:
                           'mouse_late VTA-l']
         plt.close('all')
 
+    def test_row_order_overrides_start_time_order(self):
+        """An explicit row order is drawn as given."""
+        from iblnm.vis import session_overview_matrix
+        df = _recording_table([('a', 'A', 0, '2024-01-01', 'biased', 1),
+                               ('b', 'B', 0, '2024-02-01', 'biased', 1)])
+        ax = session_overview_matrix(df, df, columns='day_n',
+                                     row_order=['B R0-l', 'A R0-l'])
+        labels = [t.get_text() for t in ax.get_yticklabels()]
+        assert labels == ['B R0-l', 'A R0-l']
+        plt.close('all')
+
     def test_one_row_per_fiber(self):
         """A subject recording from two fibers gets one row per fiber."""
         from iblnm.vis import session_overview_matrix
