@@ -11,16 +11,17 @@ Outputs, in figures/dataset_overview/:
                              band faded and the stage's survivors solid
     target_overview.svg      surviving recordings per target, TARGETNMS_TO_ANALYZE
     mouse_overview.svg       mice per target over the same recordings
+    valid_sessions.svg       the same recordings, one row per fiber, sessions
+                             packed left with no gaps
 and the unified error log at config.ERRORS_FPATH.
 
-Sessions are labelled with `config.SESSION_GROUPS`, which sets every figure's
-colors and stacking order.
+Matrices have one row per fiber. The Sankey and the stage matrices are colored
+by `config.SESSION_GROUPS`; the barplots and the valid-session grid by
+`config.TARGETNM_COLORS`, training faded and proficient opaque.
 
 Usage:
-    python scripts/dataset_overview.py [--session_x {session_n,day_n}]
-                                       [--horizontal]
+    python scripts/dataset_overview.py
 """
-import argparse
 import sys
 
 import numpy as np
@@ -30,13 +31,13 @@ from matplotlib import pyplot as plt
 from iblnm.config import (
     ERRORS_FPATH, FIGURE_DPI, PHOTOMETRY_QC_THRESHOLDS, POSE_QC_THRESHOLDS,
     PROJECT_ROOT, SESSION_GROUPS, SESSIONS_FPATH, SESSIONS_H5_DIR,
-    TARGETNMS_TO_ANALYZE, VALID_TARGETNMS,
+    TARGETNM2POSITION, TARGETNM_COLORS, TARGETNMS_TO_ANALYZE, VALID_TARGETNMS,
 )
 from iblnm.data import PhotometrySessionGroup, _clears_thresholds
 from iblnm.util import concat_logs, deduplicate_log, label_session_groups
 from iblnm.vis import (
-    mouse_overview_barplot, plot_attrition_flow, session_overview_matrix,
-    set_plotsize, target_overview_barplot,
+    fiber_label, mouse_overview_barplot, plot_attrition_flow,
+    session_overview_matrix, set_plotsize, target_overview_barplot,
 )
 
 FIGURES_DIR = PROJECT_ROOT / 'figures/dataset_overview'
@@ -51,6 +52,11 @@ SESSION_TYPE_STEPS = {
     'other task': ('advanced', 'neuromodulator'),
 }
 POSE_LABELS = ('pose', 'no pose')
+# Session group -> alpha in the target-colored figures; 0.5 matches the faded
+# layer of `session_overview_matrix`
+GROUP_ALPHA = {'training': 0.5, 'proficient': 1.0}
+# Matrix height per fiber row, cm: room for one tick label each
+MATRIX_ROW_CM = 0.4
 
 
 def flow_stages(group: PhotometrySessionGroup) -> list[tuple[str, pd.DataFrame]]:
@@ -122,13 +128,43 @@ def flow_counts(group: PhotometrySessionGroup) -> tuple[int, list, dict]:
     return sizes[0], steps, pose_splits(group.recordings)
 
 
+def pack_sessions(recordings: pd.DataFrame) -> tuple[pd.DataFrame, list]:
+    """Lay each fiber's sessions side by side with no gaps between them.
+
+    Returns
+    -------
+    packed : pandas.DataFrame
+        ``recordings`` with ``packed_n``, the session's rank by
+        ``start_time`` within its fiber, from 0.
+    row_order : list of str
+        `fiber_label` values grouped by target in `TARGETNM2POSITION` order,
+        then by the subject's first session.
+    """
+    fiber = fiber_label(recordings)
+    packed = recordings.assign(packed_n=recordings.groupby(fiber)['start_time']
+                               .rank(method='first').astype(int) - 1)
+    rows = recordings.assign(
+        fiber=fiber,
+        position=recordings['target_NM'].map(TARGETNM2POSITION),
+        first_start=recordings.groupby('subject')['start_time'].transform('min'))
+    row_order = list(rows.sort_values(['position', 'first_start', 'fiber'])
+                     ['fiber'].unique())
+    return packed, row_order
+
+
+def size_matrix(ax: plt.Axes, recordings: pd.DataFrame) -> None:
+    """Fix a session matrix's axes to `MATRIX_ROW_CM` per fiber row."""
+    set_plotsize(w=48, h=MATRIX_ROW_CM * fiber_label(recordings).nunique(),
+                 ax=ax)
+
+
 def save(ax: plt.Axes, name: str) -> None:
     ax.get_figure().savefig(FIGURES_DIR / name, dpi=FIGURE_DPI,
                             bbox_inches='tight')
     plt.close('all')
 
 
-def plot_flow(group: PhotometrySessionGroup, session_x: str) -> None:
+def plot_flow(group: PhotometrySessionGroup) -> None:
     """The Sankey, then one session matrix per flow stage."""
     n_start, steps, splits = flow_counts(group)
     colors = {label: spec['color'] for label, spec in SESSION_GROUPS.items()}
@@ -140,43 +176,45 @@ def plot_flow(group: PhotometrySessionGroup, session_x: str) -> None:
     stages = flow_stages(group)
     background = stages[0][1]
     for n, (label, survivors) in enumerate(stages, start=1):
-        ax = session_overview_matrix(background, survivors, columns=session_x)
+        ax = session_overview_matrix(background, survivors)
         ax.set_title(f'After {label} ({len(survivors)} recordings, '
                      f"{survivors['eid'].nunique()} sessions)")
-        set_plotsize(w=48, h=32, ax=ax)
+        size_matrix(ax, background)
         save(ax, f"{n}_{label.replace(' ', '_')}.svg")
 
 
-def plot_targets(recordings: pd.DataFrame, horizontal: bool) -> None:
-    """Recordings and mice per target, over `TARGETNMS_TO_ANALYZE`."""
-    recordings = recordings[recordings['target_NM'].isin(TARGETNMS_TO_ANALYZE)]
+def plot_targets(recordings: pd.DataFrame) -> None:
+    """Recordings and mice per target, then the packed grid of valid sessions."""
     counts = (f"{len(recordings)} recordings, "
               f"{recordings['eid'].nunique()} sessions")
-    w, h = (12, 24) if horizontal else (24, 12)
 
-    ax = target_overview_barplot(recordings, horizontal=horizontal)
+    ax = target_overview_barplot(recordings, group_alpha=GROUP_ALPHA)
     ax.set_title(f'Recordings by target ({counts})')
-    set_plotsize(w=w, h=h, ax=ax)
+    set_plotsize(w=24, h=12, ax=ax)
     save(ax, 'target_overview.svg')
 
     ax = mouse_overview_barplot(recordings, min_sessions=1,
-                                horizontal=horizontal)
+                                group_alpha=GROUP_ALPHA)
     ax.set_title(f'Mice by target ({counts})')
-    set_plotsize(w=w, h=h, ax=ax)
+    set_plotsize(w=24, h=12, ax=ax)
     save(ax, 'mouse_overview.svg')
 
+    # Every group is drawn faded and the opaque groups again on top, so the
+    # matrix's two layers reproduce GROUP_ALPHA
+    packed, row_order = pack_sessions(recordings)
+    opaque = packed[packed['session_group'].map(GROUP_ALPHA) == 1]
+    ax = session_overview_matrix(
+        packed, opaque, columns='packed_n', color_by='target_NM',
+        split_color_map={target: TARGETNM_COLORS[target]
+                         for target in TARGETNMS_TO_ANALYZE},
+        row_order=row_order)
+    ax.set_xlabel('Valid session')
+    ax.set_title(f'Valid sessions ({counts})')
+    size_matrix(ax, packed)
+    save(ax, 'valid_sessions.svg')
 
-def parse_args(argv=None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--session_x', choices=['session_n', 'day_n'],
-                        default='session_n')
-    parser.add_argument('--horizontal', action='store_true',
-                        help='Draw barplots with horizontal bars')
-    return parser.parse_args(argv)
 
-
-def main(argv=None) -> None:
-    args = parse_args(argv)
+def main() -> None:
     if not SESSIONS_FPATH.exists():
         sys.exit(f"Sessions file not found: {SESSIONS_FPATH}")
     plt.ioff()
@@ -194,8 +232,9 @@ def main(argv=None) -> None:
                           photometry_qc=PHOTOMETRY_QC_THRESHOLDS,
                           exclude_eids=False, min_performance=False,
                           required_contrasts=False)
-    plot_flow(group, args.session_x)
-    plot_targets(group.recordings, args.horizontal)
+    plot_flow(group)
+    recordings = group.recordings
+    plot_targets(recordings[recordings['target_NM'].isin(TARGETNMS_TO_ANALYZE)])
 
     df_errors = deduplicate_log(concat_logs([scanned_errors, group.duplicate_log]))
     ERRORS_FPATH.parent.mkdir(parents=True, exist_ok=True)

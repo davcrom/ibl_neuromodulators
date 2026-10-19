@@ -8,7 +8,7 @@ from iblnm.config import SESSION_GROUPS, SUBJECTS_TO_EXCLUDE, VALID_TARGETNMS
 from iblnm.data import PhotometrySessionGroup
 from iblnm.util import concat_logs, label_session_groups, LOG_COLUMNS
 from iblnm.validation import make_log_entry
-from scripts.dataset_overview import flow_counts
+from scripts.dataset_overview import flow_counts, pack_sessions
 
 
 def _flow_catalog():
@@ -58,6 +58,26 @@ class TestFlowCounts:
             ('band inversion', 0), ('duplicate session', 1)]
         assert splits == {'training': {'pose': 0, 'no pose': 1},
                           'proficient': {'pose': 1, 'no pose': 1}}
+
+
+class TestPackSessions:
+
+    def test_sessions_packed_left_rows_grouped_by_target(self):
+        """Each fiber's sessions take columns 0, 1, ... in date order; rows
+        follow TARGETNM2POSITION, then the subject's first session."""
+        recordings = pd.DataFrame({
+            'subject': ['B', 'A', 'A', 'C'],
+            'brain_region': ['DR', 'VTA', 'VTA', 'VTA'],
+            'hemisphere': ['l', 'r', 'r', 'l'],
+            'target_NM': ['DR-5HT', 'VTA-DA', 'VTA-DA', 'VTA-DA'],
+            'start_time': ['2026-01-01', '2026-03-09', '2026-01-05',
+                           '2026-02-01'],
+        })
+
+        packed, row_order = pack_sessions(recordings)
+
+        assert list(packed['packed_n']) == [0, 1, 0, 0]
+        assert list(row_order) == ['A VTA-r', 'C VTA-l', 'B DR-l']
 
 
 class TestConcatLogsIntegration:
