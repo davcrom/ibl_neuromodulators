@@ -404,10 +404,10 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
 
 # Y-axis label of each causal outcome's (`config.CAUSAL_OUTCOMES`) mean.
 CAUSAL_OUTCOME_LABELS = {
-    'log_reaction_time': 'log reaction time',
     'log_response_time': 'log response time',
     'accuracy': 'P(correct)',
     'choice': 'P(contra choice)',
+    'mean_speed': 'mean wheel speed (rad/s)',
 }
 
 

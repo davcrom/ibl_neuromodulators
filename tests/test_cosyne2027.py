@@ -74,8 +74,8 @@ def test_baseline_formula_holds_the_task_and_baseline_only():
 def baseline_fits():
     """Each outcome's fit of the focal two-recording session against a donor
     mouse recording the same two targets."""
-    from scripts.baseline import fit_session
-    from tests.test_baseline import _causal_session, _donor_pool
+    from scripts.response_behavior import fit_session
+    from tests.test_response_behavior import _causal_session, _donor_pool
     pool = _donor_pool(_causal_session('donor-eid', 'mouse2', seed=1,
                                        n_trials=300))
     return {outcome: fit_session(_causal_session(), outcome,

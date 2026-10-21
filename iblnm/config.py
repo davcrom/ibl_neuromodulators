@@ -983,7 +983,7 @@ for _table in RESPONSE_DROPPED_TERMS.values():
     validate_dropped_terms(_table)
 
 
-# Causal models (scripts/baseline.py): behavior ~ photometry, the activity
+# Causal models (scripts/response_behavior.py): behavior ~ photometry, the activity
 # before the first movement predicting what the mouse then does. Predictors
 # are the pre-stimulus `baseline` and the signal's slope in the early window
 # after stimulus onset, seconds: `adaptive_slope` over ADAPTIVE_SLOPE_WINDOW

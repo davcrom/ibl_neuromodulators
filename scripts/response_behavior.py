@@ -1,22 +1,24 @@
 """Causal models of behavior on pre- and early post-stimulus activity.
 
-Asks whether a recording's activity predicts behavior on the same trial beyond
-what the task sets: each outcome is regressed, per recording, on the
-pre-stimulus ``baseline`` and the early ``stimulus_slope`` with the contrast,
-the block side and the quiescence period held as controls. Two models per
-outcome, ``config.CAUSAL_DROPPED_TERMS``: ``baseline`` on every selected trial,
-and ``joint`` on the trials with no movement inside the slope's window. Each
+Asks whether a recording's activity before the first movement predicts
+behavior on the same trial beyond what the task sets: each outcome is
+regressed, per recording, on activity with the contrast, the trial number,
+the preceding inter-trial interval and the preceding outcome held as controls.
+Three models per outcome, ``config.CAUSAL_DROPPED_TERMS``, each testing one
+activity term: ``baseline`` the pre-stimulus baseline; ``adaptive`` the slope
+over ``ADAPTIVE_SLOPE_WINDOW`` cut short at the first movement; ``fixed`` the
+slope over ``EARLY_WINDOW`` on the trials that do not move inside it. Each
 label is scored against a cross-session swap null drawn from other mice
 recording the same target.
 
 Each outcome is one independent analysis, written to its own file,
-``results/baseline/causal_models_{outcome}.parquet``, so outcomes run as
-separate processes in parallel without contending for one file. Its rows carry
-an ``outcome`` column, so the four files concatenate into one table.
+``results/response_behavior/causal_models_{outcome}.parquet``, so outcomes run
+as separate processes in parallel without contending for one file. Its rows
+carry an ``outcome`` column, so the four files concatenate into one table.
 
 Usage:
-    python scripts/baseline.py choice              # read saved fits
-    python scripts/baseline.py choice --reprocess  # refit, then save
+    python -m scripts.response_behavior choice              # read saved fits
+    python -m scripts.response_behavior choice --reprocess  # refit, then save
 """
 import argparse
 from pathlib import Path
@@ -27,9 +29,9 @@ import pandas as pd
 
 from iblnm import analysis, task
 from iblnm.analysis import add_fdr_qvalues, aggregate_conditions, band_ylim
-from iblnm.config import (AGGREGATION_MODES, AGGREGATION_UNITS,
-                          CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
-                          EARLY_WINDOW, FIGURE_DPI,
+from iblnm.config import (ADAPTIVE_SLOPE_WINDOW, AGGREGATION_MODES,
+                          AGGREGATION_UNITS, CAUSAL_DROPPED_TERMS,
+                          CAUSAL_OUTCOMES, EARLY_WINDOW, FIGURE_DPI,
                           MIN_TRIALS_PERSESSION,
                           OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
                           PERSESSION_PVAL_SEED, PROJECT_ROOT, RESPONSES,
@@ -42,52 +44,10 @@ from iblnm.io import _get_default_connection
 from iblnm.vis import (CAUSAL_OUTCOME_LABELS, plot_relative_contrast,
                        plot_unique_contribution)
 
-from iblphotometry import processing
-
-# Unused: kept as a reminder to consider a gentler low-pass bleach correction
-# than the stored preprocessing applies.
-PIPELINE = [
-        dict(
-            function=processing.lowpass_bleachcorrect,
-            parameters=dict(
-                correction_method='subtract-divide',
-                N=3,
-                Wn=0.001,
-            ),
-            inputs=('signal',),
-            output='signal_bleach_corrected',
-        ),
-        dict(
-            function=processing.lowpass_bleachcorrect,
-            parameters=dict(
-                correction_method='subtract-divide',
-                N=3,
-                Wn=0.001,
-            ),
-            inputs=('reference',),
-            output='reference_bleach_corrected',
-        ),
-        dict(
-            function=processing.isosbestic_correct,
-            parameters=dict(
-                regression_method='mse',
-                correction_method='subtract',
-            ),
-            inputs=('signal_bleach_corrected', 'reference_bleach_corrected'),
-            output='result',
-        ),
-        dict(
-            function=processing.zscore,
-            parameters=dict(mode='classic'),
-            inputs=('result',),
-            output='result',
-        ),
-    ]
-
 
 # The activity predictors, measured per recording off the stored stimulus-onset
 # cut; the columns a donor swaps in for the focal recording's own.
-ACTIVITY_COLUMNS = ['baseline', 'stimulus_slope']
+ACTIVITY_COLUMNS = ['baseline', 'adaptive_slope', 'fixed_slope']
 
 # config.CAUSAL_OUTCOMES engine name -> the substitutable model family fitted.
 ENGINES = {'ols': analysis.SubstitutableOLS,
@@ -105,35 +65,43 @@ def _model_criteria(min_reaction_time: float,
                     activity: list[str]) -> dict:
     """One model's `filter_trials` criteria, its outcome not yet named.
 
-    Go trials whose reaction and response times are positive, so both have a
-    log, and that carry every control and the model's activity predictors.
+    Go trials whose first movement comes after ``min_reaction_time`` and
+    whose response time is positive, so it has a log, and that carry every
+    control and the model's activity predictors.
     """
     return {
         'exclude_nogo': True,
-        'complete': ['contrast', 'signed_contrast', 'stim_side',
-                     'probabilityLeft', 'quiescencePeriod', *activity],
+        'complete': ['contrast', 'signed_contrast', 'stim_side', 'iti',
+                     'previous_outcome', *activity],
         'bounds': {'reaction_time': ('>', min_reaction_time),
                    'response_time': ('>', 0)},
     }
 
 
-# Model -> its trial criteria. The joint model reads the slope over
-# EARLY_WINDOW, so it keeps only the trials with no movement before
-# that window ends; the baseline model is not charged those trials.
+# Model -> its trial criteria. Each slope model keeps only the trials its
+# slope is defined on: the adaptive slope needs a first movement after its
+# window opens, the fixed slope none before its window ends. The baseline
+# model is not charged those trials.
 CAUSAL_TRIAL_CRITERIA = {
     'baseline': _model_criteria(0, ['baseline']),
-    'joint': _model_criteria(EARLY_WINDOW[1], ACTIVITY_COLUMNS),
+    'adaptive': _model_criteria(ADAPTIVE_SLOPE_WINDOW[0],
+                                ['baseline', 'adaptive_slope']),
+    'fixed': _model_criteria(EARLY_WINDOW[1], ['baseline', 'fixed_slope']),
 }
 
 
 def measure_activity(ps) -> pd.DataFrame:
     """Every recording's activity predictors, one row per region x trial.
 
-    ``baseline`` is the mean over the ``baseline`` response window, not
-    baseline-corrected, z-scored within the recording; ``stimulus_slope`` the
-    least-squares slope over ``EARLY_WINDOW``, not baseline-corrected
-    either. Both read the stored cut at ``STIM_ONSET_EVENT``, unmasked.
-    Loads the trials, their timings and the responses on the way.
+    All read the stored cut at ``STIM_ONSET_EVENT``, none baseline-corrected.
+    ``baseline`` is the mean over the ``baseline`` response window, z-scored
+    within the recording. ``adaptive_slope`` is the least-squares slope over
+    ``ADAPTIVE_SLOPE_WINDOW`` with samples from ``firstMovement_times`` on
+    masked, NaN where fewer than two samples remain (at 30 Hz, a first
+    movement before 0.1 s). ``fixed_slope`` is the slope over
+    ``EARLY_WINDOW``, unmasked: the trials moving inside it are the fixed
+    model's criteria to drop. Loads the trials, their timings and the
+    responses on the way.
 
     Returns
     -------
@@ -145,13 +113,16 @@ def measure_activity(ps) -> pd.DataFrame:
     ps.extract_trial_timings()
     ps.load_responses('photometry')
     measures = {}
-    for name, window, reduction in (
-            ('baseline', RESPONSES['baseline']['window'],
+    for name, window, masking_events, reduction in (
+            ('baseline', RESPONSES['baseline']['window'], [],
              analysis.compute_response_magnitude),
-            ('stimulus_slope', EARLY_WINDOW,
+            ('adaptive_slope', ADAPTIVE_SLOPE_WINDOW, ['firstMovement_times'],
+             analysis.compute_response_slope),
+            ('fixed_slope', EARLY_WINDOW, [],
              analysis.compute_response_slope)):
         magnitudes = ps.extract_response_magnitudes(
-            window, [], False, events=[STIM_ONSET_EVENT], reduction=reduction)
+            window, masking_events, False, events=[STIM_ONSET_EVENT],
+            reduction=reduction)
         measures[name] = magnitudes.set_index(['brain_region',
                                                'trial'])['response']
     activity = pd.DataFrame(measures)
@@ -163,7 +134,7 @@ def measure_activity(ps) -> pd.DataFrame:
 def select_recording(ps, activity: pd.DataFrame, region: str) -> None:
     """Put one recording's activity predictors on the trials table.
 
-    The formulas name ``baseline`` and ``stimulus_slope`` whichever fiber is
+    The formulas name the ``ACTIVITY_COLUMNS`` whichever fiber is
     fitted, so each recording's values are written under those names in turn,
     replacing the last one's. The mask is cleared first, so they land on the
     whole table.
@@ -181,19 +152,29 @@ def _relative_trials(ps, region: str) -> pd.DataFrame:
 
 
 # Outcome dependent column (config.CAUSAL_OUTCOMES) -> its per-trial values,
-# from the hemisphere-relative trials. Reaction and response time end at the
-# first movement and at the choice, never at feedback. A trial with no
+# from the hemisphere-relative trials. Response time ends at the choice, never
+# at feedback; mean speed is the stored wheel product, raw. A trial with no
 # outcome scores NaN, so the completeness criterion drops it.
 OUTCOME_VALUES = {
-    'log_reaction_time': lambda trials: np.log(
-        trials['reaction_time'].where(trials['reaction_time'] > 0)),
     'log_response_time': lambda trials: np.log(
         trials['response_time'].where(trials['response_time'] > 0)),
     'accuracy': lambda trials: (trials['feedbackType'] == 1).astype(float)
     .where(trials['feedbackType'].notna()),
     'choice': lambda trials: (trials['choice_side'] == 'contra').astype(float)
     .where(trials['choice'].isin([-1, 1])),
+    'mean_speed': lambda trials: trials['mean_speed'],
 }
+
+
+def load_outcome_inputs(ps, dependent: str) -> None:
+    """Put on the trials what ``dependent`` reads beyond the trials table.
+
+    Only ``mean_speed`` does: the per-trial wheel product
+    (:meth:`PhotometrySession.load_mean_speed`). It is loaded for that
+    outcome alone, so the other outcomes and the donors never need a wheel.
+    """
+    if dependent == 'mean_speed':
+        ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
 
 
 def outcome_values(ps, region: str, dependent: str) -> pd.Series:
@@ -249,10 +230,10 @@ def fit_session(ps, outcome: str, donors: dict,
     table, then per model the trials are masked to that model's criteria with
     the outcome required present, and the model's drop-one table is fitted
     through :meth:`PhotometrySession.fit_region_responses` with the outcome's
-    engine. Only the activity columns are swapped, so ``baseline:C(contrast)``
-    is nulled by the donor's baseline against the focal contrast, the focal
-    ``baseline`` main effect kept. A recording-model the mask leaves under
-    ``MIN_TRIALS_PERSESSION`` trials contributes nothing.
+    engine. Only the activity columns are swapped, so a slope model's tested
+    slope is nulled by the donor's against the focal controls and baseline.
+    A recording-model the mask leaves under ``MIN_TRIALS_PERSESSION`` trials
+    contributes nothing.
 
     Parameters
     ----------
@@ -277,6 +258,7 @@ def fit_session(ps, outcome: str, donors: dict,
     if dropped_terms is None:
         dropped_terms = CAUSAL_DROPPED_TERMS[family]
     activity = measure_activity(ps)
+    load_outcome_inputs(ps, dependent)
     targets = dict(zip(ps.brain_region, ps.target_NM))
     rng = np.random.default_rng(PERSESSION_PVAL_SEED)
     fits = []
@@ -307,9 +289,10 @@ def fit_session(ps, outcome: str, donors: dict,
 
 
 # One per-target cell: a target's recordings of one outcome under one model's
-# label. Corrected within target x outcome, the four labels one figure shows.
+# label. Corrected within target x outcome x model, the labels one figure
+# shows.
 CAUSAL_CELL_KEYS = ['target_NM', 'outcome', 'model', 'predictor']
-CAUSAL_FDR_GROUP_COLS = ('target_NM', 'outcome')
+CAUSAL_FDR_GROUP_COLS = ('target_NM', 'outcome', 'model')
 
 
 def target_table(fits: pd.DataFrame) -> pd.DataFrame:
@@ -318,8 +301,9 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
     The response models' assembler (:func:`iblnm.data.assemble_pvalue_table`)
     over ``CAUSAL_CELL_KEYS``, its ``delta_r2_above_null`` measured in
     deviance explained for the logistic outcomes, then Benjamini-Hochberg q-values within each
-    ``CAUSAL_FDR_GROUP_COLS`` family. ``term_class`` is 'interaction' for the
-    ``baseline:contrast`` label and 'main' otherwise.
+    ``CAUSAL_FDR_GROUP_COLS`` family. ``term_class`` is 'interaction' for a
+    label naming one (``:``), which no ``config.CAUSAL_DROPPED_TERMS`` table
+    holds, and 'main' otherwise.
 
     Parameters
     ----------
@@ -363,6 +347,7 @@ def baseline_trials(ps, outcome: str) -> pd.DataFrame:
     dependent = CAUSAL_OUTCOMES[outcome][0]
     targets = dict(zip(ps.brain_region, ps.target_NM))
     activity = measure_activity(ps)
+    load_outcome_inputs(ps, dependent)
     frames = []
     for region in activity.index.unique('brain_region'):
         select_recording(ps, activity, region)
@@ -391,7 +376,7 @@ def plot_target_figures(fits: pd.DataFrame, table: pd.DataFrame,
     ``config.CAUSAL_DROPPED_TERMS`` order, each a violin of the target's
     per-recording effect size with its pooled value and interval from
     ``table``, colored where its ``q_value`` is significant. One figure per
-    model, because the two models share the ``baseline`` label.
+    model, because each model fits its own trials.
 
     Parameters
     ----------
@@ -434,18 +419,18 @@ def parse_args(argv=None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-BASELINE_RESULTS_DIR = RESULTS_DIR / 'baseline'
-BASELINE_FIGURES_DIR = PROJECT_ROOT / 'figures/baseline'
+BEHAVIOR_RESULTS_DIR = RESULTS_DIR / 'response_behavior'
+BEHAVIOR_FIGURES_DIR = PROJECT_ROOT / 'figures/response_behavior'
 
 
 def fits_path(outcome: str) -> Path:
     """One outcome's per-recording table, written by its own --reprocess."""
-    return BASELINE_RESULTS_DIR / f'causal_models_{outcome}.parquet'
+    return BEHAVIOR_RESULTS_DIR / f'causal_models_{outcome}.parquet'
 
 
 def target_path(outcome: str) -> Path:
     """One outcome's target table, pooled from that outcome's fits alone."""
-    return BASELINE_RESULTS_DIR / f'causal_target_{outcome}.csv'
+    return BEHAVIOR_RESULTS_DIR / f'causal_target_{outcome}.csv'
 
 
 # Lines of the tercile contrast curves: the bottom and top thirds of each
@@ -463,7 +448,7 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
     """Save the outcome's contrast curves by baseline tercile, per target.
 
     The response contrast curves' layout and aggregation
-    (``responses.py → plot_response_figures``), with baseline terciles in
+    (``response_encoding.py → plot_response_figures``), with baseline terciles in
     place of feedback: one figure per target and aggregation mode,
     ``{target_NM}_tercile_{mode}.svg``. A target with fewer than two mice is
     skipped.
@@ -527,12 +512,12 @@ if __name__ == '__main__':
         fits = group.collect_fits(
             group.process(fit_session, outcome=args.outcome, donors=donors),
             columns=CAUSAL_MODEL_COLUMNS)
-        BASELINE_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        BEHAVIOR_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         fits.to_parquet(fits_path(args.outcome), index=False)
         print(f"Saved per-recording fits to {fits_path(args.outcome)}")
     elif not fits_path(args.outcome).exists():
-        print(f"Error: {fits_path(args.outcome)} not found. Run `python "
-              f"scripts/baseline.py {args.outcome} --reprocess` "
+        print(f"Error: {fits_path(args.outcome)} not found. Run `python -m "
+              f"scripts.response_behavior {args.outcome} --reprocess` "
               "first.")
         raise SystemExit(1)
 
@@ -541,8 +526,8 @@ if __name__ == '__main__':
     table.to_csv(target_path(args.outcome), index=False)
     print(table.to_string(index=False))
 
-    # One folder per outcome, as responses.py keeps one per window.
-    outcome_dir = BASELINE_FIGURES_DIR / args.outcome
+    # One folder per outcome, as response_encoding.py keeps one per window.
+    outcome_dir = BEHAVIOR_FIGURES_DIR / args.outcome
     outcome_dir.mkdir(parents=True, exist_ok=True)
     plot_target_figures(fits, table, args.outcome, outcome_dir)
     print("Measuring tercile curves...")

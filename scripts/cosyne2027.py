@@ -8,7 +8,7 @@ scores each behavioral term by dropping it. Per-recording drop-one fits run
 through `scripts/response_encoding.py`'s machinery against a cross-session swap null,
 then pool into one test per target, FDR-corrected over a target's three terms.
 The baseline models regress each behavioral variable on pre-stimulus baseline
-activity and the same task covariates, through `scripts/baseline.py`'s
+activity and the same task covariates, through `scripts/response_behavior.py`'s
 machinery, and score the baseline; their target table pools every outcome
 fitted, FDR-corrected over a target's three outcomes.
 
@@ -36,8 +36,8 @@ from iblnm.config import (PERSESSION_N_RESAMPLES, PERSESSION_PVAL_SEED,
                           SESSIONS_H5_DIR, validate_dropped_terms)
 from iblnm.data import PhotometrySessionGroup, assemble_pvalue_table
 from iblnm.io import _get_default_connection
-from scripts import baseline
-from scripts.baseline import CAUSAL_CELL_KEYS, CAUSAL_MODEL_COLUMNS
+from scripts import response_behavior
+from scripts.response_behavior import CAUSAL_CELL_KEYS, CAUSAL_MODEL_COLUMNS
 from scripts.response_encoding import MODEL_TRIAL_CRITERIA, fit_session, prepare_donor
 
 COSYNE2027_RESULTS_DIR = RESULTS_DIR / 'cosyne2027'
@@ -112,12 +112,14 @@ def baseline_target_table(fits: pd.DataFrame) -> pd.DataFrame:
     Parameters
     ----------
     fits : pandas.DataFrame
-        ``baseline.CAUSAL_MODEL_COLUMNS`` rows, any of ``BASELINE_OUTCOMES``.
+        ``response_behavior.CAUSAL_MODEL_COLUMNS`` rows, any of
+        ``BASELINE_OUTCOMES``.
 
     Returns
     -------
     pandas.DataFrame
-        One row per ``baseline.CAUSAL_CELL_KEYS`` cell, with ``q_value``.
+        One row per ``response_behavior.CAUSAL_CELL_KEYS`` cell, with
+        ``q_value``.
     """
     return _pool_main_terms(fits, cell_keys=CAUSAL_CELL_KEYS)
 
@@ -214,14 +216,14 @@ def fit_baselines(group: PhotometrySessionGroup,
     Returns
     -------
     pandas.DataFrame
-        ``baseline.CAUSAL_MODEL_COLUMNS``, one row per recording.
+        ``response_behavior.CAUSAL_MODEL_COLUMNS``, one row per recording.
     """
-    prepared = group.process(baseline.prepare_donor)
+    prepared = group.process(response_behavior.prepare_donor)
     pool = group.collect_donor_frames(
         [None if frames is None else frames['baseline']
          for frames in prepared])
     return group.collect_fits(
-        group.process(baseline.fit_session, outcome=outcome,
+        group.process(response_behavior.fit_session, outcome=outcome,
                       donors={'baseline': pool},
                       dropped_terms=BASELINE_DROPPED_TERMS),
         columns=CAUSAL_MODEL_COLUMNS)
