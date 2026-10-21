@@ -163,7 +163,9 @@ def load_session_states(ps: PhotometrySession, k: int) -> dict:
     For ``group.process``. The fit's per-trial columns join the stored trials
     on ``trial``; a column both carry keeps the trials' value, because the fit
     codes some of them differently (new-format ``choice`` is sign-flipped). A
-    trial the fit does not hold is dropped by the join.
+    trial the fit does not hold is dropped by the join, after
+    ``extract_trial_timings`` has added the timings and the trial history
+    (``iti``, ``previous_outcome``) from the full stored sequence.
 
     Parameters
     ----------
@@ -185,6 +187,7 @@ def load_session_states(ps: PhotometrySession, k: int) -> dict:
         The session holds no fit for ``k`` (from ``load_hmm``).
     """
     ps.load_h5(groups=['trials'])
+    ps.extract_trial_timings()
     fit = ps.load_hmm(k)
     fit_columns = ['trial', *fit['trials'].columns.difference(ps.trials.columns)]
     frame = ps.trials.merge(fit['trials'][fit_columns], on='trial')

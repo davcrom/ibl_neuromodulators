@@ -119,15 +119,14 @@ FIGURES_DIR = DDM_HMM_FIGURES_DIR / 'cca'
 def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
     """One session's measured frame, narrowed to the trials the models fit.
 
-    First adds, per fiber from the full trial sequence, ``previous_outcome``
-    (the trial before's ``feedbackType``) and ``iti`` (stimulus onset less the
-    trial before's feedback, seconds); a fiber's first trial has neither. Then
-    drops the no-response state's trials (``behavioral_frame``, which also
+    Drops the no-response state's trials (``behavioral_frame``, which also
     sets ``state``), adds ``reaction_time`` and ``response_time`` from
     stimulus onset as ``PhotometrySession.extract_trial_timings`` defines
     them, and keeps the trials clearing ``responses.MODEL_TRIAL_CRITERIA``. A
     midline fiber's missing hemisphere becomes ``''``, so it groups as a
-    fiber.
+    fiber. ``previous_outcome`` and ``iti`` arrive on the frame, taken by
+    ``extract_trial_timings`` from the full trial sequence before any trial
+    here is dropped.
 
     Parameters
     ----------
@@ -142,11 +141,6 @@ def prepare_trials(frame: pd.DataFrame, attrs: dict) -> pd.DataFrame:
         The kept rows, with ``state``, the two timings, ``previous_outcome``,
         ``iti`` and a filled ``hemisphere``.
     """
-    previous = frame.sort_values('trial').groupby('brain_region')[
-        ['feedbackType', 'feedback_times']].shift()
-    frame = frame.assign(
-        previous_outcome=previous['feedbackType'],
-        iti=frame['stimOnTrigger_times'] - previous['feedback_times'])
     frame = behavioral_frame(frame, attrs)[0].assign(
         reaction_time=lambda df: _event_diff(df, 'firstMovement_times',
                                              STIM_ONSET_EVENT),
@@ -163,7 +157,8 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
     The predictors are coded once over the fiber's trials, before the split by
     state, so centered contrast, ``log_response_time``, ``log_iti`` and
     ``trial_number`` (the within-session ``trial`` index) and the per-outcome
-    contrast slopes (``_outcome_contrast_slopes``) mean the same in every
+    contrast slopes (all from ``PhotometrySession.code_predictors``) mean the
+    same in every
     state. A state is fitted only with at least ``MIN_TRIALS`` trials and
     ``MIN_OUTCOME_TRIALS`` of each outcome; a per-outcome slope whose outcome
     holds one contrast in the state is left out; a state that falls short, or
@@ -187,11 +182,7 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
     """
     formula, features = MODELS[window]
     measured = frame[frame[window].notna()].assign(response=lambda df: df[window])
-    coded = PhotometrySession.code_predictors(measured).assign(
-        trial_number=lambda df: df['trial'] - df['trial'].mean(),
-        previous_outcome=lambda df: df['previous_outcome'] / 2,
-        log_iti=lambda df: np.log10(df['iti']) - np.log10(df['iti']).mean()
-    ).pipe(_outcome_contrast_slopes)
+    coded = PhotometrySession.code_predictors(measured)
     rows = []
     for state, trials in coded.groupby('state'):
         outcomes = trials['feedbackType'].value_counts()
@@ -206,19 +197,6 @@ def fit_fiber_states(frame: pd.DataFrame, window: str) -> pd.DataFrame:
                      **fit.params.reindex(features).to_dict(),
                      **fit.bse.reindex(features).add_suffix('_se').to_dict()})
     return pd.DataFrame(rows)
-
-
-def _outcome_contrast_slopes(trials: pd.DataFrame) -> pd.DataFrame:
-    """Add ``contrast_correct`` and ``contrast_error``: the coded contrast,
-    centered over the whole fiber, on that outcome's trials, 0 on the other's.
-
-    Both slopes share the fiber's mean contrast as their zero, so the outcome
-    term is the correct − error difference at that one contrast in every
-    state. Centering each on its own outcome's mean would compare correct
-    trials at high contrast with errors at low contrast."""
-    return trials.assign(**{
-        name: trials['contrast'].where(trials['feedbackType'] == value, 0.0)
-        for name, value in OUTCOME_SLOPES.items()})
 
 
 def _drop_undefined_slopes(formula: str, trials: pd.DataFrame) -> str:

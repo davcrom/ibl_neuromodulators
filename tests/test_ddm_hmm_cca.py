@@ -60,26 +60,6 @@ def test_prepare_trials_adds_timings_and_applies_the_model_criteria():
     assert list(prepared['hemisphere']) == ['l', '']
 
 
-def test_prepare_trials_adds_previous_outcome_and_iti_within_each_fiber():
-    """Taken from the trial before in the full sequence, dropped trials
-    included, and never across fibers: each fiber's first trial has none.
-
-    The ITI is stimulus onset less the previous trial's feedback.
-    """
-    session = _session_frame()
-    frame = pd.concat([session, session.assign(brain_region='SNc')],
-                      ignore_index=True)
-
-    prepared = cca.prepare_trials(frame, _ATTRS).set_index(
-        ['brain_region', 'trial'])
-
-    for region in ('VTA', 'SNc'):
-        assert np.isnan(prepared.loc[(region, 0), 'previous_outcome'])
-        assert np.isnan(prepared.loc[(region, 0), 'iti'])
-        assert prepared.loc[(region, 5), 'previous_outcome'] == -1
-        assert prepared.loc[(region, 5), 'iti'] == pytest.approx(60.0 - 50.5)
-
-
 # =========================================================================
 # fit_fiber_states
 # =========================================================================

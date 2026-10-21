@@ -2905,21 +2905,26 @@ class PhotometrySession(PhotometrySessionLoader):
     # =========================================================================
 
     def extract_trial_timings(self) -> pd.DataFrame:
-        """Add the three event-timing durations to `self.trials`, in seconds.
+        """Add the event-timing durations and the trial-history columns to
+        `self.trials`, durations in seconds.
 
         `reaction_time` is `firstMovement_times - config.STIM_ONSET_EVENT`,
         `movement_time` is `response_times - firstMovement_times`, and
         `response_time` is `response_times - config.STIM_ONSET_EVENT`. Both
         durations end at the choice rather than at feedback delivery, which lags
         it by an outcome-dependent amount (0.1 ms on correct trials, up to
-        1.75 s on errors). A missing event-time column yields an all-NaN
-        duration rather than an error, since a session can be extracted without
-        one. Writes nothing.
+        1.75 s on errors). `iti` is `config.STIM_ONSET_EVENT` less the previous
+        trial's `feedback_times`, and `previous_outcome` the previous trial's
+        `feedbackType`, both taken in `trial` order and NaN on the first trial.
+        Call this on the full trial sequence, before any trial is dropped, or
+        the previous trial is the wrong one. A missing event-time column yields
+        an all-NaN column rather than an error, since a session can be
+        extracted without one. Writes nothing.
 
         Returns
         -------
         pandas.DataFrame
-            `self.trials` with the three columns assigned in place; the row
+            `self.trials` with the five columns assigned in place; the row
             count and every existing column are untouched.
         """
         self.trials['reaction_time'] = analysis._event_diff(
@@ -2928,6 +2933,12 @@ class PhotometrySession(PhotometrySessionLoader):
             self.trials, 'response_times', 'firstMovement_times')
         self.trials['response_time'] = analysis._event_diff(
             self.trials, 'response_times', STIM_ONSET_EVENT)
+        previous = (self.trials.sort_values('trial')
+                    .reindex(columns=['feedback_times', 'feedbackType'])
+                    .shift())
+        self.trials['iti'] = (self.trials.get(STIM_ONSET_EVENT, np.nan)
+                              - previous['feedback_times'])
+        self.trials['previous_outcome'] = previous['feedbackType']
         return self.trials
 
     def add_trial_columns(
@@ -3966,8 +3977,17 @@ class PhotometrySession(PhotometrySessionLoader):
         log2-coded and centered, ``side`` / ``choice_side`` / ``reward``
         deviation-coded to ±0.5 (``side`` and ``choice_side``: contra = +0.5,
         ipsi = −0.5; ``reward``: ``feedbackType`` 1 = +0.5, −1 = −0.5),
-        ``reaction_time`` logged then centered as ``log_reaction_time``, and
-        ``peak_velocity`` centered. Centering is within the frame handed in, so
+        ``reaction_time`` logged then centered as ``log_reaction_time``, ``iti``
+        likewise as ``log_iti``, ``trial`` centered as ``trial_number``,
+        ``previous_outcome`` halved to ±0.5, and ``peak_velocity`` centered.
+        Where ``contrast`` and ``feedbackType`` are both present it then adds
+        the per-outcome slopes ``contrast_correct`` and ``contrast_error``: the
+        coded contrast on that outcome's trials, 0 on the other's. Both share
+        the frame's mean contrast as their zero, so an outcome term fitted
+        beside them is the correct − error difference at that one contrast;
+        centering each on its own outcome's mean would compare correct trials
+        at high contrast with errors at low contrast. Centering is within the
+        frame handed in, so
         the caller decides the grain — one recording-event for the per-session
         fits, one cohort for the pooled ones. NaNs are ignored by the mean and
         preserved in the output. Coding a column a given formula does not use,
@@ -3992,6 +4012,11 @@ class PhotometrySession(PhotometrySessionLoader):
         for column, (transform, coded) in PREDICTOR_TRANSFORMS.items():
             if column in df.columns:
                 df[coded] = transform(df[column])
+        if {'contrast', 'feedbackType'} <= set(df.columns):
+            for slope, outcome in (('contrast_correct', 1),
+                                   ('contrast_error', -1)):
+                df[slope] = df['contrast'].where(df['feedbackType'] == outcome,
+                                                 0.0)
         return df
 
     def select_donors(self, donors: dict[str, DonorFrame],

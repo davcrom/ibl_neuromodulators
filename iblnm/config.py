@@ -729,7 +729,11 @@ def zscore(values):
 # wheel. Centering after the log, never before it. `wheel_speed` and
 # `quiescencePeriod` are z-scored rather than only centered: they are controls
 # whose coefficients nothing reads. response_time is coded as reaction_time is;
-# the causal models read it as an outcome.
+# the causal models read it as an outcome. The inter-trial interval is logged
+# and centered as reaction_time is, the within-session `trial` index centered
+# as `trial_number`, and `previous_outcome` (the trial before's feedbackType,
+# NaN on the first) halved to +/-0.5 like reward. The per-outcome contrast
+# slopes read two columns, so `code_predictors` adds them after this table.
 PREDICTOR_TRANSFORMS = {
     'contrast': (lambda s: center(log2_contrast(s)), 'contrast'),
     'side': (lambda s: np.where(s == 'contra', 0.5, -0.5), 'side'),
@@ -739,6 +743,9 @@ PREDICTOR_TRANSFORMS = {
                       'log_reaction_time'),
     'response_time': (lambda s: center(np.log10(s.where(s > 0))),
                       'log_response_time'),
+    'iti': (lambda s: center(np.log10(s.where(s > 0))), 'log_iti'),
+    'trial': (center, 'trial_number'),
+    'previous_outcome': (lambda s: s / 2, 'previous_outcome'),
     'peak_velocity': (lambda s: center(s), 'peak_velocity'),
     'wheel_speed': (zscore, 'wheel_speed'),
     'quiescencePeriod': (zscore, 'quiescence'),

@@ -7,6 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 
 import scripts.ddm_hmm_overview as ddm
+from iblnm.data import PhotometrySession
 
 
 # =========================================================================
@@ -27,6 +28,8 @@ class _FitSession:
         if k not in self._fit:
             raise KeyError(k)
         return self._fit[k]
+
+    extract_trial_timings = PhotometrySession.extract_trial_timings
 
 
 def test_load_session_states_joins_the_fit_on_trial_keeping_trial_columns():
@@ -50,6 +53,26 @@ def test_load_session_states_joins_the_fit_on_trial_keeping_trial_columns():
     assert set(frame['eid']) == {'e1'} and set(frame['subject']) == {'M1'}
     assert set(frame['NM']) == {'DA'}
     assert fit['attrs'] is attrs
+
+
+def test_load_session_states_takes_trial_history_before_the_fit_join():
+    """``iti`` and ``previous_outcome`` read the trial before in the stored
+    sequence, so a trial the fit does not hold still serves as the previous
+    one of the trial after it."""
+    trials = pd.DataFrame({
+        'trial': [0, 1, 2],
+        'stimOnTrigger_times': [10.0, 20.0, 30.0],
+        'feedback_times': [11.0, 21.5, 31.0],
+        'feedbackType': [1, -1, 1],
+    })
+    fit_trials = pd.DataFrame({'trial': [0, 2], 'viterbi_state': [1, 2]})
+    ps = _FitSession(trials, {4: {'trials': fit_trials, 'attrs': {}}})
+
+    frame = ddm.load_session_states(ps, k=4)['trials'].set_index('trial')
+
+    assert frame.loc[2, 'iti'] == pytest.approx(30.0 - 21.5)
+    assert frame.loc[2, 'previous_outcome'] == -1
+    assert np.isnan(frame.loc[0, 'iti'])
 
 
 # =========================================================================

@@ -3404,6 +3404,29 @@ class TestExtractTrialTimings:
         assert list(out['trial']) == [0, 3, 7]
         assert list(out['choice']) == [1, -1, 1]
 
+    def test_trial_timings_derives_iti_and_previous_outcome(
+            self, mock_session_series):
+        """Both read the trial before in `trial` order; the first has none.
+
+        The ITI is stimulus onset less the previous trial's feedback. The rows
+        are handed in out of order, so a shift by row position would pair the
+        wrong trials.
+        """
+        from iblnm.config import STIM_ONSET_EVENT
+        trials = pd.DataFrame({
+            'trial': [2, 0, 3, 1],
+            STIM_ONSET_EVENT: [30.0, 10.0, 40.0, 20.0],
+            'feedback_times': [31.5, 11.0, 42.0, 22.5],
+            'feedbackType': [-1, 1, 1, 1],
+        })
+        session = self._session(mock_session_series, trials)
+
+        out = session.extract_trial_timings().set_index('trial').sort_index()
+
+        np.testing.assert_allclose(out['iti'], [np.nan, 9.0, 7.5, 8.5])
+        np.testing.assert_allclose(out['previous_outcome'],
+                                   [np.nan, 1, 1, -1])
+
 
 class TestAddTrialColumns:
     """Tests for PhotometrySession.add_trial_columns()."""
@@ -7113,6 +7136,32 @@ class TestCodePredictors:
         logged = np.log10([0.5, 1.0, 2.0])
         np.testing.assert_allclose(
             coded['log_response_time'].values, logged - logged.mean())
+
+    def test_iti_logged_and_centered(self):
+        coded = self._code(self._frame().assign(iti=[1.0, 10.0, 100.0]))
+        np.testing.assert_allclose(coded['log_iti'], [-1.0, 0.0, 1.0])
+
+    def test_trial_centered_as_trial_number(self):
+        coded = self._code(self._frame().assign(trial=[0, 1, 2]))
+        np.testing.assert_allclose(coded['trial_number'], [-1.0, 0.0, 1.0])
+
+    def test_previous_outcome_deviation_coded(self):
+        coded = self._code(self._frame().assign(
+            previous_outcome=[np.nan, 1, -1]))
+        np.testing.assert_allclose(coded['previous_outcome'],
+                                   [np.nan, 0.5, -0.5])
+
+    def test_contrast_split_by_outcome(self):
+        """Each slope is the coded contrast on its outcome's trials, 0 on the
+        other's, so both share the frame's mean contrast as their zero."""
+        coded = self._code(self._frame())
+        correct = coded['feedbackType'] == 1
+        np.testing.assert_allclose(coded.loc[correct, 'contrast_correct'],
+                                   coded.loc[correct, 'contrast'])
+        assert (coded.loc[~correct, 'contrast_correct'] == 0).all()
+        np.testing.assert_allclose(coded.loc[~correct, 'contrast_error'],
+                                   coded.loc[~correct, 'contrast'])
+        assert (coded.loc[correct, 'contrast_error'] == 0).all()
 
     def test_input_frame_not_mutated(self):
         df = self._frame()
