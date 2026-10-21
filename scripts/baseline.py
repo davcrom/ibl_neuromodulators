@@ -29,7 +29,7 @@ from iblnm import analysis, task
 from iblnm.analysis import add_fdr_qvalues, aggregate_conditions, band_ylim
 from iblnm.config import (AGGREGATION_MODES, AGGREGATION_UNITS,
                           CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES,
-                          CAUSAL_STIMULUS_WINDOW, FIGURE_DPI,
+                          EARLY_WINDOW, FIGURE_DPI,
                           MIN_TRIALS_PERSESSION,
                           OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
                           PERSESSION_PVAL_SEED, PROJECT_ROOT, RESPONSES,
@@ -118,11 +118,11 @@ def _model_criteria(min_reaction_time: float,
 
 
 # Model -> its trial criteria. The joint model reads the slope over
-# CAUSAL_STIMULUS_WINDOW, so it keeps only the trials with no movement before
+# EARLY_WINDOW, so it keeps only the trials with no movement before
 # that window ends; the baseline model is not charged those trials.
 CAUSAL_TRIAL_CRITERIA = {
     'baseline': _model_criteria(0, ['baseline']),
-    'joint': _model_criteria(CAUSAL_STIMULUS_WINDOW[1], ACTIVITY_COLUMNS),
+    'joint': _model_criteria(EARLY_WINDOW[1], ACTIVITY_COLUMNS),
 }
 
 
@@ -131,7 +131,7 @@ def measure_activity(ps) -> pd.DataFrame:
 
     ``baseline`` is the mean over the ``baseline`` response window, not
     baseline-corrected, z-scored within the recording; ``stimulus_slope`` the
-    least-squares slope over ``CAUSAL_STIMULUS_WINDOW``, not baseline-corrected
+    least-squares slope over ``EARLY_WINDOW``, not baseline-corrected
     either. Both read the stored cut at ``STIM_ONSET_EVENT``, unmasked.
     Loads the trials, their timings and the responses on the way.
 
@@ -148,7 +148,7 @@ def measure_activity(ps) -> pd.DataFrame:
     for name, window, reduction in (
             ('baseline', RESPONSES['baseline']['window'],
              analysis.compute_response_magnitude),
-            ('stimulus_slope', CAUSAL_STIMULUS_WINDOW,
+            ('stimulus_slope', EARLY_WINDOW,
              analysis.compute_response_slope)):
         magnitudes = ps.extract_response_magnitudes(
             window, [], False, events=[STIM_ONSET_EVENT], reduction=reduction)

@@ -47,14 +47,14 @@ class TestPrepareDonor:
                 assert 'wheel_speed' not in donor.frame.columns
 
     def test_joint_frames_hold_only_trials_past_the_slope_window(self):
-        from iblnm.config import CAUSAL_STIMULUS_WINDOW
+        from iblnm.config import EARLY_WINDOW
         from scripts.baseline import prepare_donor
 
         donors = prepare_donor(_causal_session())
 
         for baseline, joint in zip(donors['baseline'], donors['joint']):
             assert (joint.frame['reaction_time']
-                    > CAUSAL_STIMULUS_WINDOW[1]).all()
+                    > EARLY_WINDOW[1]).all()
             assert len(joint.frame) < len(baseline.frame)
 
 

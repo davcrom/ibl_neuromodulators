@@ -983,43 +983,53 @@ for _table in RESPONSE_DROPPED_TERMS.values():
     validate_dropped_terms(_table)
 
 
-# Causal models (scripts/baseline.py): behavior ~ photometry. Each outcome is
-# fit against the pre-stimulus `baseline` and the early `stimulus_slope` (the
-# signal's slope over CAUSAL_STIMULUS_WINDOW, seconds after stimulus onset).
-# `{response}` is the outcome's dependent column here; the activity terms are
-# the predictors scored and swapped.
-CAUSAL_STIMULUS_WINDOW = (0.01, 0.2)
+# Causal models (scripts/baseline.py): behavior ~ photometry, the activity
+# before the first movement predicting what the mouse then does. Predictors
+# are the pre-stimulus `baseline` and the signal's slope in the early window
+# after stimulus onset, seconds: `adaptive_slope` over ADAPTIVE_SLOPE_WINDOW
+# with samples from the first movement on masked, `fixed_slope` over
+# EARLY_WINDOW on trials that do not move inside it. `{response}` is the
+# outcome's dependent column here; the activity terms are the predictors
+# scored and swapped.
+EARLY_WINDOW = (0.05, 0.2)
+ADAPTIVE_SLOPE_WINDOW = (0.05, 0.15)
 
 # Outcome -> (dependent column, engine family, contrast family). The engine is
 # named by string ('ols' or 'logit') and resolved in the script, so config
 # stays free of analysis imports. Choice reads the signed contrast family.
 CAUSAL_OUTCOMES = {
-    'log_reaction_time': ('log_reaction_time', 'ols', 'unsigned'),
     'log_response_time': ('log_response_time', 'ols', 'unsigned'),
     'accuracy': ('accuracy', 'logit', 'unsigned'),
     'choice': ('choice', 'logit', 'signed'),
+    'mean_speed': ('mean_speed', 'ols', 'unsigned'),
 }
 
 
 def _causal_dropped_terms(contrast: str) -> dict[str, dict]:
-    """The `baseline` and `joint` drop-one tables over one contrast control.
+    """The `baseline`, `adaptive` and `fixed` drop-one tables over one
+    contrast control.
 
-    Every model carries the controls: `contrast`, categorical, the block side
-    and the z-scored quiescence period. Labels are patsy term names, so the
-    swap finds their design columns by label.
+    Controls are what the task sets before the activity is measured:
+    `contrast`, categorical, the trial's position in the session, the
+    preceding inter-trial interval and outcome. Block side and quiescence are
+    left out, and so is any behavior, which would sit downstream of the
+    activity. Each model tests one activity term; the slope models hold the
+    baseline. Labels are patsy term names, so the swap finds their design
+    columns by label.
     """
-    controls = f'{{response}} ~ {contrast} + C(block_side) + quiescence'
-    interaction = f'baseline:{contrast}'
-    joint = f'{controls} + baseline + stimulus_slope'
+    controls = (f'{{response}} ~ {contrast} + trial_number + log_iti'
+                ' + previous_outcome')
     return {
         'baseline': {
             'baseline': (f'{controls} + baseline', ['baseline']),
-            interaction: (f'{controls} + baseline + {interaction}',
-                          [interaction]),
         },
-        'joint': {
-            'baseline': (joint, ['baseline']),
-            'stimulus_slope': (joint, ['stimulus_slope']),
+        'adaptive': {
+            'adaptive_slope': (f'{controls} + baseline + adaptive_slope',
+                               ['adaptive_slope']),
+        },
+        'fixed': {
+            'fixed_slope': (f'{controls} + baseline + fixed_slope',
+                            ['fixed_slope']),
         },
     }
 

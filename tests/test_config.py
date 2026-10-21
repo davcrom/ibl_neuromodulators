@@ -331,30 +331,34 @@ def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
                   ['side', 'contrast:side'])))
 
 
-_CAUSAL_CONTROLS = {'C(block_side)', 'quiescence'}
+_CAUSAL_CONTROLS = {'trial_number', 'log_iti', 'previous_outcome'}
 
 
-def test_causal_baseline_interaction_label_adds_it_to_the_reference_only():
+@pytest.mark.parametrize('family', ['unsigned', 'signed'])
+def test_causal_models_test_one_activity_term_over_the_controls(family):
+    """Each model's one label drops its activity term and keeps the controls
+    and, in the slope models, the baseline."""
     from iblnm.analysis import dropone_formulas
-    reference, reduced = dropone_formulas(
-        config.CAUSAL_DROPPED_TERMS['unsigned']['baseline'])[
-            'baseline:C(contrast)']
-    shared = {'baseline', 'C(contrast)', *_CAUSAL_CONTROLS}
-    assert 'baseline:C(contrast)' in config.formula_terms(reference)
-    assert 'baseline:C(contrast)' not in config.formula_terms(reduced)
-    assert shared <= set(config.formula_terms(reference))
-    assert shared <= set(config.formula_terms(reduced))
+    tables = config.CAUSAL_DROPPED_TERMS[family]
+    assert set(tables) == {'baseline', 'adaptive', 'fixed'}
+    tested = {'baseline': 'baseline', 'adaptive': 'adaptive_slope',
+              'fixed': 'fixed_slope'}
+    for model, term in tested.items():
+        reference, reduced = dropone_formulas(tables[model])[term]
+        assert set(config.formula_terms(reference)) - set(
+            config.formula_terms(reduced)) == {term}
+        assert _CAUSAL_CONTROLS | {'baseline'} - {term} <= set(
+            config.formula_terms(reduced))
+        for formula in (reference, reduced):
+            for excluded in ('block_side', 'quiescence', 'log_reaction_time',
+                             'mean_speed'):
+                assert excluded not in formula, (model, formula)
 
 
-def test_causal_joint_labels_drop_one_activity_term_each():
-    """Both joint labels share one reference holding both activity terms; each
-    reduced model keeps the other."""
-    from iblnm.analysis import dropone_formulas
-    pairs = dropone_formulas(config.CAUSAL_DROPPED_TERMS['unsigned']['joint'])
-    assert set(pairs) == {'baseline', 'stimulus_slope'}
-    assert pairs['baseline'][0] == pairs['stimulus_slope'][0]
-    assert config.formula_terms(pairs['baseline'][1])[-1] == 'stimulus_slope'
-    assert config.formula_terms(pairs['stimulus_slope'][1])[-1] == 'baseline'
+def test_causal_dropped_terms_validate():
+    for tables in config.CAUSAL_DROPPED_TERMS.values():
+        for table in tables.values():
+            config.validate_dropped_terms(table)
 
 
 def test_causal_signed_family_reads_relative_contrast():
@@ -364,18 +368,17 @@ def test_causal_signed_family_reads_relative_contrast():
             terms = config.formula_terms(reference)
             assert 'C(relative_contrast)' in terms, (model, label)
             assert 'C(contrast)' not in terms, (model, label)
-    assert 'baseline:C(relative_contrast)' in (
-        config.CAUSAL_DROPPED_TERMS['signed']['baseline'])
 
 
 def test_causal_outcomes():
     assert config.CAUSAL_OUTCOMES == {
-        'log_reaction_time': ('log_reaction_time', 'ols', 'unsigned'),
         'log_response_time': ('log_response_time', 'ols', 'unsigned'),
         'accuracy': ('accuracy', 'logit', 'unsigned'),
         'choice': ('choice', 'logit', 'signed'),
+        'mean_speed': ('mean_speed', 'ols', 'unsigned'),
     }
-    assert config.CAUSAL_STIMULUS_WINDOW == (0.01, 0.2)
+    assert config.EARLY_WINDOW == (0.05, 0.2)
+    assert config.ADAPTIVE_SLOPE_WINDOW == (0.05, 0.15)
 
 
 def test_qc_blocker_steps_in_flow_order():
