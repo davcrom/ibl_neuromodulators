@@ -1627,15 +1627,6 @@ def _event_diff(trials, end_col, start_col):
     return np.full(len(trials), np.nan)
 
 
-def peak_velocity(wheel_vel, n_trials):
-    """Per-trial max |velocity| over finite samples; NaN where unavailable."""
-    if wheel_vel is None:
-        return np.full(n_trials, np.nan)
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)  # all-NaN rows
-        return np.nanmax(np.abs(wheel_vel), axis=1)
-
-
 def mean_speed(wheel_vel: np.ndarray, times: np.ndarray,
                starts: np.ndarray) -> np.ndarray:
     """Per-trial mean absolute wheel velocity from each trial's start.

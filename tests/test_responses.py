@@ -369,7 +369,7 @@ class _LinkSession:
         return PhotometrySession.extract_responses(self, signals, events,
                                                    window)
 
-    def add_trial_columns(self, frame, name='peak_velocity'):
+    def add_trial_columns(self, frame, name='mean_speed'):
         """The real join, kept on the frame ``filter_trials`` narrows.
 
         Unlike the load and extract steps, this one leaves something the fit

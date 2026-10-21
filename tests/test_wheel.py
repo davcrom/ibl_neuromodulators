@@ -285,9 +285,9 @@ class TestWheelResponsesProduct:
         assert set(reloaded) == {'velocity'}
         xr.testing.assert_allclose(reloaded['velocity'], built['velocity'])
 
-    def test_peak_velocity_matches_the_old_matrix(self, wheeled_session):
-        """`peak_velocity` on the responses product reproduces the old values."""
-        from iblnm.analysis import peak_velocity, get_responses
+    def test_matches_the_old_matrix(self, wheeled_session):
+        """The responses product reproduces the direct `get_responses` cut."""
+        from iblnm.analysis import get_responses
         velocity = wheeled_session.load_wheel()
         old_matrix, _ = get_responses(
             velocity,
@@ -298,58 +298,80 @@ class TestWheelResponsesProduct:
         responses = wheeled_session.load_responses('wheel')
         new_matrix = responses['velocity'].sel(event='stimOnTrigger_times').values
 
-        np.testing.assert_allclose(peak_velocity(new_matrix, 2),
-                                   peak_velocity(old_matrix, 2))
+        np.testing.assert_allclose(new_matrix, old_matrix)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# wheel/peak_velocity — the per-trial reduction of the response matrix
+# wheel/mean_speed — the per-trial reduction of the response matrix
 # ─────────────────────────────────────────────────────────────────────────────
 
-class TestPeakVelocityProduct:
+def _expected_mean_speed(ps):
+    """`analysis.mean_speed` on the stimulus-locked cut, started at each RT."""
+    from iblnm.analysis import mean_speed
+    matrix = ps.wheel_responses['velocity'].sel(event='stimOnTrigger_times')
+    trials = ps.trials.set_index('trial').loc[matrix.coords['trial'].values]
+    starts = (trials['firstMovement_times']
+              - trials['stimOnTrigger_times']).to_numpy()
+    return mean_speed(matrix.values, matrix.coords['time'].values, starts)
+
+
+class TestMeanSpeedProduct:
 
     @pytest.fixture
     def wheeled_session(self, mock_session_series, tmp_path):
-        ps = _make_session(mock_session_series, tmp_path)
-        ps.trials = _make_trials()
+        # Accelerating wheel (velocity = t), so every window has its own mean.
+        raw = _raw_wheel()
+        raw['position'] = raw['timestamps'] ** 2 / 2
+        ps = _make_session(mock_session_series, tmp_path, raw)
+        ps.trials = _make_trials().assign(firstMovement_times=[1.2, 3.6])
         return ps
 
-    def test_reduces_each_trial_of_the_response_matrix(self, wheeled_session):
-        """One value per trial: the max |velocity| over that trial's window."""
-        matrix = (wheeled_session.load_responses('wheel')['velocity']
-                  .sel(event='stimOnTrigger_times').values)
-        peak = wheeled_session.extract_peak_velocity()
+    def test_reduces_each_trial_from_its_first_movement(self, wheeled_session):
+        """One value per trial: mean |velocity| from movement onset to choice."""
+        wheeled_session.load_responses('wheel')
+        speed = wheeled_session.extract_mean_speed()
 
-        assert peak.shape == (len(wheeled_session.trials),)
-        np.testing.assert_allclose(
-            peak, [np.nanmax(np.abs(row)) for row in matrix])
-        np.testing.assert_allclose(wheeled_session.wheel_peak_velocity, peak)
+        assert speed.shape == (len(wheeled_session.trials),)
+        np.testing.assert_allclose(speed, _expected_mean_speed(wheeled_session))
+        np.testing.assert_allclose(wheeled_session.wheel_mean_speed, speed)
+
+    def test_reaction_times_align_on_the_trial_coordinate(
+            self, wheeled_session):
+        """Reordering the trials table after the cut changes nothing."""
+        wheeled_session.load_responses('wheel')
+        expected = _expected_mean_speed(wheeled_session)
+        wheeled_session.trials = wheeled_session.trials.iloc[::-1]
+
+        np.testing.assert_allclose(wheeled_session.extract_mean_speed(),
+                                   expected)
 
     def test_roundtrips_through_h5(self, wheeled_session, mock_session_series,
                                    tmp_path):
         """Saved with the wheel group and read back by a fresh session."""
         wheeled_session.load_responses('wheel')
-        built = wheeled_session.extract_peak_velocity()
+        built = wheeled_session.extract_mean_speed()
         wheeled_session.save_h5(groups=['wheel'])
 
         fresh = _make_session(mock_session_series, tmp_path)
         fresh.load_h5(groups=['wheel'])
-        np.testing.assert_allclose(fresh.wheel_peak_velocity, built,
+        np.testing.assert_allclose(fresh.wheel_mean_speed, built,
                                    equal_nan=True)
+        assert fresh.stored_product_exists('wheel/mean_speed')
 
     def test_trial_without_wheel_samples_scores_nan(self, wheeled_session):
         """A trial whose window falls outside the recording scores NaN, not 0."""
         wheeled_session.trials = pd.DataFrame({
             'trial': [7, 9],
             'stimOnTrigger_times': [1.0, 500.0],
+            'firstMovement_times': [1.2, 500.2],
             'response_times': [1.5, 500.5],
             'feedback_times': [2.2, 501.2],
         })
         wheeled_session.load_responses('wheel')
-        peak = wheeled_session.extract_peak_velocity()
+        speed = wheeled_session.extract_mean_speed()
 
-        assert np.isfinite(peak[0])
-        assert np.isnan(peak[1])
+        assert np.isfinite(speed[0])
+        assert np.isnan(speed[1])
 
     def test_the_build_stores_it_with_the_other_wheel_products(
             self, wheeled_session):
@@ -358,11 +380,8 @@ class TestPeakVelocityProduct:
         download.build_wheel(wheeled_session)
 
         assert wheeled_session.errors == []
-        np.testing.assert_allclose(
-            wheeled_session.wheel_peak_velocity,
-            [np.nanmax(np.abs(row)) for row in
-             wheeled_session.wheel_responses['velocity']
-             .sel(event='stimOnTrigger_times').values])
+        np.testing.assert_allclose(wheeled_session.wheel_mean_speed,
+                                   _expected_mean_speed(wheeled_session))
 
     def test_load_reads_the_stored_vector_without_fetching(
             self, wheeled_session, mock_session_series, tmp_path):
@@ -372,22 +391,23 @@ class TestPeakVelocityProduct:
         wheeled_session.save_h5(groups=['wheel'])
 
         fresh = _make_session(mock_session_series, tmp_path)
-        peak = fresh.load_peak_velocity()
+        speed = fresh.load_mean_speed()
 
         fresh.one.load_object.assert_not_called()
-        np.testing.assert_allclose(peak, wheeled_session.wheel_peak_velocity,
+        np.testing.assert_allclose(speed, wheeled_session.wheel_mean_speed,
                                    equal_nan=True)
 
     def test_load_builds_and_writes_when_nothing_is_stored(self, wheeled_session):
         """With an empty store the load cuts the responses and saves the vector."""
         import h5py
-        peak = wheeled_session.load_peak_velocity()
+        speed = wheeled_session.load_mean_speed()
 
+        np.testing.assert_allclose(speed, _expected_mean_speed(wheeled_session))
         with h5py.File(wheeled_session.filepath, 'r') as h5:
-            stored = h5['wheel/velocity/peak_velocity/values'][:]
-        np.testing.assert_allclose(stored, peak, equal_nan=True)
+            stored = h5['wheel/velocity/mean_speed/values'][:]
+        np.testing.assert_allclose(stored, speed, equal_nan=True)
 
-    def test_a_failed_wheel_leaves_no_peak_velocity(self, wheeled_session):
+    def test_a_failed_wheel_leaves_no_mean_speed(self, wheeled_session):
         """The block is one `try`: a missing wheel logs once and stores nothing."""
         import scripts.download as download
         from one.alf.exceptions import ALFObjectNotFound
@@ -398,4 +418,4 @@ class TestPeakVelocityProduct:
 
         assert [(e['product'], e['error_type'])
                 for e in wheeled_session.errors] == [('wheel', 'MissingRawData')]
-        assert not hasattr(wheeled_session, 'wheel_peak_velocity')
+        assert not hasattr(wheeled_session, 'wheel_mean_speed')

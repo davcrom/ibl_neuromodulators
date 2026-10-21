@@ -147,7 +147,7 @@ def _dropped_terms(**overrides):
 
 
 # Input trials column -> the column the model reads it under. reaction_time
-# enters log-transformed (heavy right skew), peak_velocity raw, feedbackType
+# enters log-transformed (heavy right skew), mean_speed raw, feedbackType
 # under the name the formulas use.
 _EXPECTED_PREDICTOR_COLUMNS = {
     'contrast': 'contrast',
@@ -155,10 +155,13 @@ _EXPECTED_PREDICTOR_COLUMNS = {
     'feedbackType': 'reward',
     'choice_side': 'choice_side',
     'reaction_time': 'log_reaction_time',
-    'peak_velocity': 'peak_velocity',
+    'mean_speed': 'mean_speed',
     'wheel_speed': 'wheel_speed',
     'quiescencePeriod': 'quiescence',
     'response_time': 'log_response_time',
+    'iti': 'log_iti',
+    'trial': 'trial_number',
+    'previous_outcome': 'previous_outcome',
 }
 
 

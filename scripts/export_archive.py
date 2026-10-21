@@ -47,7 +47,7 @@ PRODUCT_PATHS = [
     'photometry/neurophotometrics/qc',
     'wheel/velocity/preprocessed',
     'wheel/velocity/responses',
-    'wheel/velocity/peak_velocity',
+    'wheel/velocity/mean_speed',
     'video/times/qc',
     'video/pose/qc',
     'video/*/preprocessed',

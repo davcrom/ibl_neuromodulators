@@ -230,11 +230,11 @@ def load_wheel(eid: str, data_dir: Path | None = None) -> pd.Series:
         return _time_series(h5['wheel/velocity/preprocessed'])
 
 
-def load_peak_velocity(eid: str, data_dir: Path | None = None) -> np.ndarray:
-    """Peak absolute wheel speed (rad/s) per trial, stimulus onset to response,
+def load_mean_speed(eid: str, data_dir: Path | None = None) -> np.ndarray:
+    """Mean absolute wheel speed (rad/s) per trial, first movement to response,
     in the order of the wheel responses' `trial` coordinate."""
     with _open(eid, data_dir) as h5:
-        return h5['wheel/velocity/peak_velocity/values'][:]
+        return h5['wheel/velocity/mean_speed/values'][:]
 
 
 def load_video_qc(eid: str, data_dir: Path | None = None) -> dict:

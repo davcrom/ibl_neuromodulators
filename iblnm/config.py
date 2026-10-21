@@ -720,8 +720,8 @@ def zscore(values):
 # `contrast` is log2-coded (unconditionally: nothing fits another coding) and
 # `side`, `choice_side` and `feedbackType` are deviation-coded to +/-0.5, which
 # already puts them on their within-frame mean. reaction_time is heavily
-# right-skewed (raw skew 7.7) so it enters log-transformed; peak_velocity is
-# already roughly symmetric (raw skew 0.9) and enters raw.
+# right-skewed (raw skew 7.7) so it enters log-transformed; mean_speed is
+# roughly symmetric raw (skew 0.6, -2.0 once logged) and enters raw.
 # The continuous entries fold in their own mean-centering, over the frame
 # `code_predictors` is handed (one recording-event for the per-session fits),
 # so every main effect is read at that frame's own mean rather than at a raw
@@ -746,7 +746,7 @@ PREDICTOR_TRANSFORMS = {
     'iti': (lambda s: center(np.log10(s.where(s > 0))), 'log_iti'),
     'trial': (center, 'trial_number'),
     'previous_outcome': (lambda s: s / 2, 'previous_outcome'),
-    'peak_velocity': (lambda s: center(s), 'peak_velocity'),
+    'mean_speed': (center, 'mean_speed'),
     'wheel_speed': (zscore, 'wheel_speed'),
     'quiescencePeriod': (zscore, 'quiescence'),
 }
@@ -800,8 +800,8 @@ PHOTOMETRY_BANDS = ('GCaMP', 'Isosbestic')
 
 # The wheel matrix is cut from stimulus onset to each trial's own choice, so
 # the window end names a trials column rather than a fixed offset in seconds.
-# Cutting to the choice rather than to feedback delivery keeps peak_velocity —
-# a maximum over the window — free of the outcome-dependent feedback lag.
+# Cutting to the choice rather than to feedback delivery keeps mean_speed —
+# an average over the window — free of the outcome-dependent feedback lag.
 WHEEL_RESPONSE_EVENTS = [STIM_ONSET_EVENT]
 WHEEL_RESPONSE_WINDOW = (0.0, 'response_times')
 

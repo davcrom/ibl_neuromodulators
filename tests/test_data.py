@@ -3464,18 +3464,18 @@ class TestAddTrialColumns:
 
     def test_add_trial_columns_lands_an_array_under_the_given_name(
             self, mock_session_series):
-        """`wheel_peak_velocity` is an array with no keys of its own.
+        """`wheel_mean_speed` is an array with no keys of its own.
 
         It comes off the wheel response matrix one value per trial, in the
         table's own order, so it is aligned by position and named by the
-        caller — `peak_velocity`, the name the formulas use.
+        caller — `mean_speed`, the name the formulas use.
         """
         session = self._session(mock_session_series, self._trials())
 
         out = session.add_trial_columns(np.array([1.0, 2.0, 3.0, 4.0]))
 
         assert len(out) == 4
-        np.testing.assert_allclose(out['peak_velocity'], [1.0, 2.0, 3.0, 4.0])
+        np.testing.assert_allclose(out['mean_speed'], [1.0, 2.0, 3.0, 4.0])
 
     def test_add_trial_columns_rejects_repeated_trial_keys(
             self, mock_session_series):
@@ -3542,7 +3542,7 @@ class TestFilterTrials:
             'response_time': [0.8, 1.2, 0.9, 0.02, 1.1, 0.7],
             'reaction_time': [0.2, 0.3, 0.25, 0.1, -0.4, 0.15],
             'probabilityLeft': [0.5, 0.5, 0.5, 0.5, 0.5, 0.8],
-            'peak_velocity': [1.0, 2.0, 3.0, 4.0, 5.0, np.nan],
+            'mean_speed': [1.0, 2.0, 3.0, 4.0, 5.0, np.nan],
         })
 
     def test_filter_trials_drops_only_the_trials_each_criterion_names(
@@ -3564,7 +3564,7 @@ class TestFilterTrials:
         session.filter_trials(probability_left=0.5)
         assert list(session.trials['trial']) == [0, 1, 2, 3, 4]
 
-        session.filter_trials(complete=['peak_velocity'])
+        session.filter_trials(complete=['mean_speed'])
         assert list(session.trials['trial']) == [0, 1, 2, 3, 4]
 
     def test_filter_trials_without_arguments_clears_a_narrower_mask(
@@ -3596,7 +3596,7 @@ class TestFilterTrials:
         trials = pd.DataFrame({
             'trial': [0, 1, 2, 3, 4],
             'reaction_time': [0.2, 0.0, -0.4, np.nan, 0.15],
-            'peak_velocity': [1.0, 2.0, 3.0, 4.0, 9.0],
+            'mean_speed': [1.0, 2.0, 3.0, 4.0, 9.0],
         })
         session = self._session(mock_session_series, trials)
 
@@ -3607,7 +3607,7 @@ class TestFilterTrials:
         assert list(session.trials['trial']) == [0, 1, 4]
 
         session.filter_trials(bounds={'reaction_time': ('>', 0),
-                                      'peak_velocity': ('<', 5)})
+                                      'mean_speed': ('<', 5)})
         assert list(session.trials['trial']) == [0]
 
     def test_filter_trials_records_the_last_call_alone(
@@ -3621,9 +3621,9 @@ class TestFilterTrials:
         """
         session = self._session(mock_session_series, self._trials())
 
-        session.filter_trials(exclude_nogo=True, complete=['peak_velocity'])
+        session.filter_trials(exclude_nogo=True, complete=['mean_speed'])
         assert session._trial_filters == {
-            'exclude_nogo': True, 'complete': ['peak_velocity']}
+            'exclude_nogo': True, 'complete': ['mean_speed']}
 
         session.filter_trials(probability_left=0.5)
         assert session._trial_filters == {'probability_left': 0.5}
@@ -6829,14 +6829,14 @@ def _make_group_with_events():
     magnitudes = pd.DataFrame(rows)
     magnitudes['movement_time'] = 0.15
     magnitudes['response_time'] = 1.0
-    # Per-trial variation so peak_velocity and log_reaction_time are not constant
+    # Per-trial variation so mean_speed and log_reaction_time are not constant
     # (constants are collinear with the intercept and make the persession design
     # singular). The trial-level values repeat across a trial's events, as the
     # merged frame carries them. Fixed seed keeps the fixture deterministic.
     mvmt_rng = np.random.default_rng(1)
     per_trial = magnitudes.drop_duplicates(subset=['eid', 'trial'])[
         ['eid', 'trial']].copy()
-    per_trial['peak_velocity'] = mvmt_rng.uniform(0.5, 2.0, len(per_trial))
+    per_trial['mean_speed'] = mvmt_rng.uniform(0.5, 2.0, len(per_trial))
     per_trial['reaction_time'] = mvmt_rng.uniform(0.1, 0.5, len(per_trial))
     magnitudes = add_relative_contrast(
         magnitudes.drop(columns='reaction_time').merge(
@@ -7055,7 +7055,7 @@ def _session_with_planted_trials(n_regions=1, fast_response=False):
         'choice': [1, 1, 0, 1],                    # trial 2: no-go
         'probabilityLeft': [0.5, 0.5, 0.5, 0.8],   # trial 3: biased block
     })
-    ps.wheel_peak_velocity = np.array([1.0, 2.0, 3.0, 4.0])
+    ps.wheel_mean_speed = np.array([1.0, 2.0, 3.0, 4.0])
     return ps
 
 
@@ -7075,7 +7075,7 @@ class TestCodePredictors:
             'choice_side': ['contra', 'ipsi', 'ipsi'],
             'feedbackType': [1, -1, 1],
             'reaction_time': [0.03, 0.3, 0.01],
-            'peak_velocity': [40.0, 55.0, 90.0],
+            'mean_speed': [40.0, 55.0, 90.0],
         })
 
     def test_side_and_reward_deviation_coded(self):
@@ -7097,16 +7097,16 @@ class TestCodePredictors:
         assert coded['contrast'].mean() == pytest.approx(0.0, abs=1e-12)
         np.testing.assert_allclose(coded['contrast'].values, expected)
 
-    def test_peak_velocity_centered(self):
+    def test_mean_speed_centered(self):
         df = self._frame()
         coded = self._code(df)
-        assert coded['peak_velocity'].mean() == pytest.approx(0.0, abs=1e-12)
+        assert coded['mean_speed'].mean() == pytest.approx(0.0, abs=1e-12)
         np.testing.assert_allclose(
-            coded['peak_velocity'].values,
-            df['peak_velocity'].values - df['peak_velocity'].values.mean())
+            coded['mean_speed'].values,
+            df['mean_speed'].values - df['mean_speed'].values.mean())
 
     def test_absent_continuous_predictor_is_harmless(self):
-        df = self._frame().drop(columns=['peak_velocity'])
+        df = self._frame().drop(columns=['mean_speed'])
         coded = self._code(df)
         assert coded['contrast'].mean() == pytest.approx(0.0, abs=1e-12)
         assert coded['log_reaction_time'].mean() == pytest.approx(0.0, abs=1e-12)
@@ -7261,7 +7261,7 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
     Trials are all unbiased-block go trials with a real response. Under
     ``unusable_trials`` the first five carry the defects the predictor criteria
     exist to remove, one each: a zero reaction time (no log), an all-NaN wheel
-    cut (no ``peak_velocity``), then a blank ``stim_side``, ``feedbackType``
+    cut (no ``mean_speed``), then a blank ``stim_side``, ``feedbackType``
     and ``contrast``. The last two blanks are the ones no downstream check
     would catch, since ``code_predictors`` codes them through ``np.where`` and
     a blank comes out as the opposite level rather than as a blank. Off by
@@ -7336,21 +7336,23 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
         ps.trials.loc[2, 'stim_side'] = None
         ps.trials.loc[3, 'feedbackType'] = np.nan
         ps.trials.loc[4, 'contrast'] = np.nan
-    # The wheel cut is what `peak_velocity` is built from; the caller writes it
+    # The wheel cut is what `mean_speed` is built from; the caller writes it
     # to the store alongside the photometry.
     wheel_cut = rng.normal(0, 1, (1, n_trials, 50))
     if unusable_trials:
-        wheel_cut[:, 1, :] = np.nan  # no velocity, so no peak_velocity
+        wheel_cut[:, 1, :] = np.nan  # no velocity, so no mean_speed
     ps.wheel_responses = {
         WHEEL_LABEL: xr.DataArray(
             wheel_cut,
             dims=['event', 'trial', 'time'],
+            # 50 samples over 1 s, so every reaction time (0.1–0.5 s) leaves
+            # samples for `mean_speed` to average.
             coords={'event': ['stimOnTrigger_times'], 'trial': np.arange(n_trials),
-                    'time': np.arange(50) / 100},
+                    'time': np.arange(50) / 50},
         )
     }
     # The stored regressor, reduced from that cut as the download build does.
-    ps.extract_peak_velocity()
+    ps.extract_mean_speed()
     # The preprocessed wheel the `wheel_speed` control is cut from, on the
     # `WHEEL_FS` grid; drawn last so the draws above keep their values.
     wheel_times = np.arange(0, stim_on[-1] + 5, 1 / WHEEL_FS)
@@ -7381,7 +7383,7 @@ def _persession_group(h5_dir, rows, n_trials=120,
 
     Each row gets its own H5 (:func:`_make_session_for_persession`, whose
     responses are contrast-driven and whose wheel is stored so
-    ``peak_velocity`` survives the complete-case filter). ``n_trials`` is one
+    ``mean_speed`` survives the complete-case filter). ``n_trials`` is one
     count for every recording or one per row.
     """
     from iblnm.data import PhotometrySessionGroup
