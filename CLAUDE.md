@@ -42,8 +42,8 @@ schema definition, or visualization parameter. Everything is centralized there.
 | QC thresholds and metrics | `config.py → QC_RAW_METRICS, QC_SLIDING_METRICS, PHOTOMETRY_QC_THRESHOLDS` |
 | Preprocessing pipeline steps | `config.py → PREPROCESSING_PIPELINES` |
 | Analysis windows | `config.py → RESPONSE_WINDOW, BASELINE_WINDOW, RESPONSE_MAGNITUDE_WINDOW` |
-| Response OLS model, drop-one labels | `config.py → STIMULUS_MODEL_FORMULA, STIMULUS_MAIN_EFFECTS_FORMULA, FEEDBACK_MODEL_FORMULA, FEEDBACK_MAIN_EFFECTS_FORMULA, RESPONSE_DROPPED_TERMS` (event → label → reference formula and dropped terms; the script picks the table by its window's event), `PREDICTOR_TRANSFORMS`; `wheel_speed` is the in-window movement control, in every model and never a label, and `choice_side` a second control at stimulus onset; y-scale classes `vis.py → dropone_term_classes`; interpretation in `README.md`; per-target figures `scripts/responses.py → plot_model_figures`, drawer `vis.py → plot_unique_contribution`; the fit and swap take the engine as an argument (`analysis.SubstitutableModel` subclasses: `SubstitutableOLS`, `SubstitutableLogit`) through `data.py → PhotometrySession.fit_region_responses` and `analysis.py → permutation_null_likelihood_ratio`, and the per-target assembler its cell keys (`data.py → assemble_pvalue_table`) |
-| Causal models (behavior ~ photometry: baseline and stimulus slope predicting RT, accuracy, choice) | `scripts/baseline.py → measure_activity, prepare_donor, fit_session, target_table`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, CAUSAL_STIMULUS_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; design decisions in `README.md` |
+| Response encoding models (activity ~ task, one `config.RESPONSES` window per run: `python -m scripts.response_encoding {baseline,stimulus,feedback} [--reprocess] [--normalize-eta]`; `results/response_encoding/{window}/`, `figures/response_encoding/{window}/`), drop-one labels | `config.py → {BASELINE,STIMULUS,FEEDBACK}_ENCODING_FORMULA, {STIMULUS,FEEDBACK}_MAIN_EFFECTS_ENCODING_FORMULA, RESPONSE_DROPPED_TERMS` (window → label → reference formula and dropped terms; the rules deciding what enters are the comment above the formulas), `PERSESSION_REGRESSORS`, `PERSESSION_FDR_GROUP_COLS`, `PREDICTOR_TRANSFORMS`; coding, including the `contrast_correct`/`contrast_error` slopes, `data.py → PhotometrySession.code_predictors`; `iti` and `previous_outcome` `PhotometrySession.extract_trial_timings`; `mean_speed`, `choice_side`, `log_response_time` and `trial_number` are controls, never labels; y-scale classes `vis.py → dropone_term_classes`; interpretation in `README.md`; script `scripts/response_encoding.py → MODEL_TRIAL_CRITERIA, prepare_donor, fit_session, target_pvalue_table`, per-target figures `plot_model_figures`, drawer `vis.py → plot_unique_contribution`; the fit and swap take the engine as an argument (`analysis.SubstitutableModel` subclasses: `SubstitutableOLS`, `SubstitutableLogit`) through `data.py → PhotometrySession.fit_region_responses` and `analysis.py → permutation_null_likelihood_ratio`, and the per-target assembler its cell keys (`data.py → assemble_pvalue_table`) |
+| Response behavior models (behavior ~ photometry: baseline, adaptive and fixed early slopes predicting response time, accuracy, choice, mean wheel speed; one outcome per run: `python -m scripts.response_behavior {log_response_time,accuracy,choice,mean_speed} [--reprocess]`; `results/response_behavior/`, `figures/response_behavior/{outcome}/`) | `scripts/response_behavior.py → ACTIVITY_COLUMNS, CAUSAL_TRIAL_CRITERIA, OUTCOME_VALUES, measure_activity, prepare_donor, fit_session, target_table, CAUSAL_FDR_GROUP_COLS, plot_target_figures, plot_tercile_figures`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, EARLY_WINDOW, ADAPTIVE_SLOPE_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; design decisions in `README.md` |
 | Colors and plot params | `config.py → NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR` |
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |
@@ -62,11 +62,11 @@ schema definition, or visualization parameter. Everything is centralized there.
 | DDM-HMM per-recording neural figure (`figures/ddm-hmm/neural/{subject}_{target_NM}_{hemisphere}.svg`) and per-cohort population figures (`figures/ddm-hmm/encoding/{raw,pca}/{target_NM}.svg`), with their tables (`results/ddm-hmm/encoding_values.parquet`, `encoding_stats.csv`) | `scripts/ddm_hmm_overview.py → load_session_measures, neural_panels, MEASURE_LABELS, state_encoding, param_components, write_population, main`; drawers `vis.py → plot_state_neural, plot_state_encoding_population, draw_state_violins, draw_lag_lines`; measures `analysis.py → normalized_outcome_difference, fit_lagged_kernels` (`KERNEL_WINDOW`, `KERNEL_ALPHA`) |
 | DDM-HMM across-mouse parameter figure (`figures/ddm-hmm/ddm_param_scatter.svg`) | `scripts/ddm_hmm_overview.py → state_params, PARAM_LABELS, main`; drawer `vis.py → plot_state_param_scatter` |
 | DDM-HMM state CCA: one OLS fit per (fiber, state) pooled over sessions, a CCA per window and `target_NM` cohort of coefficients against fiber-centered `B`, `k`, `contra_bias` and a within-fiber ρ per (feature, parameter) pair, and per feature against the overview's behavioral PC1 (`results/ddm-hmm/cca/{window}_states.parquet`, `{window}_cohorts.csv`, `{window}_rho.csv`, `{window}_pc1_rho.csv`; `figures/ddm-hmm/cca/{window}.svg`, `{window}_rho.svg`, `{window}_pc1_rho.svg`, `pc1_panel.svg`, `pc1_contrast.svg`). Run as `python -m scripts.ddm_hmm_cca [--plot-only]` | `scripts/ddm_hmm_cca.py → MODELS (one formula and tested-feature list per window), PANEL_FEATURES, CONTRAST_WINDOWS, PARAMS, prepare_trials, fit_fiber_states, ddm_block, fiber_state_rows, center_params, cohort_cca, pair_correlations, behavioral_pc1, write_tables, plot_figures, fit_all, main`; pairwise test `analysis.py → repeated_measures_spearman, add_fdr_qvalues`, drawers `vis.py → plot_pair_rho_grid, plot_pc1_panel` and `draw_contrast_coding` (here, imported by the COSYNE figure); within-mouse null `analysis.py → within_group_permutation` passed to `fit_cca(permute=)`, signs `align_cca_signs`; drawer `vis.py → plot_cohort_cca_summary`; design in `README.md`; spec `specs/ddm-hmm-state-cca.md` |
-| Cross-population trace grid (`figures/response-traces.svg`): a row per target-NM with its molecule and target schematics (`figures/schematics/`) captioned with genotype and counts, then stimulus onset (rewarded trials), reward and omission, the traces `scripts/responses.py` computes from its `stimulus` and `feedback` result tables. Run as `python -m scripts.response_traces` after both windows | `scripts/response_traces.py → COLUMNS, COLUMN_ICONS, cohort_labels, column_cell, window_traces, draw_schematics, draw_column_icon, draw_column_headers, plot_grid, main`; panel drawer `vis.py → draw_trace_panel`; genotype labels `config.py → LINE2GENOTYPE` |
+| Cross-population trace grid (`figures/response-traces.svg`): a row per target-NM with its molecule and target schematics (`figures/schematics/`) captioned with genotype and counts, then stimulus onset (rewarded trials), reward and omission, the traces `scripts/response_encoding.py` computes from its `stimulus` and `feedback` result tables. Run as `python -m scripts.response_traces` after both windows | `scripts/response_traces.py → COLUMNS, COLUMN_ICONS, cohort_labels, column_cell, window_traces, draw_schematics, draw_column_icon, draw_column_headers, plot_grid, main`; panel drawer `vis.py → draw_trace_panel`; genotype labels `config.py → LINE2GENOTYPE` |
 | Exploratory rerun of COSYNE panels F and H on a collaborator's lagged-regression kernels (`results/lagged-regression/*.csv`): kernel states mapped to DDM states by `k` rank, sessions pooled per fiber by random-effects weighting, features per (window, fiber, state) and their within-fiber ρ against PC1 (`results/lagged-kernels/states.parquet`, `pc1_rho.csv`; `figures/lagged-kernels/pc1_panel.svg`, `pc1_contrast.svg`). Run as `python -m scripts.lagged_kernels [--plot-only]` | `scripts/lagged_kernels.py → read_kernels, scope_kernels, state_index, assign_states, combine_contrasts, combine_sessions, stimulus_features, feedback_features, fiber_state_rows, pc1_correlations, write_tables, plot_pc1_contrast, plot_figures, main`; reuses `scripts/ddm_hmm_cca.py → _permuted_rho, _fiber_ids` and `analysis.py → paule_mandel_tau2`; spec `specs/lagged-kernel-states.md` |
 | Standalone H5 reader, no `iblnm`/IBL dependency | `iblnm/h5_loaders.py → load_trials, load_responses, load_photometry, ...`; reimplements the read side of `data.py`'s H5 handlers, so keep it in step with any layout change |
 | Export of a filtered store subset (`exports/{stem}.zip`) | `scripts/export_archive.py → read_config, copy_h5_paths, drop_incomplete_sessions, build_archive, write_template, main` |
-| COSYNE 2027 behavior models (`results/cosyne2027/`): stimulus response ~ task + reward, choice side, response time; each of response time, accuracy, choice ~ task + baseline. Run as `python -m scripts.cosyne2027 {response,log_response_time,accuracy,choice} [--reprocess]` | `scripts/cosyne2027.py → RESPONSE_FORMULA, RESPONSE_DROPPED_TERMS, RESPONSE_TRIAL_CRITERIA, BASELINE_FORMULA, BASELINE_DROPPED_TERMS, BASELINE_OUTCOMES, fit_responses, fit_baselines, response_target_table, baseline_target_table`; fits run through `scripts/responses.py` and `scripts/baseline.py → prepare_donor, fit_session` with these tables passed in; `baseline_target.csv` pools every outcome fitted, FDR within target across outcomes; spec `specs/cosyne2027-models.md` |
+| COSYNE 2027 behavior models (`results/cosyne2027/`): stimulus response ~ task + reward, choice side, response time; each of response time, accuracy, choice ~ task + baseline. Run as `python -m scripts.cosyne2027 {response,log_response_time,accuracy,choice} [--reprocess]` | `scripts/cosyne2027.py → RESPONSE_FORMULA, RESPONSE_DROPPED_TERMS, RESPONSE_TRIAL_CRITERIA, BASELINE_FORMULA, BASELINE_DROPPED_TERMS, BASELINE_OUTCOMES, fit_responses, fit_baselines, response_target_table, baseline_target_table`; fits run through `scripts/response_encoding.py` and `scripts/response_behavior.py → prepare_donor, fit_session` with these tables passed in; `baseline_target.csv` pools every outcome fitted, FDR within target across outcomes; spec `specs/cosyne2027-models.md` |
 | COSYNE 2027 Figure 1 (`abstracts/COSYNE2027/fig/figure1.{svg,pdf}`), run as `python -m scripts.cosyne2027_figure` | `scripts/cosyne2027_figure.py → load_store_data` (the store reads: counts, response times, stimulus averages, state traces) and `render` (everything else, from result tables), `layout`, `draw_trial_events`, `draw_etas`, `label_populations`, `align_task_row`, `draw_pc1_panel` (F, from `scripts/ddm_hmm_cca.py`'s `{window}_pc1_rho.csv`), `draw_state_traces`, H from `scripts/ddm_hmm_cca.py → draw_contrast_coding` (VTA-DA and SNc-DA, its `{stimulus,feedback}_states.parquet`); vector sources (task cartoon, DDM-HMM panels cropped from `figures/ddm-hmm-k3.pdf` by `DDM_CROPS`) are not drawn by matplotlib but spliced into its SVG as nested `<svg>` at empty axes (`export_vectors`, `vector_slots`, `embed_svg`, `save`, which makes the PDF from that SVG with Inkscape); states colored by within-mouse PC1 rank (`ddm_hmm_overview.py → engagement_ranks`) in `config.STATE_RANK_COLORS`; drawers it hosts `vis.py → _draw_traces`, `draw_state_encoding_panel`; spec `specs/cosyne2027-figure.md` |
 | PhotometrySession class | `data.py` |
 | Signal processing | `analysis.py → get_responses, resample_signal, compute_bleaching_tau` |
@@ -376,7 +376,7 @@ ps.load_neurophotometrics_qc()    # ps.neurophotometrics_qc, from H5 or scored
 ps.load_raw_wheel()       # ps.wheel_position, the irregular encoder samples
 ps.load_wheel()           # ps.wheel_velocity at WHEEL_FS, from H5 or built
 ps.load_responses('wheel')        # ps.wheel_responses, from H5 or cut
-ps.load_peak_velocity()   # ps.wheel_peak_velocity per trial, from H5 or reduced
+ps.load_mean_speed()      # ps.wheel_mean_speed per trial, from H5 or reduced
 ps.load_camera_times()    # ps.pose_times, from H5 or Alyx
 ps.load_pose()            # ps.pose, from H5 or Alyx
 ps.load_motion_energy()   # ps.motion_energy, from H5 or Alyx
@@ -401,7 +401,7 @@ products — `trials/table` and the raw groups — have none:
 | `trials/performance` | `extract_performance` |
 | `photometry/preprocessed` | `extract_preprocessed_photometry` |
 | `wheel/preprocessed` | `extract_wheel_velocity` |
-| `wheel/peak_velocity` | `extract_peak_velocity` |
+| `wheel/mean_speed` | `extract_mean_speed` |
 | `video/preprocessed` | `extract_movement_signals` |
 | `photometry/responses`, `wheel/responses`, `video/responses` | `extract_responses` |
 | `photometry/neurophotometrics/qc` | `run_neurophotometrics_qc` |
@@ -489,10 +489,12 @@ them to `analysis.differentiate(series, fs)`, which interpolates onto the
 `WHEEL_FS` grid before differentiating, matching
 `brainbox.behavior.wheel.velocity_filtered` at its default corner frequency and
 order. Only the velocity is gridded; the position stays raw.
-`extract_peak_velocity` is the wheel's fourth product: `analysis.peak_velocity`
-reducing the stimulus-onset response matrix to one maximum absolute speed per
-trial, stored under `wheel/velocity/peak_velocity` through the frame-data
-handler pair because it carries no index of its own. It is the one regressor
+`extract_mean_speed` is the wheel's fourth product: `analysis.mean_speed`
+reducing the stimulus-onset response matrix to one mean absolute velocity per
+trial, from that trial's first movement to its choice (reaction times matched
+to matrix rows by the `trial` coordinate), stored under
+`wheel/velocity/mean_speed` through the frame-data handler pair because it
+carries no index of its own. It is the one regressor
 the store holds, since it is a property of the wheel signal rather than of a
 model design; `build_wheel` computes it after the cut it reduces.
 
@@ -558,7 +560,7 @@ labels, handing each pair one group and one payload.
 | `_save_time_series` / `_load_time_series` | time-indexed `pd.Series` (one signal, dataset `signal`) or `pd.DataFrame` (one dataset per column) | preprocessed photometry, raw wheel position, preprocessed wheel velocity |
 | `_save_peri_event_matrix` / `_load_peri_event_matrix` | `xr.DataArray(event, trial, time)` | responses, whether the label is a brain region (`photometry/`), the wheel (`wheel/`) or a movement channel (`video/`) |
 | `_save_scalars` / `_load_scalars` | flat `dict[str, float]` stored as group attrs | QC metrics, preprocessing diagnostics |
-| `_save_frame_data` / `_load_frame_data` | index-free `np.ndarray` (dataset `values`) or `pd.DataFrame` (one dataset per column) | the three raw video datasets, the wheel's per-trial `peak_velocity` |
+| `_save_frame_data` / `_load_frame_data` | index-free `np.ndarray` (dataset `values`) or `pd.DataFrame` (one dataset per column) | the three raw video datasets, the wheel's per-trial `mean_speed` |
 | `_save_attrs` / `_load_attrs` | flat `dict` of scalars and 1-D arrays stored as group attrs, bytes decoded to str; `keys=` restricts the read | `photometry/{region}/manual_qc`, `video/manual_qc` (`keys=LP_QC_LABELS`), `hmm/ddm-k{K}` run summary and parameters |
 
 `_save_frame_data` replaces only the group's datasets, not the group, because
@@ -644,7 +646,7 @@ resolves each (subject, `day_n`) among the sessions every earlier mask kept,
 so a session another filter removed never competes. Every day still holding
 more than one session keeps the earliest `start_time` and logs
 `TrueDuplicateSession` in `group.duplicate_log`, read by
-`scripts/responses.py` and `scripts/dataset_overview.py`. `deduplicate=False`
+`scripts/response_encoding.py` and `scripts/dataset_overview.py`. `deduplicate=False`
 leaves `duplicate_log` unset; `scripts/photometry_qc.py` passes it so every
 recording is scored.
 
@@ -718,7 +720,7 @@ and initializes list columns (replaces NaN with `[]`). Called when loading
 - **Parquet for tabular data, HDF5 for session data**: `sessions.pqt` is the
   central catalog; signals, trials, and responses live in `data/sessions/{eid}.h5`.
 - **Analysis outputs go in `results/`**: each analysis script writes to its
-  own subdirectory (`results/responses/`, `results/ddm-hmm/`). Output
+  own subdirectory (`results/response_encoding/`, `results/ddm-hmm/`). Output
   paths are defined in `config.py`.
 - **Error logs**: unified schema `['eid', 'error_type', 'error_message',
   'traceback', 'product']` (`util.LOG_COLUMNS`). Each session's errors live in
@@ -745,7 +747,8 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_vis.py` | Plotting functions |
 | `test_dataset_overview.py` | Attrition flow counts, valid-session packing, error-log assembly |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
-| `test_baseline.py` | Causal models: donor frames, per-recording fits, target table, baseline-tercile trials, figure loops, CLI |
+| `test_response_encoding.py` | Encoding models: condition traces, donor frames, masking diagnostics, per-target table, figure loops, per-window output paths, result-frame reads, the two-pass run, CLI |
+| `test_response_behavior.py` | Behavior models: activity measures (baseline, adaptive and fixed slopes), donor frames, per-recording fits, target table, baseline-tercile trials, figure loops, output paths, CLI |
 | `test_download.py` | Catalog fixups, the per-modality build pass, the download CLI |
 | `test_import_ddm_hmm.py` | DDM-HMM fit reading, trial alignment, the per-session `hmm` write |
 | `test_ddm_hmm_overview.py` | Stored-fit join, no-response-state stripping, state curves and transition traces, per-state parameter table, response-measure join, per-mouse behavioral and neural figure loops |

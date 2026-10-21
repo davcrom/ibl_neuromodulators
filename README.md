@@ -251,8 +251,8 @@ which ones survive.
 
 | Script | Purpose |
 |---|---|
-| `responses.py` | Trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run |
-| `baseline.py` | Causal models: whether pre-stimulus baseline and early stimulus slope predict reaction time, response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The causal models") |
+| `response_encoding.py` | Encoding models, activity ~ task: trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run (see "The per-session encoding models") |
+| `response_behavior.py` | Behavior models, behavior ~ activity: whether pre-stimulus baseline and early stimulus slope predict response time, accuracy, choice and mean wheel speed on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The behavior models") |
 | `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the baseline, stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
@@ -306,7 +306,7 @@ ps = PhotometrySession(session_row, one=one)
 ps.load_h5(SESSIONS_H5_DIR / f'{ps.eid}.h5')
 # → ps.photometry['GCaMP_preprocessed'], ps.trials, ps.photometry_responses,
 #   ps.movement_responses, ps.wheel_position, ps.wheel_velocity,
-#   ps.wheel_responses, ps.wheel_peak_velocity
+#   ps.wheel_responses, ps.wheel_mean_speed
 ```
 
 ### Validation
@@ -408,12 +408,13 @@ ps.load_responses('wheel')   # events=['stimOn_times'],
 # → {'velocity': DataArray}; trials share one time axis spanning to the
 #   longest trial, each NaN-padded from its own choice onward
 
-ps.load_peak_velocity()
-# → np.ndarray, one maximum absolute speed per trial, reduced from that
-#   matrix and stored beside it; NaN where a trial has no wheel samples
+ps.load_mean_speed()
+# → np.ndarray, one mean absolute velocity per trial from its first movement
+#   to its choice, reduced from that matrix and stored beside it; NaN where a
+#   trial has no first movement or no wheel samples after it
 ```
 
-`peak_velocity` is the only regressor the store holds. It is a property of the
+`mean_speed` is the only regressor the store holds. It is a property of the
 wheel signal, whereas coding, log transforms and trial selection follow a model
 design and would go stale when the design changes.
 
@@ -610,15 +611,15 @@ types are present, rather than re-validating.
 
 `brain_region`, `hemisphere`, and `target_NM` are parallel lists that must always have matching lengths. To get one row per recording, explode all three together: `df.explode(['brain_region', 'hemisphere', 'target_NM'])`.
 
-### `results/responses/{window}/` — one directory per analysis window
+### `results/response_encoding/{window}/` — one directory per analysis window
 
-`scripts/responses.py` takes a mandatory `config.RESPONSES` key — `baseline`,
-`stimulus` or `feedback` — and analyses that window alone:
+`scripts/response_encoding.py` takes a mandatory `config.RESPONSES` key —
+`baseline`, `stimulus` or `feedback` — and analyses that window alone:
 
 ```bash
-python scripts/responses.py stimulus --reprocess  # re-extract + re-fit, then plot
-python scripts/responses.py stimulus              # re-plot from what that wrote
-python scripts/responses.py stimulus --normalize-eta  # traces scaled per cohort
+python -m scripts.response_encoding stimulus --reprocess  # re-extract + re-fit, then plot
+python -m scripts.response_encoding stimulus              # re-plot from what that wrote
+python -m scripts.response_encoding stimulus --normalize-eta  # traces scaled per cohort
 ```
 
 `--normalize-eta` divides each target-NM cohort's event-triggered averages by
@@ -631,11 +632,11 @@ The entry supplies the event, the measured window, whether the pre-event
 baseline is subtracted, the events past which samples are masked, and the
 ANOVA design. Its tables, its `anova_subject_means.csv`, the per-target
 drop-one test `ols_models_target.csv` and a `config.json`
-holding the entry itself go to `results/responses/{window}/`; its figures to
-`figures/responses/{window}/`. Nothing compares windows, so a run leaves every
+holding the entry itself go to `results/response_encoding/{window}/`; its
+figures to `figures/response_encoding/{window}/`. Nothing compares windows, so a run leaves every
 other window's outputs untouched.
 
-### `results/responses/{window}/response_magnitudes.parquet` — one row per (recording x event x trial)
+### `results/response_encoding/{window}/response_magnitudes.parquet` — one row per (recording x event x trial)
 
 Recording keys and the response magnitude, with the trial-level task and
 movement columns beside them: there is no second trial-level table and no join
@@ -663,12 +664,12 @@ values repeat across a session's recordings and events.
 | `feedbackType` | float | 1 reward / -1 punishment |
 | `choice` | float | -1 left / 0 no-go / 1 right |
 | `choice_side` | str | Chosen side relative to the fiber: contra / ipsi |
-| `response_time` | float | feedback - stimOn (seconds) |
+| `response_time` | float | choice (`response_times`) - stimOn (seconds) |
 | `reaction_time` | float | firstMovement - stimOn (seconds) |
 | `probabilityLeft` | float | Block probability |
-| `wheel_speed` | float | Mean absolute wheel velocity over the response window |
+| `mean_speed` | float | Mean absolute wheel velocity from first movement to the choice (the stored `wheel/velocity/mean_speed`) |
 
-### `results/responses/{window}/masking_diagnostics.parquet` — one row per (target_NM x event x contrast x feedbackType)
+### `results/response_encoding/{window}/masking_diagnostics.parquet` — one row per (target_NM x event x contrast x feedbackType)
 
 How much of the response window each trial type kept. Masking removes the
 samples after the next event, so it takes more of the window on fast trials,
@@ -688,51 +689,63 @@ ones whose window was masked end to end and whose magnitude is therefore NaN.
 | `pct_fully_masked` | float | % of trials with every sample masked |
 | `pct_move_in_window` | float | % of trials whose `reaction_time` is inside the window |
 
-### The per-session response model
+### The per-session encoding models
 
-`scripts/responses.py` fits one OLS model per recording x event: the window
-mean of the GCaMP response against trial-level regressors, some of their
-two-way interactions and movement controls. The model depends on the event,
-because a window can only be tested for what has happened by then (see
-"Statistical design decisions"):
+`scripts/response_encoding.py` fits one OLS model per recording in the run's
+window: the window mean of the GCaMP response against the task variables
+defined by then, `contrast:side`, and controls. The formulas are in
+`config.py`, keyed by window, and the rules deciding what enters each are
+written once, in the comment above them (see also "Statistical design
+decisions"):
 
-| Event | Full model | Tested mains | Tested interactions | Controls |
+| Window | Full model | Tested mains | Tested interaction | Controls |
 |---|---|---|---|---|
-| `stimOnTrigger_times` | `config.STIMULUS_MODEL_FORMULA` | `contrast`, `side`, `log_reaction_time` | `contrast:side`, `contrast:log_reaction_time`, `side:log_reaction_time` | `wheel_speed`, `choice_side` |
-| `feedback_times` | `config.FEEDBACK_MODEL_FORMULA` | all five regressors below | seven (below) | `wheel_speed` |
+| `baseline` | `config.BASELINE_ENCODING_FORMULA` | `log_iti` | none | `trial_number` |
+| `stimulus` | `config.STIMULUS_ENCODING_FORMULA` | `log_iti`, `contrast`, `side` | `contrast:side` | `mean_speed`, `choice_side`, `log_response_time`, `trial_number` |
+| `feedback` | `config.FEEDBACK_ENCODING_FORMULA` | `log_iti`, `contrast_correct`, `contrast_error`, `side`, `reward` | `contrast:side` | as at stimulus |
 
-The `baseline` window is aligned to stimulus onset and fits the stimulus
-model. Coding comes from
-`config.PREDICTOR_TRANSFORMS`, with the two lateralized columns derived by
-`iblnm.task.add_relative_contrast` relative to the recording fiber's
-hemisphere.
+The `baseline` and `stimulus` windows are both aligned to stimulus onset,
+which is why the tables are keyed by window rather than by event. Accuracy
+enters only as `reward`, at feedback. Behavior (the wheel, the choice, the
+response time) and trial history are never tested; reaction time,
+`previous_outcome`, the block side and the quiescence period enter no model.
+Trials are go trials with a response time above `config.MIN_RESPONSE_TIME`
+and a complete contrast, side, outcome, choice, `iti` and `mean_speed`
+(`MODEL_TRIAL_CRITERIA`).
+
+Coding comes from `config.PREDICTOR_TRANSFORMS`, through
+`PhotometrySession.code_predictors`, with the two lateralized columns derived
+by `iblnm.task.add_relative_contrast` relative to the recording fiber's
+hemisphere. `iti` and `previous_outcome` are added to the trials by
+`PhotometrySession.extract_trial_timings`.
 
 | Regressor | Coding |
 |---|---|
 | `contrast` | log2 of percent contrast, 0% clamped to 0, then mean-centered |
 | `side` | stimulus side: contra +0.5, ipsi -0.5 |
 | `reward` | `feedbackType`: correct +0.5, error -0.5 |
-| `choice_side` | chosen side: contra +0.5, ipsi -0.5 |
-| `log_reaction_time` | log10(`firstMovement_times` - stimOn), mean-centered |
-| `wheel_speed` | control: mean absolute wheel velocity over the response window, z-scored; never tested |
+| `contrast_correct`, `contrast_error` | the centered `contrast` on correct (error) trials, 0 on the others; both share the frame's mean contrast as zero, so `reward` is the correct - error difference at that contrast |
+| `log_iti` | log10(stimOn - previous trial's `feedback_times`), mean-centered |
+| `choice_side` | control: chosen side, contra +0.5, ipsi -0.5 |
+| `log_response_time` | control: log10(`response_times` - stimOn), mean-centered |
+| `mean_speed` | control: mean absolute wheel velocity from first movement to the choice, the stored `wheel/velocity/mean_speed`, raw and mean-centered |
+| `trial_number` | control: the within-session `trial` index, mean-centered |
 
-Centering is within the frame handed to `code_predictors`, one recording-event
-for these fits, so every main effect is read at that cell's own mean rather
-than at a raw zero no trial reaches. The deviation coding of the three binary
+Centering is within the frame handed to `code_predictors`, one recording for
+these fits, so every main effect is read at that recording's own mean rather
+than at a raw zero no trial reaches. The deviation coding of the binary
 regressors means a main effect is the average over its two levels and an
 interaction is a difference of slopes between them, with no reference level.
 
-In the feedback model three two-ways are deliberately absent: `side:reward`,
-`choice_side:side` and `choice_side:reward`. On go trials the choice is
-determined by the stimulus side and the outcome (`choice_side` ~ 2 * `side` *
-`reward`), so `choice_side` enters as a main effect to keep its own
-interactions visible while the products that re-encode it are left out. The
-stimulus model has no `reward` and holds `choice_side` as a control only, so
-these exclusions do not arise there.
+At feedback the contrast slope is split by outcome rather than tested as
+`contrast` plus `contrast:reward`. The two parametrizations span the same
+design, but the split reads directly as the question asked of a feedback
+response: how activity scales with contrast after a reward, and after an
+error. `contrast:side` reads the pooled centered contrast at both windows.
 
 #### Drop-one labels
 
-`config.RESPONSE_DROPPED_TERMS` holds one label table per event, and each
+`config.RESPONSE_DROPPED_TERMS` holds one label table per window, and each
 table maps a label to a pair of models: a reference
 formula and the terms removed from it to build the label's reduced model. The
 label's unique contribution is the R2 of its reference minus the R2 of its
@@ -740,15 +753,15 @@ reduced model, and the label is the unit of identity downstream: the
 `predictor` value in the OLS output table, the figure filename and the plot
 label. Nothing derives a label's reference or term list from its name, and the
 code loops over labels without knowing how many distinct references there are;
-each distinct formula is fitted once per recording x event.
+each distinct formula is fitted once per recording.
 
-- A **main-effect label** (`contrast`) names its event's main-effects model
-  (`config.STIMULUS_MAIN_EFFECTS_FORMULA` or
-  `config.FEEDBACK_MAIN_EFFECTS_FORMULA`: the regressors, the controls and no
-  interaction) and drops itself. Its delta-R2 is what that regressor adds to
+- A **main-effect label** (`contrast`) names its window's main-effects model
+  (`config.STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA` or
+  `config.FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA`: the regressors, the
+  controls and no interaction; at baseline the one model) and drops itself. Its delta-R2 is what that regressor adds to
   the others and the controls.
 - An **interaction label** is spelled exactly as the term (`contrast:side`),
-  names its event's full model and drops that one
+  names its window's full model and drops that one
   term, leaving both of its mains standing. Its delta-R2 is therefore the
   variance that no additive combination of the two predictors can explain.
 
@@ -758,8 +771,8 @@ reference, so they hold the main-effects model's R2 on a main-effect row and
 the full model's on an interaction row; `coef` and `coef_se` are the label's
 weight in its reference.
 
-The table is `results/responses/{window}/ols_models.parquet`, one row per
-recording x event x label, with the columns of `config.OLS_PERSESSION_COLUMNS`:
+The table is `results/response_encoding/{window}/ols_models.parquet`, one row
+per recording x label, with the columns of `config.OLS_PERSESSION_COLUMNS`:
 
 | Column | Holds |
 |---|---|
@@ -787,40 +800,37 @@ dict.
 
 Each entry is a settled choice and the source it rests on.
 
-- **An encoding model tests only task terms that have already happened by its
-  response window.** A window's calcium can encode a stimulus that has been
-  shown or a choice that has been made, but a term that comes later can only
-  correlate with the window through something that precedes both. The movement
-  inside the window is that kind of shared cause: it shapes the calcium signal
-  and predicts the choice and its timing. In-window wheel speed (`wheel_speed`,
-  the mean absolute wheel velocity over the window) is therefore held in every
-  model, reference and reduced alike, as a control. It is never dropped, never
-  swapped and never scored. It is fitted together with the task terms rather
-  than regressed out of the signal first, because regressing it out first
-  would credit to the movement all the variance it shares with the task terms,
-  and the drop-one values would then understate those terms by the overlap.
-  It is speed rather than signed velocity so that turns in opposite directions
-  do not cancel. The window it is measured over, and the response averaged
-  over, is `config.RESPONSE_MAGNITUDE_WINDOW`, 10 to 350 ms after the event.
-  At stimulus onset the rule removes `reward` and its interactions: the
-  outcome arrives after the window. `choice_side` is made inside the window on
-  fast trials, so it is not tested there either, but it stays in every
-  stimulus model as a second control. `wheel_speed` is unsigned, and without
-  `choice_side` activity tied to the direction of the turn could be credited
-  to `side`, which matches the turn direction on every correct trial.
-- **Reaction time is tested at stimulus onset, as an exception to the rule
-  above.** Reaction time is fixed when the first movement starts, which on
-  fast trials falls inside the window. `wheel_speed` controls how much the
-  wheel moved in the window, not when the movement started, and the calcium
-  average depends on both: GCaMP rises and decays over hundreds of
-  milliseconds, so the same mean speed reached by movement at 50 ms or at
-  300 ms leaves different window averages. Part of a `log_reaction_time`
-  effect can therefore be the movement's own activity, placed earlier or
-  later in the window. On trials slower than the window's 350 ms there is no
-  movement inside it, and there the term reads activity before the movement
-  that relates to when it will start: engagement or motor preparation. A
-  `log_reaction_time` effect, and its interactions, are read as activity
-  related to upcoming movement timing, not as stimulus encoding.
+- **A window tests every task variable defined by that point in the trial,
+  and nothing later.** The inter-trial interval is set before stimulus onset;
+  contrast and side once the stimulus is up; the outcome once feedback is
+  delivered. So the baseline tests `log_iti` alone, stimulus onset adds
+  `contrast`, `side` and `contrast:side`, and feedback adds the outcome.
+  Behavior (the wheel, the choice, the response time) and trial history are
+  never tested: they are things the activity may cause, or share a cause
+  with, rather than task variables it encodes. Accuracy is not a control
+  before feedback either: outcome-related variability before then is part of
+  the contrast response. The overlap of `log_iti` with the previous outcome
+  (an error adds a timeout) is accepted; `previous_outcome` is in no encoding
+  model.
+- **A variable is a control only where it may affect the activity and
+  correlates with a tested term.** Controls are main effects held in every
+  model, reference and reduced alike, never dropped, swapped, scored or put in
+  an interaction. They are fitted together with the task terms rather than
+  regressed out of the signal first, because regressing them out first would
+  credit them with all the variance they share with the task terms, and the
+  drop-one values would then understate those terms by the overlap.
+  `trial_number` absorbs residual photobleaching drift in every window. From
+  stimulus onset the movement is underway on fast trials and shapes the
+  calcium signal, so three controls keep it off the task terms: `mean_speed`,
+  how fast the wheel turned from first movement to the choice, unsigned so
+  turns in opposite directions do not cancel; `choice_side`, the direction of
+  the turn, without which activity tied to it would be credited to `side`,
+  which matches the turn on every correct trial; and `log_response_time`,
+  without which faster responses at high contrast would be credited to
+  `contrast`. `mean_speed` is measured over the movement rather than over the
+  response window, so it is one value per trial whichever window is fitted.
+  Response time, not reaction time, is the one timing, matching the DDM-HMM
+  fits.
 - **ΔR² is a unique contribution.** A label's drop-one ΔR² is the variance no
   other term in the model can explain, what Darlington (1968) called a
   regressor's "usefulness" (Grömping 2007, section 1). Variance two correlated
@@ -837,16 +847,12 @@ Each entry is a settled choice and the source it rests on.
   marginality principle.
   Nelder JA (1977). A reformulation of linear models. *Journal of the Royal
   Statistical Society, Series A* 140:48-77. doi:10.2307/2344517
-- **Every estimable two-way interaction stays in the full model.** An
-  interaction left out does not lose its variance; the interactions correlated
-  with it absorb it. Each interaction is therefore scored against its event's
-  full model, holding all of them, whether or not it carries a hypothesis. At
-  feedback the seven are the complete set among the five task regressors: the
-  three absent products repeat terms already present, because `choice_side`
-  equals `side` times `reward` on go trials. At stimulus onset the three are
-  the complete set among its three tested regressors; controls enter without
-  interactions. No source cited; this is omitted-variable bias as any
-  regression text states it.
+- **`contrast:side` is the one tested interaction**, in the stimulus and
+  feedback windows alike. At feedback the contrast-by-outcome product is
+  carried by the split slopes, and
+  `side:reward` would re-encode the choice (`choice_side` equals `side` times
+  `reward` on go trials), which is a control. Controls enter without
+  interactions.
 - **The p-value comes from the cross-session swap null, never from a
   formula.** The F and likelihood-ratio tests read a p-value off a reference
   distribution that assumes independent trials. Trials within a session are
@@ -905,7 +911,7 @@ Each entry is a settled choice and the source it rests on.
   supplies a likelihood ratio and its swapped values, and is otherwise only
   the unit the model is fitted on.
 
-  Both parts describe one number per target x event x term: the sessions'
+  Both parts describe one number per target x window x term: the sessions'
   values pooled across mice by random-effects meta-analysis, with a mouse in
   the place of a study. Each mouse's mean over its sessions is weighted by
   1 / (v + tau2), where v is the variance of that mean and tau2 the variance
@@ -962,7 +968,7 @@ Each entry is a settled choice and the source it rests on.
   label sat above zero whether it was encoded or not. Subtracting each
   session's mean swapped value puts zero where the test's null is.
 
-  The figure for one target x event x term is a violin over sessions, one dot
+  The figure for one target x window x term is a violin over sessions, one dot
   per mouse, a marker at the pooled value colored by the test, and the
   interval.
   DerSimonian R, Laird N (1986). Meta-analysis in clinical trials. *Controlled
@@ -976,15 +982,16 @@ Each entry is a settled choice and the source it rests on.
 - **Correction is light and reporting is complete**
   (`config.PERSESSION_FDR_GROUP_COLS`). The test's p-values
   are corrected by the Benjamini-Hochberg false discovery rate within each
-  target x event, the main effects as one family and the interactions as
-  another (three and three at stimulus onset, five and seven at feedback). A family is what one figure shows and what one
-  conclusion rests on: which main effects, or which interactions, matter for
-  one system at one event. Targets are
+  target x window, the main effects as one family and the interactions as
+  another (one main at baseline; three and one at stimulus onset; five and
+  one at feedback). A family is what one figure shows and what one conclusion
+  rests on: which main effects, or which interactions, matter for one system
+  in one window. A family of one test is uncorrected. Targets are
   not corrected against each other because they are different mice answering
-  different questions, as separate experiments are. Events are not corrected
-  against each other either. Across the twenty families a few false positives
-  are therefore expected among the 90 tests, and nothing here controls their
-  number. What makes that acceptable is that every test is reported, passed or
+  different questions, as separate experiments are. Windows are not corrected
+  against each other either. Across the 25 families of the five analysed
+  targets a few false positives are therefore expected among the 55 tests,
+  and nothing here controls their number. What makes that acceptable is that every test is reported, passed or
   not, with its exact p-value, its corrected value and its effect size, so a
   small effect at p = 0.03 is visible as such. The family was fixed before any
   result was seen. The smallest reportable p-value is 1 / (resamples + 1).
@@ -998,8 +1005,8 @@ Each entry is a settled choice and the source it rests on.
   model holding that regressor alone; for an interaction, the R² gained by
   adding that one interaction to the main-effects-only model. A term that
   explains variance there but not in its drop is shared, not absent. Run it
-  for a term whose absence is itself a claim, `side` and `choice_side` first,
-  since they overlap most. The value is not a strict upper bound, and it
+  for a term whose absence is itself a claim, `side` first, since it
+  overlaps the `choice_side` control most. The value is not a strict upper bound, and it
   credits the term with whatever its correlates explain, which is why it is
   not the reported measure. Grömping (2007, section 3.1) gives the algebra: a
   regressor alone in the model captures its unique variance and the whole of
@@ -1009,9 +1016,9 @@ Each entry is a settled choice and the source it rests on.
 
 Each recording stores its likelihood ratio beside its own cross-session swap
 null of it, and is not tested on its own. Significance is computed at one
-grain, the target: one row per `(target_NM, event, predictor)`
-(`data.assemble_pvalue_table`, through `scripts/responses.py →
-target_pvalue_table`). The cell's observed value is
+grain, the target: one row per `(target_NM, window, event, predictor)`
+(`data.assemble_pvalue_table`, through `scripts/response_encoding.py →
+target_pvalue_table`; the event rides along for the figure layout). The cell's observed value is
 `analysis.random_effects_pooled_value` over its recordings' likelihood ratios,
 grouped by mouse. One resample (`analysis.bootstrap_pooled_pvalue`) draws
 mice with replacement, then each drawn mouse's recordings with replacement,
@@ -1034,14 +1041,14 @@ over the same number of resamples, from the same seeded generator. A cell with
 one mouse resamples its recordings alone.
 
 `q_value` is corrected within `config.PERSESSION_FDR_GROUP_COLS`: target x
-event x `term_class`, `'main'` for a `config.PERSESSION_REGRESSORS` label and
+window x `term_class`, `'main'` for a `config.PERSESSION_REGRESSORS` label and
 `'interaction'` otherwise. The table, `data.RESPONSE_OLS_PVAL_COLUMNS`, is
-written to `results/responses/{window}/ols_models_target.csv`:
+written to `results/response_encoding/{window}/ols_models_target.csv`:
 
 | Column | Meaning |
 |---|---|
-| `target_NM`, `event`, `predictor` | the cell |
-| `term_class` | `main` or `interaction`, the correction family within target x event |
+| `target_NM`, `window`, `event`, `predictor` | the cell |
+| `term_class` | `main` or `interaction`, the correction family within target x window |
 | `likelihood_ratio` | pooled observed likelihood ratio |
 | `p_value` | swap-test p, floored at 1 / (resamples + 1) |
 | `q_value` | Benjamini-Hochberg q within the family |
@@ -1049,10 +1056,11 @@ written to `results/responses/{window}/ols_models_target.csv`:
 | `delta_r2_above_null_low`, `delta_r2_above_null_high` | 2.5th and 97.5th percentiles of its hierarchical bootstrap; not a test, not corrected |
 | `n_mice`, `n_recordings` | units pooled |
 
-The table feeds the drop-one figures in `figures/responses/{window}/models/`,
-two per target: `{target_NM}_main.svg` with the event's main effects along x
-and `{target_NM}_interaction.svg` with its interactions, one column per
-event. Each label is a violin over the target's recordings, one dot per mouse
+The table feeds the drop-one figures in
+`figures/response_encoding/{window}/models/`, up to two per target:
+`{target_NM}_main.svg` with the window's main effects along x and
+`{target_NM}_interaction.svg` with its interaction, which the baseline window,
+testing none, does not draw. Each label is a violin over the target's recordings, one dot per mouse
 at that mouse's mean in the violin's color, and a diamond at the table's pooled
 `delta_r2_above_null` on a line spanning its `_low` to `_high` bounds. The
 diamond and line take the target's color where `q_value` is below
@@ -1060,95 +1068,93 @@ diamond and line take the target's color where `q_value` is below
 unadjusted ΔR² less the recording's mean swapped ΔR², so zero is what an
 unrelated task sequence explains. The y-range is set per
 figure from that target's recordings of that term class. Beside them,
-`response_ols_models_total_r2.svg` draws the adjusted R² of the event's full
+`response_ols_models_total_r2.svg` draws the adjusted R² of the window's full
 model as one violin per target.
 
-#### Biological interpretation of the interaction terms
+#### Biological interpretation of the contrast terms
 
 | Term | Stimulus window | Feedback window |
 |---|---|---|
-| `contrast:reward` | Not tested. | Reward prediction error: a signed error predicts no such term, an unsigned error predicts one. |
-| `contrast:side` | Lateralized visual drive. | |
-| `contrast:choice_side` | Not tested. | Credit is assigned in proportion to the evidence behind the action: strongly-supported choices get updated more than guesses. |
-| `contrast:log_reaction_time` | Confidence in the action being taken. | Confidence scaling the update: an error after a confident choice is informative, an error after a guess is not. |
-| `side:log_reaction_time` | Spatial attention: gain applied to one hemifield, so stimuli there are detected sooner. | |
-| `reward:log_reaction_time` | Not tested. | Payoff of deliberation; speed-accuracy tradeoff; a signal that could drive post-error slowing. |
-| `choice_side:log_reaction_time` | Not tested. | |
+| `contrast:side` | Lateralized visual drive. | Lateralized visual drive. |
+| `contrast_correct`, `contrast_error` | Not tested. | Reward prediction error: a signed error predicts two equal slopes, an unsigned error two opposite ones. |
 
-Why signed and unsigned coding separate here: expected value rises with
+Why signed and unsigned errors separate here: expected value rises with
 contrast, so with p = p(correct | contrast), a signed prediction error is
 1 - p on correct trials and -p on error trials. Both arms fall with contrast at
-the same rate, which is a contrast main effect, and their difference is 1 at
-every contrast, so a pure signed error carries no `contrast:reward` term. An
-unsigned error, |RPE|, gives 1 - p on correct and p on error, whose arms
-diverge with contrast, which is exactly this interaction.
+the same rate, so `contrast_correct` and `contrast_error` are equal and
+negative, and `reward` is 1 at every contrast. An unsigned error, |RPE|, gives
+1 - p on correct and p on error: `contrast_correct` negative and
+`contrast_error` positive.
 
-Read this term beside `masking_diagnostics.parquet`: masking removes more of
+Read these terms beside `masking_diagnostics.parquet`: masking removes more of
 the window on fast trials and fast trials are more common at high contrast, so
 any contrast-dependent term is partly a statement about which trials still had
 a window to average.
 
-### The causal models (`scripts/baseline.py`)
+### The behavior models (`scripts/response_behavior.py`)
 
-The response models run photometry ~ task. The causal models run the other
-direction, behavior ~ photometry: does a recording's activity on a trial
-predict that trial's behavior? They reuse the response models' machinery
-unchanged where they can: the drop-one tables, the per-recording fit
+The encoding models run photometry ~ task. The behavior models run the other
+direction, behavior ~ photometry: does a recording's activity before the
+first movement predict that trial's behavior? They reuse the encoding models'
+machinery unchanged where they can: the drop-one tables, the per-recording fit
 (`PhotometrySession.fit_region_responses`), the swap null, and the per-target
 pooling, interval and correction of "Significance grains".
 
 ```bash
-python scripts/baseline.py choice --reprocess  # fit, save, plot
-python scripts/baseline.py choice              # re-plot from saved fits
+python -m scripts.response_behavior choice --reprocess  # fit, save, plot
+python -m scripts.response_behavior choice              # re-plot from saved fits
 ```
 
 Each run fits one outcome, a `config.CAUSAL_OUTCOMES` key, so the four can
 run as separate processes. The group is built and filtered as in
-`scripts/responses.py`: biased and ephys sessions, deduplicated.
+`scripts/response_encoding.py`: biased and ephys sessions, deduplicated.
 
 | Outcome | Per trial | Model |
 |---|---|---|
-| `log_reaction_time` | log of first movement - stimulus onset | OLS (`analysis.SubstitutableOLS`) |
-| `log_response_time` | log of choice - stimulus onset | OLS |
+| `log_response_time` | log of choice (`response_times`) - stimulus onset | OLS (`analysis.SubstitutableOLS`) |
 | `accuracy` | `feedbackType == 1` | Firth-penalized logistic (`analysis.SubstitutableLogit`) |
 | `choice` | chosen side contralateral to the fiber | Firth-penalized logistic |
+| `mean_speed` | mean absolute wheel velocity from first movement to the choice, the stored `wheel/velocity/mean_speed`, raw | OLS |
 
-Two activity predictors are measured per recording off the stored
-stimulus-onset cut, neither baseline-corrected: `baseline`, the mean over
-`RESPONSES['baseline']['window']` (-350 to -100 ms), z-scored within the
-recording; and `stimulus_slope`, the least-squares slope over
-`config.CAUSAL_STIMULUS_WINDOW` (10 to 200 ms, `analysis.compute_response_slope`).
+Three activity predictors are measured per recording off the stored
+stimulus-onset cut, none baseline-corrected (`measure_activity`):
 
-Every model holds three controls: contrast as a categorical (unsigned for the
-timing and accuracy outcomes, hemisphere-relative signed for choice, with -0
-and +0 one level), the block side relative to the fiber (contra-likely,
-unbiased, ipsi-likely) and the z-scored quiescence period. Trials are go
-trials with positive reaction and response times; there is no minimum
-reaction time. Each recording x outcome x model needs
-`config.MIN_TRIALS_PERSESSION` trials and is capped at
-`config.MAX_TRIALS_PERSESSION`. `config.CAUSAL_DROPPED_TERMS` holds the two
-models per contrast family, each shaped as a `RESPONSE_DROPPED_TERMS` entry:
+| Predictor | Measure |
+|---|---|
+| `baseline` | mean over `RESPONSES['baseline']['window']` (-350 to -100 ms), z-scored within the recording |
+| `adaptive_slope` | least-squares slope (`analysis.compute_response_slope`) over `config.ADAPTIVE_SLOPE_WINDOW` (50 to 150 ms) with samples from the first movement on masked; NaN where fewer than two samples remain, which at 30 Hz is a first movement before 100 ms |
+| `fixed_slope` | slope over `config.EARLY_WINDOW` (50 to 200 ms), unmasked, on trials with no first movement inside it |
 
-| Model | Trials | Label | Reference | Reduced |
+Every model holds four controls: contrast as a categorical (unsigned for the
+timing, accuracy and speed outcomes, hemisphere-relative signed for choice,
+with -0 and +0 one level), `trial_number`, `log_iti` and `previous_outcome`
+(the trial before's `feedbackType`, ±0.5), coded as in the encoding models.
+Block side, quiescence and any behavior, `mean_speed` included, are not
+controls. `config.CAUSAL_DROPPED_TERMS` holds the three models per contrast
+family, each shaped as a `RESPONSE_DROPPED_TERMS` entry and testing one
+activity term:
+
+| Model | Trials (`CAUSAL_TRIAL_CRITERIA`) | Label | Reference | Reduced |
 |---|---|---|---|---|
-| `baseline` | all selected | `baseline` | controls + baseline | controls |
-| `baseline` | all selected | `baseline:contrast` | controls + baseline + baseline x contrast | controls + baseline |
-| `joint` | `reaction_time` > 0.2 s | `baseline` | controls + baseline + stimulus_slope | controls + stimulus_slope |
-| `joint` | `reaction_time` > 0.2 s | `stimulus_slope` | controls + baseline + stimulus_slope | controls + baseline |
+| `baseline` | `reaction_time` > 0 | `baseline` | controls + baseline | controls |
+| `adaptive` | `reaction_time` > 0.05 s | `adaptive_slope` | controls + baseline + adaptive_slope | controls + baseline |
+| `fixed` | `reaction_time` > 0.2 s | `fixed_slope` | controls + baseline + fixed_slope | controls + baseline |
 
-The swap replaces only the activity columns, so `baseline:contrast` is nulled
-by a donor's baseline against the focal contrast with the focal `baseline`
-main effect kept, as the response models null an interaction. Donors are other
-mice recording the same target (`donor_scope='same_target'`), one frame per
-recording.
+Trials are go trials with a positive response time and every control, the
+model's activity predictors and the outcome present. Each recording x outcome
+x model needs `config.MIN_TRIALS_PERSESSION` trials and is capped at
+`config.MAX_TRIALS_PERSESSION`. The swap replaces only the activity columns,
+so a slope is nulled by a donor's slope against the focal controls and
+baseline. Donors are other mice recording the same target
+(`donor_scope='same_target'`), one frame per recording and model.
 
-Outputs go to `results/baseline/` and `figures/baseline/`, each outcome's
-figures in their own folder, as each response window's are:
+Outputs go to `results/response_behavior/` and `figures/response_behavior/`,
+each outcome's figures in their own folder, as each encoding window's are:
 
 | File | Holds |
 |---|---|
 | `causal_models_{outcome}.parquet` | one row per recording x model x label; the columns of `config.OLS_PERSESSION_COLUMNS` with `outcome` and `model` in place of `event` |
-| `causal_target_{outcome}.csv` | one row per target x model x label, pooled from that outcome's fits alone; the statistics of `ols_models_target.csv`, keyed by those four columns |
+| `causal_target_{outcome}.csv` | one row per target x model x label, pooled from that outcome's fits alone; the statistics of `ols_models_target.csv`, keyed by `target_NM`, `outcome`, `model`, `predictor` |
 | `{outcome}/{target_NM}_{model}.svg` | the drop-one figure of one model, its labels along x |
 | `{outcome}/{target_NM}_tercile_{mode}.svg` | the outcome per contra/ipsi contrast in the bottom and top thirds of each recording's baseline, laid out and aggregated as the response contrast curves (`config.AGGREGATION_MODES`) |
 For the logistic outcomes the `delta_r2`, `null_delta_r2` and
@@ -1157,24 +1163,30 @@ the figure read them unchanged. The swap null matters more here: Firth's
 penalty adds to every larger model's fit, so raw deviance explained sits well
 above zero for an unrelated predictor.
 
-#### Statistical design decisions (causal models)
+#### Statistical design decisions (behavior models)
 
 - **The claim is co-variation within a session beyond what is common across
   sessions.** A significant label says that on the trials of one session,
   activity and behavior vary together more than activity from another mouse's
-  session would with the same behavior. Slower state, drifting over a session
-  or across days, is left to later analyses that extract it; nothing here
-  detrends the signal or adds a slow covariate.
-- **Two models per outcome.** `stimulus_slope` is read over the first 200 ms,
-  so it needs trials with no movement in that window, 77% of go trials. The
-  baseline test runs on every selected trial in its own model, so it does not
-  lose the fast trials the slope cannot use. The `joint` model then asks
-  whether each predictor carries information the other does not.
-- **The stimulus predictor ends at 0.2 s and is a slope.** A predictor must
-  precede the behavior it predicts, and the window ends where the joint
-  model's trials begin to move. A slope is less coupled to the baseline than
-  the baseline-subtracted mean: median correlation with baseline -0.03 to
-  -0.13 by target, against -0.06 to -0.29.
+  session would with the same behavior. `trial_number` absorbs a linear
+  drift (residual photobleaching) within the session; slower state, drifting
+  across days or nonlinearly within a session, is left to later analyses that
+  extract it.
+- **Three models per outcome, each testing one activity term.** The baseline
+  test runs on every selected trial in its own model, so it does not lose the
+  fast trials the slopes cannot use. Each slope model holds the baseline and
+  asks whether the early stimulus response adds to it. Each model keeps only
+  the trials its predictors are defined on.
+- **Stimulus activity predicts behavior only from samples before the first
+  movement.** A predictor must precede the behavior it predicts. The two
+  slopes trade trials against samples: `fixed_slope` reads the whole early
+  window on the trials that do not move inside it (77% of go trials did not
+  move before 200 ms), and `adaptive_slope` keeps the faster trials by cutting
+  its shorter window at the first movement, so those trials carry fewer
+  samples (at 30 Hz the window holds three). A slope is less coupled to the
+  baseline than the baseline-subtracted mean: median correlation with
+  baseline -0.03 to -0.13 by target, against -0.06 to -0.29, measured over the
+  earlier 10 to 200 ms window.
 - **Accuracy and choice are fitted by Firth-penalized logistic regression with
   contrast categorical.** At high contrast a recording often has a level where
   every trial is correct; ordinary maximum likelihood then sends that level's
@@ -1198,20 +1210,22 @@ above zero for an unrelated predictor.
   the outcome.
 - **Donors record the same target.** The slow structure of activity differs
   between populations, so chance for a VTA-DA recording is set by other
-  VTA-DA recordings. Donors are still other mice only, as in the response
+  VTA-DA recordings. Donors are still other mice only, as in the encoding
   models.
-- **Block prior and quiescence period are controls; trial history and the
-  actual pre-stimulus wait are not.** The task sets the block and the
-  required quiescence, and both can move baseline and behavior together. The
-  previous outcome and choice, and the movement during the wait before
-  stimulus onset, are behavior; controlling them here would remove part of
-  what activity might explain. They are deferred to a trial-history analysis
-  and a baseline-versus-movement follow-up.
-- **The correction family is target x outcome.** The four labels of one
-  target and outcome are what one figure shows and one conclusion rests on,
-  so Benjamini-Hochberg runs over them. Targets and outcomes are not
-  corrected against each other, for the reasons given for the response
-  models.
+- **Controls are what the task sets before the activity is measured.** The
+  contrast, the trial's position in the session, the preceding inter-trial
+  interval and the preceding outcome can each move activity and behavior
+  together. Behavior on the trial itself, `mean_speed` included, sits
+  downstream of the activity and is never a control: controlling it would
+  remove part of what activity might explain. Block side and the quiescence
+  period enter no model; the baseline may carry the block expectation, and
+  that is part of what is tested.
+- **The correction family is target x outcome x model**
+  (`CAUSAL_FDR_GROUP_COLS`). One model's labels are what one figure shows and
+  one conclusion rests on. Each model now tests a single label, so a family
+  holds one test and `q_value` equals `p_value`. Targets, outcomes and models
+  are not corrected against each other, for the reasons given for the
+  encoding models.
 
 ### The DDM-HMM state CCA (`scripts/ddm_hmm_cca.py`)
 
@@ -1228,7 +1242,7 @@ python -m scripts.ddm_hmm_cca --plot-only  # redraw from the saved tables
 Sessions are chosen as for the neural pass of `scripts/ddm_hmm_overview.py`:
 biased and ephys, default QC blockers, target-NM and photometry-QC filters,
 deduplicated. A session without a stored `hmm/ddm-k3` fit drops out. Trials of
-the no-response state are dropped and `scripts/responses.py →
+the no-response state are dropped and `scripts/response_encoding.py →
 MODEL_TRIAL_CRITERIA` applied.
 
 The fit unit is a (fiber, state). A fiber is one mouse's recording of one
@@ -1450,10 +1464,12 @@ movement channel.
 │       │   ├── times          float64 (Wf,)  0 → longest trial's feedback
 │       │   ├── trials         int64   (T,)
 │       │   └── stimOn_times   float64 (T, Wf)  NaN past each trial's feedback
-│       └── peak_velocity/
-│           └── values   float64 (T,)   max abs velocity per trial, reduced
-│                                       from the responses matrix; NaN where
-│                                       the trial has no wheel samples
+│       └── mean_speed/
+│           └── values   float64 (T,)   mean abs velocity per trial, first
+│                                       movement → choice, reduced from the
+│                                       responses matrix; NaN where the trial
+│                                       has no first movement or no wheel
+│                                       samples after it
 │
 ├── hmm/                             DDM-HMM fits imported from collaborator CSVs;
 │   └── ddm-k{K}/                    one group per fitted K (DDM states, the
