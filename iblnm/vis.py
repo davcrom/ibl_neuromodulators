@@ -2754,6 +2754,15 @@ def _format_pvalue(p_value: float, name: str = 'p') -> str:
     return f'{name}<0.001' if p_value < 0.001 else f'{name}={p_value:.2g}'
 
 
+def add_pvalue_headroom(ax):
+    """Raise the top of ``ax``'s y-axis by ``_PVALUE_HEADROOM`` of its range,
+    so the p-value :func:`draw_violin_panel` prints over the tallest violin
+    stays inside the axes. Call once per shared y-axis, after its limits are
+    final."""
+    low, high = ax.get_ylim()
+    ax.set_ylim(low, high + _PVALUE_HEADROOM * (high - low))
+
+
 def draw_violin_panel(ax, df_cell, value_col, group_order, group_col='target_NM',
                       pvalues=None, column_col='event',
                       alpha=PERSESSION_SIGNIFICANCE_ALPHA):
@@ -2918,10 +2927,8 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
         axes[-1, c].set_xticklabels(group_order, rotation=30, ha='right',
                                     fontsize=TICKFONTSIZE)
     if pvalues is not None:
-        # Headroom for the p-value over the tallest violin; the y-axis is
-        # shared, so one panel sets it for all.
-        low, high = axes[0, 0].get_ylim()
-        axes[0, 0].set_ylim(low, high + _PVALUE_HEADROOM * (high - low))
+        # The y-axis is shared, so one panel sets it for all.
+        add_pvalue_headroom(axes[0, 0])
     fig.supylabel(supylabel)
     if title:
         fig.suptitle(title, fontsize=LABELFONTSIZE)
