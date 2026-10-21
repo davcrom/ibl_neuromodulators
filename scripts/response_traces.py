@@ -22,13 +22,13 @@ from matplotlib import pyplot as plt
 from matplotlib.lines import Line2D
 
 from iblnm.config import (
-    FIGURE_DPI, LABELFONTSIZE, LINE2GENOTYPE, PROJECT_ROOT, RESPONSES, RESPONSES_DIR,
+    AXES_SIZES, FIGURE_DPI, LABELFONTSIZE, LINE2GENOTYPE, PROJECT_ROOT, RESPONSES, RESPONSES_DIR,
     SESSIONS_FPATH, SESSIONS_H5_DIR, TARGETNM2POSITION, TARGETNM_COLORS,
     TICKFONTSIZE, TRACE_INSET_TARGETNMS,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import draw_trace_panel
+from iblnm.vis import draw_trace_panel, set_plotsize
 from scripts.responses import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
 )
@@ -42,7 +42,9 @@ NM_ICONS = {'DA': 'dopamine.png', '5HT': 'serotonin.png',
 TARGET_ICONS = {'VTA-DA': 'VTA-DA.png', 'SNc-DA': 'SNc-DA.png',
                 'DR-5HT': 'DR-5HT.png', 'LC-NE': 'LC-NE.png',
                 'NBM-ACh': 'BF-ACh.png'}
-ICON_GAP = 0.15  # between the two schematics, in schematic heights
+ICON_GAP = 0.4  # between the two schematics, in schematic heights; room for
+# their captions side by side
+SCHEMATICS_WIDTH = 2.8  # the schematics column, in trace-panel widths
 
 # Trace columns, left to right: the config.RESPONSES window each is cut from
 # and the outcome of the trials it averages. Stimulus onset shows rewarded
@@ -166,9 +168,11 @@ def plot_grid(traces: dict[str, pd.DataFrame],
     targets = sorted(recordings['target_NM'].unique(), key=TARGETNM2POSITION.get)
     fig, axes = plt.subplots(
         len(targets), 1 + len(COLUMNS), squeeze=False,
-        figsize=(16, 3.6 * len(targets)),
-        gridspec_kw={'width_ratios': [2.2] + [1] * len(COLUMNS),
+        gridspec_kw={'width_ratios': [SCHEMATICS_WIDTH] + [1] * len(COLUMNS),
                      'hspace': 0.6, 'wspace': 0.3})
+    # The figure is sized around the trace panels; the schematics column
+    # keeps its width ratio to them.
+    set_plotsize(*AXES_SIZES['medium'], ax=axes[0, 1])
     for row, target_nm in zip(axes, targets):
         draw_schematics(row[0], target_nm, cohort_labels(
             recordings[recordings['target_NM'] == target_nm]))
