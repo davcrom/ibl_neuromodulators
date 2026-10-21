@@ -58,6 +58,18 @@ class TestSetPlotsize:
             np.testing.assert_allclose(_axes_size_cm(ax), (4, 2))
         plt.close(fig)
 
+    def test_unequal_ratios_size_the_named_axes(self):
+        """With width and height ratios, the axes passed is ``w × h`` cm and
+        the others keep their ratios to it."""
+        from iblnm.vis import set_plotsize
+        fig, axes = plt.subplots(2, 3, gridspec_kw={
+            'width_ratios': [2, 1, 1], 'height_ratios': [1, 3],
+            'wspace': 0.4, 'hspace': 0.6})
+        set_plotsize(w=4, h=3, ax=axes[0, 1])
+        np.testing.assert_allclose(_axes_size_cm(axes[0, 1]), (4, 3))
+        np.testing.assert_allclose(_axes_size_cm(axes[1, 0]), (8, 9))
+        plt.close(fig)
+
 
 class TestPlotMaskingDiagnostics:
     """The masking diagnostics figure: a pure drawer over the cell frame

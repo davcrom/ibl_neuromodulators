@@ -39,8 +39,9 @@ def set_plotsize(w, h=None, ax=None):
     """
     Set the size of a matplotlib axes object in cm.
 
-    Resizes the figure, not the axes, so every axes in the grid ``ax`` belongs
-    to comes out ``w × h``.
+    Resizes the figure, not the axes, so ``ax`` comes out ``w × h`` and every
+    other axes in its grid keeps its width and height ratio to it: with no
+    ratios set, all of them are ``w × h``.
 
     Parameters
     ----------
@@ -66,12 +67,21 @@ def set_plotsize(w, h=None, ax=None):
     h /= 2.54
     if not ax: # get current axes
         ax = plt.gca()
-    gridspec = ax.get_subplotspec().get_gridspec()
+    spec = ax.get_subplotspec()
+    gridspec = spec.get_gridspec()
     nrows, ncols = gridspec.get_geometry()
     pars = gridspec.get_subplot_params(ax.figure)
+    # A cell's share of the grid is its ratio over the ratios' sum, as
+    # GridSpec.get_grid_positions lays it out; equal ratios give 1 / n.
+    widths = gridspec.get_width_ratios()
+    heights = gridspec.get_height_ratios()
+    col_share = widths[spec.colspan.start] * ncols / sum(widths)
+    row_share = heights[spec.rowspan.start] * nrows / sum(heights)
     # set fig dimensions to produce desired ax dimensions
-    figw = w * (ncols + (ncols - 1) * pars.wspace) / (pars.right - pars.left)
-    figh = h * (nrows + (nrows - 1) * pars.hspace) / (pars.top - pars.bottom)
+    figw = (w * (ncols + (ncols - 1) * pars.wspace)
+            / (col_share * (pars.right - pars.left)))
+    figh = (h * (nrows + (nrows - 1) * pars.hspace)
+            / (row_share * (pars.top - pars.bottom)))
     ax.figure.set_size_inches(figw, figh)
 
 
