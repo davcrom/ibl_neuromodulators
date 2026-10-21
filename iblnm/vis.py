@@ -2831,6 +2831,68 @@ def draw_violin_panel(ax, df_cell, value_col, group_order, group_col='target_NM'
     ax.axhline(0, ls='--', color='gray', lw=0.5)
 
 
+_GRID_SLOT_WIDTH = 0.8  # inches per drop-one label in plot_contribution_grid
+_GRID_ROW_HEIGHT = 2.0  # inches per target-NM row
+
+
+def plot_contribution_grid(columns, column_col, ylabel, violins=True):
+    """Every target-NM's drop-one results in one figure.
+
+    One row per target-NM present, in ``TARGETNM2POSITION`` order; one column
+    per ``columns`` entry, its labels along x, each panel drawn by
+    :func:`draw_violin_panel`. Columns are as wide as their label count, so
+    every label's slot is the same width. Each panel takes its own y-scale:
+    the columns are separate models, tested in separate families, and one
+    column's largest term would flatten the others'.
+
+    Parameters
+    ----------
+    columns : dict[str, tuple[pd.DataFrame, pd.DataFrame, list[str]]]
+        Column title -> ``(fits, table, labels)``: the per-recording drop-one
+        frame, its per-target table (``data.assemble_pvalue_table``) and the
+        labels drawn, in plot order. Left to right in dict order.
+    column_col : str
+        The frames' column naming the panel's cell, matched between a fit row
+        and its table row (``'event'`` for the encoding windows,
+        ``'outcome'`` for the behavior models).
+    ylabel : str
+        Shared y-axis label.
+    violins : bool
+        Draw the per-recording violins; without them each panel is the pooled
+        estimates over the mouse means they pool.
+
+    Returns
+    -------
+    plt.Figure
+    """
+    targets = sorted({target for fits, _, _ in columns.values()
+                      for target in fits['target_NM']},
+                     key=TARGETNM2POSITION.get)
+    widths = [len(labels) for _, _, labels in columns.values()]
+    fig, axes = plt.subplots(
+        len(targets), len(columns), squeeze=False,
+        gridspec_kw={'width_ratios': widths},
+        figsize=(_GRID_SLOT_WIDTH * sum(widths),
+                 _GRID_ROW_HEIGHT * len(targets)),
+        layout='constrained')
+    for row, target_nm in zip(axes, targets):
+        for ax, (fits, table, labels) in zip(row, columns.values()):
+            draw_violin_panel(ax, fits[fits['target_NM'] == target_nm],
+                              'delta_r2_above_null', labels,
+                              group_col='predictor', pvalues=table,
+                              column_col=column_col, violins=violins)
+            add_pvalue_headroom(ax)
+            ax.set_xlim(-0.5, len(labels) - 0.5)
+            ax.set_xticks(range(len(labels)), labels, rotation=30, ha='right',
+                          fontsize=TICKFONTSIZE)
+        row[0].set_ylabel(target_nm, color=TARGETNM_COLORS[target_nm],
+                          fontweight='bold')
+    for ax, title in zip(axes[0], columns):
+        ax.set_title(title, fontsize=LABELFONTSIZE, fontweight='bold')
+    fig.supylabel(ylabel)
+    return fig
+
+
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                             group_col='target_NM', group_order=None,
                             select=None, pvalues=None, column_col='event',
