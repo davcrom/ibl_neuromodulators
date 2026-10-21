@@ -1072,7 +1072,7 @@ FIGURE_DPI = 150
 TICKFONTSIZE = 12
 LABELFONTSIZE = 14
 # Panel sizes (width, height) in cm, applied per axes by vis.set_plotsize
-AXES_SIZES = {'small': (4, 2), 'medium': (6, 3)}
+AXES_SIZES = {'small': (2, 2), 'medium': (4, 4)}
 plt.rcParams.update({
     'font.size': TICKFONTSIZE,
     'axes.labelsize': LABELFONTSIZE,
