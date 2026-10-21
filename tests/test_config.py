@@ -143,10 +143,10 @@ def _format(family):
 
 def _dropped_terms(**overrides):
     """The shipped feedback drop-one table with labels replaced or added."""
-    return {**config.RESPONSE_DROPPED_TERMS['feedback_times'], **overrides}
+    return {**config.RESPONSE_DROPPED_TERMS['feedback'], **overrides}
 
 
-# Input trials column -> the column the model reads it under. reaction_time
+# Input trials column -> the column the model reads it under. response_time
 # enters log-transformed (heavy right skew), mean_speed raw, feedbackType
 # under the name the formulas use.
 _EXPECTED_PREDICTOR_COLUMNS = {
@@ -154,9 +154,7 @@ _EXPECTED_PREDICTOR_COLUMNS = {
     'side': 'side',
     'feedbackType': 'reward',
     'choice_side': 'choice_side',
-    'reaction_time': 'log_reaction_time',
     'mean_speed': 'mean_speed',
-    'wheel_speed': 'wheel_speed',
     'quiescencePeriod': 'quiescence',
     'response_time': 'log_response_time',
     'iti': 'log_iti',
@@ -179,142 +177,144 @@ def test_predictor_transforms_output_columns():
             in config.PREDICTOR_TRANSFORMS.items()} == _EXPECTED_PREDICTOR_COLUMNS
 
 
-def test_predictor_transforms_every_regressor_is_produced():
-    """Every main effect the persession models fit has a transform behind it."""
-    produced = {out for _, out in config.PREDICTOR_TRANSFORMS.values()}
+def test_predictor_coding_produces_every_model_column():
+    """Every column a shipped encoding formula reads comes out of
+    `code_predictors` on a trials frame carrying the transforms' inputs."""
+    from iblnm.data import PhotometrySession
+    trials = pd.DataFrame({
+        'contrast': [6.25, 25.], 'side': ['contra', 'ipsi'],
+        'feedbackType': [1, -1], 'choice_side': ['ipsi', 'contra'],
+        'mean_speed': [1., 2.], 'quiescencePeriod': [0.3, 0.5],
+        'response_time': [0.3, 0.6], 'iti': [1., 2.], 'trial': [0, 1],
+        'previous_outcome': [1., -1.]})
+    produced = set(PhotometrySession.code_predictors(trials).columns)
+    for table in config.RESPONSE_DROPPED_TERMS.values():
+        for reference, _ in table.values():
+            assert set(config.formula_terms(reference)) - {'contrast:side'} \
+                <= produced
     assert set(config.PERSESSION_REGRESSORS) <= produced
 
 
-def _termsets(formula):
-    """Right-hand-side terms of a formula as a list of variable frozensets."""
-    rhs = formula.split('~')[1]
-    return [frozenset(t.strip().split(':')) for t in rhs.split('+')]
+# The controls each window's models hold in every reference and every reduced
+# model: main effects that are never a label.
+_CONTROLS = {
+    'baseline': ['trial_number'],
+    'stimulus': ['mean_speed', 'choice_side', 'log_response_time',
+                 'trial_number'],
+    'feedback': ['mean_speed', 'choice_side', 'log_response_time',
+                 'trial_number'],
+}
 
 
-# The feedback response model, pinned as literal data: the five mains, the
-# wheel-speed control, and every two-way except side:reward, choice_side:side
-# and choice_side:reward.
-_EXPECTED_FEEDBACK_MODEL = (
-    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + wheel_speed + contrast:side + contrast:reward + contrast:choice_side'
-    ' + contrast:log_reaction_time + side:log_reaction_time'
-    ' + reward:log_reaction_time + choice_side:log_reaction_time')
-
-# The stimulus-onset model: no reward, which is decided after the window, and
-# choice_side as a control beside wheel_speed, with no interaction.
-_EXPECTED_STIMULUS_MODEL = (
-    '{response} ~ contrast + side + choice_side + log_reaction_time'
-    ' + wheel_speed + contrast:side + contrast:log_reaction_time'
-    ' + side:log_reaction_time')
-
-
-def test_feedback_model_formula():
-    assert config.FEEDBACK_MODEL_FORMULA == _EXPECTED_FEEDBACK_MODEL
+def test_encoding_formulas():
+    """The window formulas, pinned as literal data: what is defined by then,
+    the controls, and `contrast:side` in the full models only."""
+    controls = ' + mean_speed + choice_side + log_response_time + trial_number'
+    assert config.BASELINE_ENCODING_FORMULA == (
+        '{response} ~ log_iti + trial_number')
+    assert config.STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA == (
+        '{response} ~ log_iti + contrast + side' + controls)
+    assert config.STIMULUS_ENCODING_FORMULA == (
+        '{response} ~ log_iti + contrast + side' + controls
+        + ' + contrast:side')
+    assert config.FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA == (
+        '{response} ~ log_iti + contrast_correct + contrast_error + side'
+        ' + reward' + controls)
+    assert config.FEEDBACK_ENCODING_FORMULA == (
+        '{response} ~ log_iti + contrast_correct + contrast_error + side'
+        ' + reward' + controls + ' + contrast:side')
 
 
-def test_stimulus_model_formula():
-    assert config.STIMULUS_MODEL_FORMULA == _EXPECTED_STIMULUS_MODEL
+def test_one_label_table_per_response_window():
+    assert set(config.RESPONSE_DROPPED_TERMS) == set(config.RESPONSES)
 
 
-def test_one_label_table_per_response_event():
-    assert list(config.RESPONSE_DROPPED_TERMS) == config.RESPONSE_EVENTS
+@pytest.mark.parametrize('window, labels', [
+    ('baseline', ['log_iti']),
+    ('stimulus', ['log_iti', 'contrast', 'side', 'contrast:side']),
+    ('feedback', ['log_iti', 'contrast_correct', 'contrast_error', 'side',
+                  'reward', 'contrast:side'])])
+def test_tested_terms_per_window(window, labels):
+    assert list(config.RESPONSE_DROPPED_TERMS[window]) == labels
 
 
-def test_stimulus_labels_test_no_reward_and_no_choice_side():
-    """Stimulus onset scores three mains and their three two-ways; choice_side
-    stands in every model of the table, as a control, and reward in none."""
-    from iblnm.analysis import dropone_formulas
-    table = config.RESPONSE_DROPPED_TERMS[config.STIM_ONSET_EVENT]
-    assert set(table) == {
-        'contrast', 'side', 'log_reaction_time', 'contrast:side',
-        'contrast:log_reaction_time', 'side:log_reaction_time'}
-    for pair in dropone_formulas(table).values():
-        for formula in pair:
-            terms = config.formula_terms(formula)
-            assert 'choice_side' in terms
-            assert not any('reward' in term for term in terms)
-
-
-def test_main_effects_formula_holds_the_five_regressors_and_no_interaction():
+def test_persession_regressors_are_the_tested_main_effects():
     assert config.PERSESSION_REGRESSORS == [
-        'contrast', 'side', 'reward', 'choice_side', 'log_reaction_time']
-    assert (config.formula_terms(config.FEEDBACK_MAIN_EFFECTS_FORMULA)
-            == [*config.PERSESSION_REGRESSORS, 'wheel_speed'])
+        'log_iti', 'contrast', 'side', 'contrast_correct', 'contrast_error',
+        'reward']
+    mains = {label for table in config.RESPONSE_DROPPED_TERMS.values()
+             for label in table if ':' not in label}
+    assert mains == set(config.PERSESSION_REGRESSORS)
 
 
-def test_wheel_speed_is_a_control_in_every_model_and_never_scored():
-    """Every reference and every reduced model holds `wheel_speed`, and no
-    drop-one label names it."""
+def test_persession_fdr_families_are_keyed_by_window():
+    assert config.PERSESSION_FDR_GROUP_COLS == ('target_NM', 'window',
+                                                'term_class')
+
+
+def test_no_model_holds_an_excluded_term():
+    """Behavior, trial history, block side and reaction time enter no model,
+    and no control enters an interaction."""
     from iblnm.analysis import dropone_formulas
-    assert 'wheel_speed' not in config.PERSESSION_REGRESSORS
-    assert 'wheel_speed' in config.RESPONSE_MAGNITUDE_COLUMNS
+    excluded = {'log_reaction_time', 'block_side', 'quiescence',
+                'previous_outcome'}
     for table in config.RESPONSE_DROPPED_TERMS.values():
-        assert 'wheel_speed' not in table
-        for reference, reduced in dropone_formulas(table).values():
-            assert 'wheel_speed' in config.formula_terms(reference)
-            assert 'wheel_speed' in config.formula_terms(reduced)
+        for pair in dropone_formulas(table).values():
+            for formula in pair:
+                for term in config.formula_terms(formula):
+                    assert not any(name in term for name in excluded), term
+                    if ':' in term:
+                        assert not {'choice_side', 'log_response_time'} \
+                            & set(term.split(':')), term
 
 
-def test_response_model_structure():
-    full = _termsets(config.FEEDBACK_MODEL_FORMULA.format(response='response'))
-    assert len(full) == 13
-    for regressor in config.PERSESSION_REGRESSORS:   # all five mains present
-        assert frozenset({regressor}) in full
-    for pair in ({'side', 'reward'}, {'choice_side', 'side'},
-                 {'choice_side', 'reward'}):   # collinear/choice two-ways out
-        assert frozenset(pair) not in full
-    for pair in ({'contrast', 'choice_side'},  # choice keeps non-task interactions
-                 {'choice_side', 'log_reaction_time'}):
-        assert frozenset(pair) in full
+@pytest.mark.parametrize('window', ['baseline', 'stimulus', 'feedback'])
+def test_controls_stand_in_every_model_and_are_never_scored(window):
+    from iblnm.analysis import dropone_formulas
+    table = config.RESPONSE_DROPPED_TERMS[window]
+    assert not set(_CONTROLS[window]) & set(table)
+    for reference, reduced in dropone_formulas(table).values():
+        assert set(_CONTROLS[window]) <= set(config.formula_terms(reference))
+        assert set(_CONTROLS[window]) <= set(config.formula_terms(reduced))
 
 
-def test_dropped_terms_label_set():
-    """Twelve feedback labels: the five mains, plus one per two-way term."""
-    terms = config.formula_terms(config.FEEDBACK_MODEL_FORMULA)
-    interactions = [term for term in terms if ':' in term]
-    assert len(interactions) == 7
-    assert set(config.RESPONSE_DROPPED_TERMS['feedback_times']) == {
-        *config.PERSESSION_REGRESSORS, *interactions}
-
-
-@pytest.mark.parametrize('event, mains, full', [
-    ('stimOnTrigger_times', 'STIMULUS_MAIN_EFFECTS_FORMULA',
-     'STIMULUS_MODEL_FORMULA'),
-    ('feedback_times', 'FEEDBACK_MAIN_EFFECTS_FORMULA',
-     'FEEDBACK_MODEL_FORMULA')])
-def test_dropped_terms_per_label(event, mains, full):
-    """Every label drops itself alone: a main effect from its event's
-    main-effects model, an interaction from its event's full model."""
+@pytest.mark.parametrize('window, mains, full', [
+    ('baseline', 'BASELINE_ENCODING_FORMULA', None),
+    ('stimulus', 'STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA',
+     'STIMULUS_ENCODING_FORMULA'),
+    ('feedback', 'FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA',
+     'FEEDBACK_ENCODING_FORMULA')])
+def test_dropped_terms_per_label(window, mains, full):
+    """Every label drops itself alone: a main effect from its window's
+    main-effects model, an interaction from its window's full model."""
     for label, (reference, terms) in config.RESPONSE_DROPPED_TERMS[
-            event].items():
+            window].items():
         assert terms == [label]
         assert reference == getattr(
-            config, mains if label in config.PERSESSION_REGRESSORS
-            else full), label
+            config, mains if ':' not in label else full), label
 
 
 def test_a_main_effect_label_is_scored_between_interaction_free_models():
-    """`contrast` is the five main effects against the other four: neither
-    model of the pair carries an interaction."""
+    """`side` at feedback is the main effects against the same without it:
+    neither model of the pair carries an interaction."""
     from iblnm.analysis import dropone_formulas
     reference, reduced = dropone_formulas(
-        config.RESPONSE_DROPPED_TERMS['feedback_times'])['contrast']
-    assert reference == config.FEEDBACK_MAIN_EFFECTS_FORMULA
-    assert reduced == ('{response} ~ side + reward + choice_side'
-                       ' + log_reaction_time + wheel_speed')
+        config.RESPONSE_DROPPED_TERMS['feedback'])['side']
+    assert reference == config.FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA
+    assert reduced == ('{response} ~ log_iti + contrast_correct'
+                       ' + contrast_error + reward + mean_speed + choice_side'
+                       ' + log_response_time + trial_number')
 
 
 def test_an_interaction_label_leaves_its_constituent_mains_standing():
-    """`contrast:side` drops one term. Its reduced model keeps both mains and
-    every other two-way, so the ΔR² is the interaction's own contribution over
-    a model that already has the additive effects."""
+    """`contrast:side` at stimulus onset drops one term, keeping both mains,
+    so the ΔR² is the interaction's own contribution over the additive
+    effects."""
     from iblnm.analysis import dropone_formulas
     reference, reduced = dropone_formulas(
-        config.RESPONSE_DROPPED_TERMS['feedback_times'])['contrast:side']
-    terms = config.formula_terms(reduced)
-    assert reference == config.FEEDBACK_MODEL_FORMULA
-    assert 'contrast:side' not in terms
-    assert {'contrast', 'side', 'contrast:reward'} <= set(terms)
+        config.RESPONSE_DROPPED_TERMS['stimulus'])['contrast:side']
+    assert reference == config.STIMULUS_ENCODING_FORMULA
+    assert reduced == config.STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA
 
 
 def test_validate_dropped_terms_accepts_the_shipped_tables():
@@ -327,7 +327,7 @@ def test_validate_dropped_terms_rejects_a_term_outside_its_reference():
     this label names."""
     with pytest.raises(ValueError, match="'side'.*'contrast:side'"):
         config.validate_dropped_terms(_dropped_terms(
-            side=(config.FEEDBACK_MAIN_EFFECTS_FORMULA,
+            side=(config.FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA,
                   ['side', 'contrast:side'])))
 
 

@@ -2972,21 +2972,26 @@ class TestSubstitutableOLS:
         """Every model the response analysis fits, on a frame shaped like a
         real recording's. The reference models' coefficients and standard
         errors reach the results table, and every model's R² reaches the
-        drop-one difference, so all twenty-one have to agree: fourteen for
-        feedback, eight for stimulus onset, whose main-effects model is
-        feedback's model without reward."""
+        drop-one difference, so all fourteen have to agree: two for the
+        baseline, five for stimulus onset and seven for feedback, whose
+        interaction's reduced model is its main-effects model."""
         from iblnm.analysis import SubstitutableOLS, dropone_formulas, fit_ols
         from iblnm.config import RESPONSE_DROPPED_TERMS
         rng = np.random.default_rng(7)
         n = 400
+        reward = rng.choice([-0.5, 0.5], n)
         df = pd.DataFrame({
+            'log_iti': rng.normal(0, 1, n),
             'contrast': rng.normal(0, 1, n),
             'side': rng.choice([-0.5, 0.5], n),
-            'reward': rng.choice([-0.5, 0.5], n),
+            'reward': reward,
             'choice_side': rng.choice([-0.5, 0.5], n),
-            'log_reaction_time': rng.normal(0, 1, n),
-            'wheel_speed': rng.normal(0, 1, n),
+            'mean_speed': rng.normal(0, 1, n),
+            'log_response_time': rng.normal(0, 1, n),
+            'trial_number': np.arange(n) - (n - 1) / 2,
         })
+        df['contrast_correct'] = df['contrast'].where(reward > 0, 0.0)
+        df['contrast_error'] = df['contrast'].where(reward < 0, 0.0)
         df['response'] = (2 * df['contrast'] + 0.5 * df['side']
                           + 0.3 * df['contrast'] * df['side']
                           + rng.normal(0, 0.5, n))
@@ -2994,7 +2999,7 @@ class TestSubstitutableOLS:
         templates = {template for table in RESPONSE_DROPPED_TERMS.values()
                      for pair in dropone_formulas(table).values()
                      for template in pair}
-        assert len(templates) == 21
+        assert len(templates) == 14
         for name in templates:
             formula = name.format(response='response')
             got, want = SubstitutableOLS(formula, df).fit(), fit_ols(formula, df)

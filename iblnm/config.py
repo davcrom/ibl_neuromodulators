@@ -719,35 +719,32 @@ def zscore(values):
 # needs the frame; a column absent from the frame is simply not coded.
 # `contrast` is log2-coded (unconditionally: nothing fits another coding) and
 # `side`, `choice_side` and `feedbackType` are deviation-coded to +/-0.5, which
-# already puts them on their within-frame mean. reaction_time is heavily
-# right-skewed (raw skew 7.7) so it enters log-transformed; mean_speed is
-# roughly symmetric raw (skew 0.6, -2.0 once logged) and enters raw.
+# already puts them on their within-frame mean. response_time is heavily
+# right-skewed so it enters log-transformed; mean_speed is roughly symmetric
+# raw (skew 0.6, -2.0 once logged) and enters raw.
 # The continuous entries fold in their own mean-centering, over the frame
 # `code_predictors` is handed (one recording-event for the per-session fits),
 # so every main effect is read at that frame's own mean rather than at a raw
-# zero no go trial reaches -- a 1 s reaction time (log10 = 0) or a motionless
-# wheel. Centering after the log, never before it. `wheel_speed` and
-# `quiescencePeriod` are z-scored rather than only centered: they are controls
-# whose coefficients nothing reads. response_time is coded as reaction_time is;
-# the causal models read it as an outcome. The inter-trial interval is logged
-# and centered as reaction_time is, the within-session `trial` index centered
-# as `trial_number`, and `previous_outcome` (the trial before's feedbackType,
-# NaN on the first) halved to +/-0.5 like reward. The per-outcome contrast
-# slopes read two columns, so `code_predictors` adds them after this table.
+# zero no go trial reaches -- a 1 s response time (log10 = 0) or a motionless
+# wheel. Centering after the log, never before it. `quiescencePeriod` is
+# z-scored rather than only centered: it is a control whose coefficient nothing
+# reads, kept until the causal models stop reading it. The causal models read
+# response_time as an outcome. The inter-trial interval is logged and centered
+# as response_time is, the within-session `trial` index centered as
+# `trial_number`, and `previous_outcome` (the trial before's feedbackType, NaN
+# on the first) halved to +/-0.5 like reward. The per-outcome contrast slopes
+# read two columns, so `code_predictors` adds them after this table.
 PREDICTOR_TRANSFORMS = {
     'contrast': (lambda s: center(log2_contrast(s)), 'contrast'),
     'side': (lambda s: np.where(s == 'contra', 0.5, -0.5), 'side'),
     'feedbackType': (lambda s: np.where(s == 1, 0.5, -0.5), 'reward'),
     'choice_side': (lambda s: np.where(s == 'contra', 0.5, -0.5), 'choice_side'),
-    'reaction_time': (lambda s: center(np.log10(s.where(s > 0))),
-                      'log_reaction_time'),
-    'response_time': (lambda s: center(np.log10(s.where(s > 0))),
+    'response_time':(lambda s: center(np.log10(s.where(s > 0))),
                       'log_response_time'),
     'iti': (lambda s: center(np.log10(s.where(s > 0))), 'log_iti'),
     'trial': (center, 'trial_number'),
     'previous_outcome': (lambda s: s / 2, 'previous_outcome'),
     'mean_speed': (center, 'mean_speed'),
-    'wheel_speed': (zscore, 'wheel_speed'),
     'quiescencePeriod': (zscore, 'quiescence'),
 }
 
@@ -852,95 +849,93 @@ ENCODING_TERMS = {
 }
 
 
-# Per-recording OLS drop-one regressors: the five main effects the feedback model
-# below is written over, and the figure row order the main-effect drops take. A
-# label in this list is scored as a main effect wherever its event's table names
-# it.
-PERSESSION_REGRESSORS = ['contrast', 'side', 'reward', 'choice_side',
-                         'log_reaction_time']
+# Per-recording OLS drop-one regressors: the tested main effects across the
+# windows below, the columns a donor session swaps in, and the figure row order
+# the main-effect drops take. A label in this list is scored as a main effect
+# wherever its window's table names it.
+PERSESSION_REGRESSORS = ['log_iti', 'contrast', 'side', 'contrast_correct',
+                         'contrast_error', 'reward']
 
 
-# The per-session OLS response models, one pair per response event: Wilkinson
-# formulas with `{response}` as the only placeholder, filled with the response
-# column at fit time. `wheel_speed`, the mean absolute wheel velocity over the
-# response window, is a control in every one: a main effect with no
-# interaction, so it stands in every reference and every reduced model. It is
-# never a drop-one label nor in PERSESSION_REGRESSORS, so it is never swapped,
-# scored, pooled or plotted.
+# The per-session OLS encoding models, activity in one `RESPONSES` window
+# explained by trial variables: Wilkinson formulas with `{response}` as the
+# only placeholder, filled with the response column at fit time. Three rules
+# decide what enters.
 #
-# The feedback model carries the five PERSESSION_REGRESSORS mains and every
-# two-way except side:reward, choice_side:side and choice_side:reward —
-# choice_side enters explicitly so its own interactions are visible, but it is
-# collinear with the side and reward mains (choice_side ≈ 2·side·reward), and
-# side:reward itself encodes choice.
-FEEDBACK_MODEL_FORMULA = (
-    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + wheel_speed + contrast:side + contrast:reward + contrast:choice_side'
-    ' + contrast:log_reaction_time + side:log_reaction_time'
-    ' + reward:log_reaction_time + choice_side:log_reaction_time')
-
-# The reference a main effect is scored against: the mains and the controls,
+# A window tests every task variable defined by that point in the trial and
+# nothing later: the inter-trial interval before stimulus onset; contrast and
+# side once the stimulus is up; the outcome once feedback is delivered.
+# Behavior (the wheel, the choice, the response time) and trial history are
+# never tested. Accuracy is not a control before feedback: outcome-related
+# variability before then is part of the contrast response.
+#
+# A variable is a control only where it may affect the activity and correlates
+# with a tested term. Controls are main effects in every reference and every
+# reduced model, never a label and never in an interaction, so they are never
+# swapped, scored, pooled or plotted. `trial_number` absorbs residual
+# photobleaching drift in every window. From stimulus onset the movement is
+# underway on fast trials: `mean_speed` (unsigned) and `choice_side` (its
+# direction) keep movement activity off `side`, and `log_response_time` keeps
+# it off contrast, which shortens responses.
+#
+# Not in any model: `log_reaction_time` (response time, matching the DDM-HMM
+# fits, is the one timing), `previous_outcome` (its overlap with `log_iti` is
+# accepted), the block side and the quiescence period.
+#
+# Each window with an interaction has a full model and a main-effects model,
+# the reference a main effect is scored against: the mains and the controls,
 # none of their interactions, so a main effect is assessed in models that carry
-# no term it is marginal to (Nelder 1977).
-FEEDBACK_MAIN_EFFECTS_FORMULA = (
-    '{response} ~ contrast + side + reward + choice_side + log_reaction_time'
-    ' + wheel_speed')
+# no term it is marginal to (Nelder 1977). At feedback the contrast slope is
+# split by outcome (`contrast_correct`, `contrast_error`, coded in
+# `code_predictors`), so `reward` is the correct - error difference at mean
+# contrast and `contrast:side` reads the centered contrast.
+_ENCODING_CONTROLS = (' + mean_speed + choice_side + log_response_time'
+                      ' + trial_number')
 
-# The stimulus-onset model tests only what precedes its window, plus reaction
-# time. Reward is decided after the window and is left out. The choice is made
-# within it for fast trials, so choice_side is a second control beside
-# wheel_speed: the speed is unsigned, and without it activity tied to the
-# direction of the turn could load onto side. Reaction time is tested, read as
-# activity related to upcoming movement timing (README).
-STIMULUS_MODEL_FORMULA = (
-    '{response} ~ contrast + side + choice_side + log_reaction_time'
-    ' + wheel_speed + contrast:side + contrast:log_reaction_time'
-    ' + side:log_reaction_time')
+BASELINE_ENCODING_FORMULA = '{response} ~ log_iti + trial_number'
 
-STIMULUS_MAIN_EFFECTS_FORMULA = (
-    '{response} ~ contrast + side + choice_side + log_reaction_time'
-    ' + wheel_speed')
+STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA = (
+    '{response} ~ log_iti + contrast + side' + _ENCODING_CONTROLS)
+STIMULUS_ENCODING_FORMULA = (
+    STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA + ' + contrast:side')
 
-# Drop-one labels per response event: each names a pair of models, a reference
-# and the reference less the listed terms, whose ΔR² is the label's unique
-# contribution. The entry is `(reference formula, [dropped terms])`. The label
-# is the unit of identity downstream — the `predictor` value in the output
-# tables, the figure filename and the plot label — and nothing derives it from
-# its term list, so a label may name any reference and any set of its terms.
-# Written out rather than generated for that reason. A main-effect label drops
-# itself from its event's main-effects model; an interaction label drops one
-# term from its event's full model, leaving its constituent mains standing.
+FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA = (
+    '{response} ~ log_iti + contrast_correct + contrast_error + side'
+    ' + reward' + _ENCODING_CONTROLS)
+FEEDBACK_ENCODING_FORMULA = (
+    FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA + ' + contrast:side')
+
+# Drop-one labels per `RESPONSES` window (`baseline` and `stimulus` share
+# STIM_ONSET_EVENT, so the window, not the event, keys the table): each names a
+# pair of models, a reference and the reference less the listed terms, whose
+# ΔR² is the label's unique contribution. The entry is `(reference formula,
+# [dropped terms])`. The label is the unit of identity downstream — the
+# `predictor` value in the output tables, the figure filename and the plot
+# label — and nothing derives it from its term list, so a label may name any
+# reference and any set of its terms. Written out rather than generated for
+# that reason. A main-effect label drops itself from its window's main-effects
+# model; an interaction label drops one term from its window's full model,
+# leaving its constituent mains standing. Mains are listed before
+# interactions, in the order the figures draw them.
 RESPONSE_DROPPED_TERMS = {
-    STIM_ONSET_EVENT: {
-        'contrast': (STIMULUS_MAIN_EFFECTS_FORMULA, ['contrast']),
-        'side': (STIMULUS_MAIN_EFFECTS_FORMULA, ['side']),
-        'log_reaction_time': (STIMULUS_MAIN_EFFECTS_FORMULA,
-                              ['log_reaction_time']),
-        'contrast:side': (STIMULUS_MODEL_FORMULA, ['contrast:side']),
-        'contrast:log_reaction_time': (STIMULUS_MODEL_FORMULA,
-                                       ['contrast:log_reaction_time']),
-        'side:log_reaction_time': (STIMULUS_MODEL_FORMULA,
-                                   ['side:log_reaction_time']),
+    'baseline': {
+        'log_iti': (BASELINE_ENCODING_FORMULA, ['log_iti']),
     },
-    'feedback_times': {
-        'contrast': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['contrast']),
-        'side': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['side']),
-        'reward': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['reward']),
-        'choice_side': (FEEDBACK_MAIN_EFFECTS_FORMULA, ['choice_side']),
-        'log_reaction_time': (FEEDBACK_MAIN_EFFECTS_FORMULA,
-                              ['log_reaction_time']),
-        'contrast:side': (FEEDBACK_MODEL_FORMULA, ['contrast:side']),
-        'contrast:reward': (FEEDBACK_MODEL_FORMULA, ['contrast:reward']),
-        'contrast:choice_side': (FEEDBACK_MODEL_FORMULA,
-                                 ['contrast:choice_side']),
-        'contrast:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
-                                       ['contrast:log_reaction_time']),
-        'side:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
-                                   ['side:log_reaction_time']),
-        'reward:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
-                                     ['reward:log_reaction_time']),
-        'choice_side:log_reaction_time': (FEEDBACK_MODEL_FORMULA,
-                                          ['choice_side:log_reaction_time']),
+    'stimulus': {
+        'log_iti': (STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA, ['log_iti']),
+        'contrast': (STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA, ['contrast']),
+        'side': (STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA, ['side']),
+        'contrast:side': (STIMULUS_ENCODING_FORMULA, ['contrast:side']),
+    },
+    'feedback': {
+        'log_iti': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA, ['log_iti']),
+        'contrast_correct': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA,
+                             ['contrast_correct']),
+        'contrast_error': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA,
+                           ['contrast_error']),
+        'side': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA, ['side']),
+        'reward': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA, ['reward']),
+        'contrast:side': (FEEDBACK_ENCODING_FORMULA, ['contrast:side']),
     },
 }
 
@@ -1057,8 +1052,8 @@ MAX_TRIALS_PERSESSION = 1000
 # q_value. A mark whose q_value is at or above this alpha is drawn gray.
 PERSESSION_SIGNIFICANCE_ALPHA = 0.05
 # Correction families for that threshold: one family is the terms one figure
-# shows — the main effects or the interactions of one target × event.
-PERSESSION_FDR_GROUP_COLS = ('target_NM', 'event', 'term_class')
+# shows — the main effects or the interactions of one target × window.
+PERSESSION_FDR_GROUP_COLS = ('target_NM', 'window', 'term_class')
 # Resamples of the per-target swap test (and its interval); sets the p-value
 # floor 1 / (n + 1). Raise for publication.
 PERSESSION_N_RESAMPLES = 1000

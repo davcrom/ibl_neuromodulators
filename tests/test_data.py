@@ -8,7 +8,7 @@ import pytest
 import xarray as xr
 from unittest.mock import MagicMock, patch
 
-from iblnm.config import REQUIRED_CONTRASTS, WHEEL_FS
+from iblnm.config import REQUIRED_CONTRASTS, WHEEL_FS, formula_terms
 from iblnm.data import WHEEL_LABEL
 from iblnm.util import LOG_COLUMNS, contrast_transform
 
@@ -7074,7 +7074,7 @@ class TestCodePredictors:
             'side': ['contra', 'ipsi', 'contra'],
             'choice_side': ['contra', 'ipsi', 'ipsi'],
             'feedbackType': [1, -1, 1],
-            'reaction_time': [0.03, 0.3, 0.01],
+            'response_time': [0.03, 0.3, 0.01],
             'mean_speed': [40.0, 55.0, 90.0],
         })
 
@@ -7109,18 +7109,18 @@ class TestCodePredictors:
         df = self._frame().drop(columns=['mean_speed'])
         coded = self._code(df)
         assert coded['contrast'].mean() == pytest.approx(0.0, abs=1e-12)
-        assert coded['log_reaction_time'].mean() == pytest.approx(0.0, abs=1e-12)
+        assert coded['log_response_time'].mean() == pytest.approx(0.0, abs=1e-12)
 
-    def test_reaction_time_logged_and_centered(self):
-        # Raw reaction times are right-skewed, so centering before the log
+    def test_unloggable_response_time_codes_to_nan_outside_the_mean(self):
+        # Raw response times are right-skewed, so centering before the log
         # would leave a nonzero mean; the log runs first.
         df = self._frame()
-        df['reaction_time'] = [0.2, 2.0, 0.0]
+        df['response_time'] = [0.2, 2.0, 0.0]
         coded = self._code(df)
         logged = np.array([np.log10(0.2), np.log10(2.0), np.nan])
         np.testing.assert_allclose(
-            coded['log_reaction_time'].values, logged - np.nanmean(logged))
-        assert coded['log_reaction_time'].mean() == pytest.approx(0.0, abs=1e-12)
+            coded['log_response_time'].values, logged - np.nanmean(logged))
+        assert coded['log_response_time'].mean() == pytest.approx(0.0, abs=1e-12)
 
     def test_quiescence_zscored(self):
         df = self._frame().assign(quiescencePeriod=[0.4, 0.6, 1.1])
@@ -7188,7 +7188,7 @@ def _make_group_for_response_lmm():
     group, magnitudes = _make_group_with_events()
     magnitudes['contrast'] *= 100
     magnitudes['signed_contrast'] *= 100
-    # The movement control `FEEDBACK_MODEL_FORMULA` holds.
+    # The movement control the models' formulas hold.
     magnitudes['wheel_speed'] = np.random.default_rng(0).uniform(
         0, 3, len(magnitudes))
     return group, magnitudes
@@ -7617,11 +7617,24 @@ def _measurement(key: str = 'stimulus') -> dict:
             'baseline_correct': entry['baseline_correct']}
 
 
+# A drop-one design over the columns the synthetic session carries, five mains
+# and a control, with seven two-ways. Written here rather than read from
+# `config.RESPONSE_DROPPED_TERMS` so the fitting mechanics are tested apart
+# from which variables the shipped models choose; the interactions with a
+# continuous term are what exercise the swap's design rebuild.
+_FIT_MAINS = ('{response} ~ contrast + side + reward + choice_side'
+              ' + log_response_time + wheel_speed')
+_FIT_FULL = (_FIT_MAINS + ' + contrast:side + contrast:reward'
+             ' + contrast:choice_side + contrast:log_response_time'
+             ' + side:log_response_time + reward:log_response_time'
+             ' + choice_side:log_response_time')
+
+
 def _dropped_terms():
-    """`config.RESPONSE_DROPPED_TERMS`'s feedback table, the fullest label
-    table a drop-one fit takes."""
-    from iblnm.config import RESPONSE_DROPPED_TERMS
-    return RESPONSE_DROPPED_TERMS['feedback_times']
+    """Twelve labels over `_FIT_MAINS` / `_FIT_FULL`: each main dropped from
+    the main-effects model, each two-way from the full one."""
+    return {label: (_FIT_FULL if ':' in label else _FIT_MAINS, [label])
+            for label in formula_terms(_FIT_FULL) if label != 'wheel_speed'}
 
 
 def _drop_labels():
@@ -7710,10 +7723,9 @@ class TestFitRegionResponses:
         `config.MAX_TRIALS_PERSESSION` trials: the row matches models fitted
         independently on those rows alone."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(n_trials=1200)
         frame = _coded_cell_frame(ps).iloc[:1000]
-        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = _FIT_MAINS.format(response='response')
 
         row = ps.fit_region_responses(
             *_cell(), _dropped_terms(),
@@ -7810,13 +7822,12 @@ class TestFitRegionResponses:
         statsmodels fits per donor: the main-effects model with the donor's
         contrast, over the focal model without contrast."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
         donors = _donor_pool_for(*[
             _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
                                seed=i + 1) for i in range(3)])
         frame = _coded_cell_frame(ps)
-        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = _FIT_MAINS.format(response='response')
         rss_reduced = fit_ols(mains.replace('contrast + ', ''), frame).ssr
         expected = [
             len(frame) * np.log(rss_reduced / fit_ols(mains, frame.assign(
@@ -7834,13 +7845,12 @@ class TestFitRegionResponses:
         swapped fit: the main-effects R² with the donor's contrast, less the
         focal model's R² without contrast."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
         donors = _donor_pool_for(*[
             _donorless_session(eid=f'donor-{i}', subject=f'mouse{i + 2}',
                                seed=i + 1) for i in range(3)])
         frame = _coded_cell_frame(ps)
-        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = _FIT_MAINS.format(response='response')
         r2_reduced = fit_ols(mains.replace('contrast + ', ''), frame).rsquared
         expected = [
             fit_ols(mains, frame.assign(
@@ -7878,15 +7888,14 @@ class TestFitRegionResponses:
         interaction label's included, though its own two models are fittable.
         `probabilityLeft` is constant here and so collinear with the
         intercept."""
-        from iblnm.config import (OLS_PERSESSION_COLUMNS,
-                                  FEEDBACK_MODEL_FORMULA)
+        from iblnm.config import OLS_PERSESSION_COLUMNS
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses(
             *_cell(),
             {'contrast': ('{response} ~ contrast + probabilityLeft',
                           ['contrast']),
-             'contrast:side': (FEEDBACK_MODEL_FORMULA, ['contrast:side'])},
+             'contrast:side': (_FIT_FULL, ['contrast:side'])},
             {})
 
         assert rows.empty
@@ -7898,10 +7907,9 @@ class TestFitRegionResponses:
         ΔR², the reference R² and the weight all come from that pair, none from
         the full model."""
         from iblnm.analysis import adjusted_r2, fit_ols
-        from iblnm.config import FEEDBACK_MAIN_EFFECTS_FORMULA
         ps = _session_for_cell_fit()
         frame = _coded_cell_frame(ps)
-        mains = FEEDBACK_MAIN_EFFECTS_FORMULA.format(response='response')
+        mains = _FIT_MAINS.format(response='response')
         reference = fit_ols(mains, frame)
         reduced = fit_ols(mains.replace('contrast + ', ''), frame)
 
@@ -7924,10 +7932,9 @@ class TestFitRegionResponses:
     def test_interaction_row_is_scored_against_the_full_model(self):
         """`contrast:reward` is the 12-term model against the 11 without it."""
         from iblnm.analysis import fit_ols
-        from iblnm.config import FEEDBACK_MODEL_FORMULA
         ps = _session_for_cell_fit()
         frame = _coded_cell_frame(ps)
-        full = FEEDBACK_MODEL_FORMULA.format(response='response')
+        full = _FIT_FULL.format(response='response')
         reference = fit_ols(full, frame)
         reduced = fit_ols(full.replace(' + contrast:reward', ''), frame)
 
@@ -7946,13 +7953,12 @@ class TestFitRegionResponses:
     def test_likelihood_ratio_ranks_one_references_labels_as_delta_r2(self):
         """Within a session, the labels sharing a reference are ordered the
         same by the likelihood ratio and by ΔR²."""
-        from iblnm.config import PERSESSION_REGRESSORS
         ps = _session_for_cell_fit()
 
         rows = ps.fit_region_responses(*_cell(),
                                        _dropped_terms(), {})
 
-        mains = rows['predictor'].isin(PERSESSION_REGRESSORS)
+        mains = ~rows['predictor'].str.contains(':')
         for shared in (rows[mains], rows[~mains]):
             assert (shared.sort_values('likelihood_ratio')['predictor'].tolist()
                     == shared.sort_values('delta_r2')['predictor'].tolist())

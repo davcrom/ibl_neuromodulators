@@ -516,8 +516,8 @@ def trial_mask(trials: pd.DataFrame, exclude_nogo: bool = False,
         takes for the photometry QC cutoffs, one of '>=', '>', '<=', '<'.
         A NaN fails every comparison, so a bounded column needs no entry in
         `complete`. This is the criterion for a value that is present but
-        unusable, as `code_predictors` takes `log10(reaction_time)` and a
-        reaction time at or below zero codes to NaN downstream.
+        unusable, as `code_predictors` takes `log10(response_time)` and a
+        response time at or below zero codes to NaN downstream.
 
     Returns
     -------
@@ -3982,8 +3982,8 @@ class PhotometrySession(PhotometrySessionLoader):
         log2-coded and centered, ``side`` / ``choice_side`` / ``reward``
         deviation-coded to ±0.5 (``side`` and ``choice_side``: contra = +0.5,
         ipsi = −0.5; ``reward``: ``feedbackType`` 1 = +0.5, −1 = −0.5),
-        ``reaction_time`` logged then centered as ``log_reaction_time``, ``iti``
-        likewise as ``log_iti``, ``trial`` centered as ``trial_number``,
+        ``response_time`` logged then centered as ``log_response_time``,
+        ``iti`` likewise as ``log_iti``, ``trial`` centered as ``trial_number``,
         ``previous_outcome`` halved to ±0.5, and ``mean_speed`` centered.
         Where ``contrast`` and ``feedbackType`` are both present it then adds
         the per-outcome slopes ``contrast_correct`` and ``contrast_error``: the

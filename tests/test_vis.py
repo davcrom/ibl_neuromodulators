@@ -8,14 +8,13 @@ from matplotlib import colors
 from matplotlib import pyplot as plt
 from unittest.mock import MagicMock
 
-from iblnm.config import (PERSESSION_REGRESSORS, RESPONSE_DROPPED_TERMS,
+from iblnm.config import (RESPONSE_DROPPED_TERMS,
                           SESSION_GROUPS, TARGETNM_COLORS)
 from iblnm.util import label_session_groups
 from iblnm.vis import dropone_term_classes, plot_relative_contrast
 
-# The feedback table's y-scale classes: five mains and seven interactions.
-_FEEDBACK_CLASSES = dropone_term_classes(
-    RESPONSE_DROPPED_TERMS['feedback_times'])
+# The feedback table's y-scale classes: five mains and one interaction.
+_FEEDBACK_CLASSES = dropone_term_classes(RESPONSE_DROPPED_TERMS['feedback'])
 
 
 @pytest.fixture
@@ -1175,14 +1174,15 @@ class TestPlotLmmReliability:
 
 class TestDroponeTermClasses:
 
-    @pytest.mark.parametrize('event, mains', [
-        ('stimOnTrigger_times', ['contrast', 'side', 'log_reaction_time']),
-        ('feedback_times', PERSESSION_REGRESSORS)])
-    def test_term_classes_partition_the_dropone_labels(self, event, mains):
-        """The two y-scale classes cover every label of an event's table
-        exactly once: the mains in ``PERSESSION_REGRESSORS`` order, then the
-        two-way interactions. A label landing in neither would go unplotted."""
-        table = RESPONSE_DROPPED_TERMS[event]
+    @pytest.mark.parametrize('window, mains', [
+        ('stimulus', ['log_iti', 'contrast', 'side']),
+        ('feedback', ['log_iti', 'contrast_correct', 'contrast_error', 'side',
+                      'reward'])])
+    def test_term_classes_partition_the_dropone_labels(self, window, mains):
+        """The two y-scale classes cover every label of a window's table
+        exactly once: the mains in table order, then the two-way
+        interactions. A label landing in neither would go unplotted."""
+        table = RESPONSE_DROPPED_TERMS[window]
         classes = dropone_term_classes(table)
         assert classes['main'] == mains
         assert all(':' in term for term in classes['interaction'])
@@ -1395,13 +1395,12 @@ class TestPlotOlsDroponeTargetViolin:
         plt.close(fig)
 
     @pytest.mark.parametrize('term_class, n_terms', [('main', 5),
-                                                     ('interaction', 7)])
+                                                     ('interaction', 1)])
     def test_one_slot_per_label_of_the_class_in_order(self, term_class,
                                                       n_terms):
-        """The main-effect figure lays out five labels in
-        ``PERSESSION_REGRESSORS`` order, the interaction figure seven, each
-        violin spanning the target's ``delta_r2_above_null`` rather than the
-        raw or adjusted value."""
+        """The main-effect figure lays out five labels in table order, the
+        interaction figure one, each violin spanning the target's
+        ``delta_r2_above_null`` rather than the raw or adjusted value."""
         from matplotlib.collections import PolyCollection
         from iblnm.vis import plot_unique_contribution
         terms = _FEEDBACK_CLASSES[term_class]
@@ -1410,8 +1409,6 @@ class TestPlotOlsDroponeTargetViolin:
         ax = fig.axes[0]
         labels = [t.get_text() for t in ax.get_xticklabels()]
         assert len(labels) == n_terms and labels == terms
-        if term_class == 'main':
-            assert labels == PERSESSION_REGRESSORS
         bodies = sorted((c for c in ax.collections
                          if isinstance(c, PolyCollection)),
                         key=lambda b: b.get_paths()[0].vertices[:, 0].mean())
