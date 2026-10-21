@@ -1,17 +1,21 @@
 """
-Response Contribution Grid
+Response Contribution Grids
 
-Every population's drop-one encoding results in one figure: a row per
-target-NM, a column per ``config.RESPONSES`` window, each panel the window's
-drop-one labels as ``scripts/response_encoding.py`` draws them per target —
-a violin of per-recording ΔR² above the swap null, one dot per mouse, and the
-pooled diamond over its interval, colored where its q is below alpha. Reads
-the tables that script writes, so run its windows first. A second version
-leaves out the violins: the pooled estimates over the mouse means they pool.
+Every population's drop-one results in one figure per analysis: a row per
+target-NM, each panel one model's labels as its script draws them per target —
+a violin of per-recording effect size above the swap null, one dot per mouse,
+and the pooled diamond over its interval, colored where its q is below alpha.
+The encoding grid has a column per ``config.RESPONSES`` window
+(``scripts/response_encoding.py``), the behavior grid a column per fitted
+``config.CAUSAL_OUTCOMES`` outcome (``scripts/response_behavior.py``). Reads
+the tables those scripts write, so run them first. Each grid has a second
+version without violins: the pooled estimates over the mouse means they pool.
 
 Output:
     figures/response-contributions.svg
     figures/response-contributions-pooled.svg
+    figures/behavior-contributions.svg
+    figures/behavior-contributions-pooled.svg
 
 Usage (from the repository root):
     python -m scripts.response_contributions
@@ -25,21 +29,31 @@ matplotlib.use('Agg')  # batch figure generation; never open interactive windows
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
-    FIGURE_DPI, PROJECT_ROOT, RESPONSE_DROPPED_TERMS, RESPONSES_DIR,
-    SESSIONS_FPATH, SESSIONS_H5_DIR,
+    CAUSAL_DROPPED_TERMS, CAUSAL_OUTCOMES, FIGURE_DPI, PROJECT_ROOT,
+    RESPONSE_DROPPED_TERMS, RESPONSES_DIR, SESSIONS_FPATH, SESSIONS_H5_DIR,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import plot_contribution_grid
+from iblnm.vis import CAUSAL_OUTCOME_LABELS, plot_contribution_grid
+from scripts.response_behavior import EFFECT_MEASURES, fits_path, target_path
 from scripts.response_encoding import read_result_frames, result_paths
 
-# Two versions of the grid, keyed by whether the per-recording violins are
+# Each grid in two versions, keyed by whether the per-recording violins are
 # drawn; the second is the pooled estimates over the mouse means alone.
-OUT_FPATHS = {True: PROJECT_ROOT / 'figures/response-contributions.svg',
-              False: PROJECT_ROOT / 'figures/response-contributions-pooled.svg'}
-# Panel columns, left to right: the config.RESPONSES window each is read from.
+OUT_FPATHS = {
+    'encoding': {
+        True: PROJECT_ROOT / 'figures/response-contributions.svg',
+        False: PROJECT_ROOT / 'figures/response-contributions-pooled.svg'},
+    'behavior': {
+        True: PROJECT_ROOT / 'figures/behavior-contributions.svg',
+        False: PROJECT_ROOT / 'figures/behavior-contributions-pooled.svg'},
+}
+# Encoding panel columns, left to right: the config.RESPONSES window each is
+# read from.
 WINDOWS = ('stimulus', 'feedback')
 YLABEL = 'Unique contribution (ΔR² above swap null)'  # as vis.plot_unique_contribution
+# The behavior columns mix ΔR² and deviance explained; each title names its own.
+BEHAVIOR_YLABEL = 'Unique contribution (above swap null)'
 
 
 def encoding_columns(group: PhotometrySessionGroup) -> dict[str, tuple]:
@@ -52,6 +66,39 @@ def encoding_columns(group: PhotometrySessionGroup) -> dict[str, tuple]:
         pd.read_csv(RESPONSES_DIR / window / 'ols_models_target.csv'),
         list(RESPONSE_DROPPED_TERMS[window]))
         for window in WINDOWS}
+
+
+def behavior_column_spec(outcome: str) -> tuple[str, list[str]]:
+    """One behavior outcome's column title and labels.
+
+    The title names the outcome and what its fits' ``delta_r2`` holds —
+    ΔR² for the least-squares outcomes, deviance explained for the logistic
+    ones. The labels are the activity term each ``config.CAUSAL_DROPPED_TERMS``
+    model tests, one per model, in model order; each model fits its own
+    trials, so the slots are separate fits side by side.
+    """
+    _, engine, family = CAUSAL_OUTCOMES[outcome]
+    return (f'{CAUSAL_OUTCOME_LABELS[outcome]}\n({EFFECT_MEASURES[engine]})',
+            [label for table in CAUSAL_DROPPED_TERMS[family].values()
+             for label in table])
+
+
+def behavior_columns(group: PhotometrySessionGroup) -> dict[str, tuple]:
+    """The behavior grid's columns (``vis.plot_contribution_grid``), one per
+    ``config.CAUSAL_OUTCOMES`` entry that has been fitted: its fits narrowed
+    to ``group``'s recordings, its per-target table and its labels. An
+    outcome with no saved fits is left out, and named."""
+    columns = {}
+    for outcome in CAUSAL_OUTCOMES:
+        if not fits_path(outcome).exists():
+            print(f"No fits for {outcome}; run `python -m "
+                  f"scripts.response_behavior {outcome} --reprocess`")
+            continue
+        title, labels = behavior_column_spec(outcome)
+        columns[title] = (
+            group.filter_to_recordings(pd.read_parquet(fits_path(outcome))),
+            pd.read_csv(target_path(outcome)), labels)
+    return columns
 
 
 def save_grids(columns: dict[str, tuple], column_col: str, ylabel: str,
@@ -69,9 +116,13 @@ def main() -> None:
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), one=_get_default_connection(),
         h5_dir=SESSIONS_H5_DIR)
-    # The encoding analysis's scope (scripts/response_encoding.py)
+    # The scope of both analyses (scripts/response_encoding.py,
+    # scripts/response_behavior.py)
     group.filter_sessions(session_types=('biased', 'ephys'))
-    save_grids(encoding_columns(group), 'event', YLABEL, OUT_FPATHS)
+    save_grids(encoding_columns(group), 'event', YLABEL,
+               OUT_FPATHS['encoding'])
+    save_grids(behavior_columns(group), 'outcome', BEHAVIOR_YLABEL,
+               OUT_FPATHS['behavior'])
 
 
 if __name__ == '__main__':
