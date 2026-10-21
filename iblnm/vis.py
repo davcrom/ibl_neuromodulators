@@ -2765,7 +2765,7 @@ def add_pvalue_headroom(ax):
 
 def draw_violin_panel(ax, df_cell, value_col, group_order, group_col='target_NM',
                       pvalues=None, column_col='event',
-                      alpha=PERSESSION_SIGNIFICANCE_ALPHA):
+                      alpha=PERSESSION_SIGNIFICANCE_ALPHA, violins=True):
     """One panel of pooled violins, one ``group_col`` value per x-slot.
 
     The panel :func:`_persession_target_grid` draws in each cell of its grid:
@@ -2796,6 +2796,10 @@ def draw_violin_panel(ax, df_cell, value_col, group_order, group_col='target_NM'
     alpha : float
         False-discovery-rate threshold; a pooled diamond keeps its color when
         its row's ``q_value < alpha``.
+    violins : bool
+        Draw the violins. Without them the panel is the pooled estimates and
+        the mouse means they pool, and each p-value sits on the higher of its
+        interval and its mouse means rather than on the largest recording.
     """
     for slot, group in enumerate(group_order):
         group_rows = df_cell[df_cell[group_col] == group]
@@ -2803,20 +2807,25 @@ def draw_violin_panel(ax, df_cell, value_col, group_order, group_col='target_NM'
             continue
         target_nm = group_rows['target_NM'].iloc[0]
         base_color = TARGETNM_COLORS.get(target_nm, 'gray')
-        # A recording the swap test could not score is NaN; one of them would
-        # blank the whole violin.
-        _target_violin(ax, slot, group_rows[value_col].dropna().values,
-                       base_color)
+        if violins:
+            # A recording the swap test could not score is NaN; one of them
+            # would blank the whole violin.
+            _target_violin(ax, slot, group_rows[value_col].dropna().values,
+                           base_color)
         if pvalues is None:
             continue
         summary = _rows_matching(
             pvalues, {key: group_rows[key].iloc[0]
                       for key in (column_col, 'target_NM', 'predictor')})
         if len(summary):
+            # The plain per-mouse means: the values the pooled estimate
+            # weighs (analysis.random_effects_weights).
+            mouse_means = group_rows.groupby('subject')[value_col].mean().values
+            top = (group_rows[value_col].max() if violins else
+                   max(mouse_means.max(),
+                       summary['delta_r2_above_null_high'].iloc[0]))
             _pooled_estimate(
-                ax, slot, group_rows[value_col].max(),
-                group_rows.groupby('subject')[value_col].mean().values,
-                summary.iloc[0],
+                ax, slot, top, mouse_means, summary.iloc[0],
                 _qvalue_color(base_color, summary['q_value'].iloc[0], alpha),
                 base_color)
     ax.axhline(0, ls='--', color='gray', lw=0.5)

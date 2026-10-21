@@ -1508,6 +1508,24 @@ class TestPlotOlsDroponeTargetViolin:
             colors.to_hex(TARGETNM_COLORS['VTA-DA'])
         plt.close(fig)
 
+    def test_panel_without_violins_keeps_pvalue_over_the_interval(self):
+        """With ``violins=False`` the panel draws no violin, and each label's
+        p-value sits on the higher of its interval top and its mouse means —
+        here the top mouse mean, base + 0.035, ties the interval's top."""
+        from matplotlib.collections import PolyCollection
+        from iblnm.vis import draw_violin_panel
+        terms = ['side', 'reward']
+        df = self._df(terms)
+        fig, ax = plt.subplots()
+        draw_violin_panel(ax, df[df['target_NM'] == 'VTA-DA'],
+                          'delta_r2_above_null', terms, group_col='predictor',
+                          pvalues=self._table(terms), violins=False)
+        assert not any(isinstance(c, PolyCollection) for c in ax.collections)
+        texts = sorted((t for t in ax.texts if t.get_gid() == 'pvalue'),
+                       key=lambda t: t.xy[0])
+        assert np.allclose([t.xy for t in texts], [[0, 0.135], [1, 0.235]])
+        plt.close(fig)
+
 
 def test_violin_drawn_from_finite_recordings_when_some_are_nan():
     """A recording the swap test could not score (NaN) is left out of its
