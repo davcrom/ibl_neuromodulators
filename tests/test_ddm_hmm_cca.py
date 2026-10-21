@@ -17,8 +17,10 @@ def _session_frame():
     """Six trials of one session's measured frame, new-format fit.
 
     Trial 0 is kept; 1 falls in the no-response state; 2 is a nogo; 3 has a
-    0.03 s response time; 4 a negative reaction time; 5 is kept and sits on a
-    midline fiber's blank hemisphere.
+    0.03 s response time; 4 a negative reaction time but a positive response
+    time, so it is kept; 5 is kept and sits on a midline fiber's blank
+    hemisphere. Every trial has an `iti`, as `extract_trial_timings` leaves
+    it on all but a session's first.
     """
     return pd.DataFrame({
         'trial': [0, 1, 2, 3, 4, 5],
@@ -26,6 +28,7 @@ def _session_frame():
         'firstMovement_times': [10.2, 20.3, 30.4, 40.01, 49.9, 60.1],
         'response_times': [10.5, 20.6, 30.7, 40.03, 50.4, 60.8],
         'feedback_times': [10.6, 20.7, 30.8, 40.13, 50.5, 60.9],
+        'iti': [9.4, 9.4, 9.3, 9.2, 9.87, 9.5],
         'brain_region': ['VTA'] * 6,
         'choice': [1, 1, 0, -1, 1, -1],
         'contrast': [25.0] * 6,
@@ -45,7 +48,8 @@ _ATTRS = {'state': np.array([0, 1, 2]),
 
 
 def test_prepare_trials_adds_timings_and_applies_the_model_criteria():
-    """No-response, nogo, false-start and negative-RT trials all drop out.
+    """No-response, nogo and false-start trials drop out; a negative reaction
+    time does not, since only the response time is modelled.
 
     Both durations are measured from stimulus onset, as
     `extract_trial_timings` defines them: `reaction_time` to first movement,
@@ -53,11 +57,11 @@ def test_prepare_trials_adds_timings_and_applies_the_model_criteria():
     """
     prepared = cca.prepare_trials(_session_frame(), _ATTRS)
 
-    assert list(prepared['trial']) == [0, 5]
-    np.testing.assert_allclose(prepared['reaction_time'], [0.2, 0.1])
-    np.testing.assert_allclose(prepared['response_time'], [0.5, 0.8])
-    assert list(prepared['state']) == [0, 1]
-    assert list(prepared['hemisphere']) == ['l', '']
+    assert list(prepared['trial']) == [0, 4, 5]
+    np.testing.assert_allclose(prepared['reaction_time'], [0.2, -0.1, 0.1])
+    np.testing.assert_allclose(prepared['response_time'], [0.5, 0.4, 0.8])
+    assert list(prepared['state']) == [0, 1, 1]
+    assert list(prepared['hemisphere']) == ['l', 'l', '']
 
 
 # =========================================================================
@@ -360,7 +364,8 @@ def test_center_params_centers_over_the_states_each_fiber_has():
 def test_fiber_state_rows_joins_each_fibers_ddm_block(monkeypatch):
     """One mouse, two fibers: trial 0 on fiber `l` (state 0), trial 5 on the
     blank-hemisphere fiber (state 1), each carrying its own fiber's keys and
-    its state's parameters, bias coded as for a left fiber."""
+    its state's parameters, bias coded as for a left fiber. Trial 4, a second
+    state on fiber `l`, is left out."""
     def fake_fit(fiber, window):
         return pd.DataFrame({'window': window,
                              'state': sorted(fiber['state'].unique()),
@@ -369,7 +374,8 @@ def test_fiber_state_rows_joins_each_fibers_ddm_block(monkeypatch):
     attrs = {**_ATTRS, 'B': np.array([1.0, 2.0, np.nan]),
              'k': np.array([0.5, 1.0, np.nan]),
              'a0': np.array([0.6, 0.3, np.nan])}
-    frame = _session_frame().assign(subject='m1', target_NM='DR-5HT')
+    frame = (_session_frame().query('trial != 4')
+             .assign(subject='m1', target_NM='DR-5HT'))
 
     rows = cca.fiber_state_rows([{'trials': frame, 'attrs': attrs}])
 

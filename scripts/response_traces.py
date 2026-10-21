@@ -4,7 +4,7 @@ Response Trace Grid
 Every population's event-triggered averages in one figure: a row per
 target-NM, its molecule and target schematics on the left, then stimulus
 onset (rewarded trials), reward and omission, each split by contrast. The
-traces are the ones `scripts/responses.py` draws per population, from the same
+traces are the ones `scripts/response_encoding.py` draws per population, from the same
 stored trials with the same corrections and averaging, so run its `stimulus`
 and `feedback` windows first.
 
@@ -29,7 +29,7 @@ from iblnm.config import (
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import draw_trace_panel, set_plotsize
-from scripts.responses import (
+from scripts.response_encoding import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
 )
 
@@ -67,7 +67,7 @@ def cohort_labels(cohort: pd.DataFrame) -> dict[str, str]:
     """A row's captions, by where :func:`draw_schematics` puts them: the
     target-NM, each genotype its mice carry, one per line, and its sessions
     and mice, counted over ``cohort`` (its ``group.recordings`` rows) as
-    ``scripts/responses.py`` counts them."""
+    ``scripts/response_encoding.py`` counts them."""
     return {'target': cohort['target_NM'].iloc[0],
             'genotype': '\n'.join(sorted({LINE2GENOTYPE[line]
                                           for line in cohort['line']})),
@@ -88,7 +88,7 @@ def column_cell(traces: dict[str, pd.DataFrame], target_nm: str,
 
 def window_traces(group: PhotometrySessionGroup, window: str) -> pd.DataFrame:
     """One ``config.RESPONSES`` window's averages for every population, as
-    ``scripts/responses.py → plot_trace_figures`` computes them: the trials
+    ``scripts/response_encoding.py → plot_trace_figures`` computes them: the trials
     that window's models fitted (its stored magnitude table), each cut masked
     at the window's masking events and baseline-subtracted, averaged by
     contrast and outcome with a mouse-centered SEM. Reads the store."""
@@ -197,7 +197,7 @@ def main() -> None:
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), one=_get_default_connection(),
         h5_dir=SESSIONS_H5_DIR)
-    # The responses analysis's scope (scripts/responses.py)
+    # The encoding analysis's scope (scripts/response_encoding.py)
     group.filter_sessions(session_types=('biased', 'ephys'))
     traces = {window: window_traces(group, window)
               for window in {window for window, _ in COLUMNS.values()}}

@@ -202,7 +202,7 @@ def load_session_measures(ps: PhotometrySession, k: int) -> dict:
     per :data:`MEASURE_LABELS` entry, measured off the stored photometry
     response cut with that ``config.RESPONSES`` entry's window, masking
     chronology and baseline rule — the measurement
-    ``scripts/responses.py`` fits its models on. A session recording from two
+    ``scripts/response_encoding.py`` fits its models on. A session recording from two
     fibers contributes each trial twice, once per fiber, since the measures are
     the fiber's and the trial columns are the session's. A fit column named like
     a measure is dropped for the measure, as the stored trials' columns win over

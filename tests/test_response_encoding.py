@@ -1,4 +1,4 @@
-"""Tests for scripts/responses.py movement-encoding wiring."""
+"""Tests for scripts/response_encoding.py."""
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
@@ -11,8 +11,8 @@ from iblnm.config import (RESPONSE_DROPPED_TERMS, RESPONSE_MAGNITUDE_COLUMNS,
                           RESPONSES, STIM_ONSET_EVENT)
 from iblnm.data import PhotometrySession
 
-# The fullest label table: five mains and seven interactions.
-_FEEDBACK_TERMS = RESPONSE_DROPPED_TERMS['feedback_times']
+# The fullest label table: five mains and one interaction.
+_FEEDBACK_TERMS = RESPONSE_DROPPED_TERMS['feedback']
 
 
 def _make_group(magnitudes, regressors):
@@ -147,7 +147,7 @@ class TestConditionTraces:
     def test_uncorrected_means_are_the_raw_trace_means(self):
         """With the correction off, each condition's mean at each time point is
         the plain trial mean of the traces as stored."""
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         rec, ps = self._recording([[0., 1., 2., 3., 4.],
                                    [2., 3., 4., 5., 6.]])
         agg = condition_traces([(rec, ps)], self._trials(2),
@@ -163,7 +163,7 @@ class TestConditionTraces:
         single sample at -0.1 s. The first trial's feedback lands at 0.15 s, so
         its 0.2 s sample is masked and only the second trial is averaged there.
         """
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         rec, ps = self._recording([[0., 1., 2., 3., 4.],
                                    [2., 3., 4., 5., 6.]],
                                   feedback_lags=[0.15, 10.0])
@@ -177,7 +177,7 @@ class TestConditionTraces:
         """The masking events come from the run's ``config.RESPONSES`` entry,
         so a window with none — the pre-stimulus ``baseline`` — averages every
         sample the cut holds, feedback included."""
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         rec, ps = self._recording([[0., 1., 2., 3., 4.],
                                    [2., 3., 4., 5., 6.]],
                                   feedback_lags=[0.15, 10.0])
@@ -211,7 +211,7 @@ class TestConditionTraces:
     def test_each_mode_weights_its_own_unit(self, mode, expected, n):
         """The same traces reduce to a different mean under each mode, and ``n``
         reports the units the SEM was taken over."""
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         recordings, trials = self._uneven_cohort()
 
         agg = condition_traces(recordings, trials, ['feedback_times'],
@@ -224,7 +224,7 @@ class TestConditionTraces:
         """A unit the cell factors do not hold — the ``fiber`` the caller's
         trials carry — is still kept apart in the cells: m1's two fibers and
         m2's one are averaged as three equal units."""
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         recordings, trials = self._uneven_cohort()
         trials['fiber'] = trials['eid'].map({'e1': 'a', 'e2': 'b', 'e3': 'c'})
         trials['state'] = 'engaged'
@@ -241,8 +241,8 @@ class TestConditionTraces:
         """Each session's per-condition averages are the same table whichever
         average is asked for, so one pass over the store answers both: only
         how they are combined afterwards differs."""
-        import scripts.responses as responses
-        from scripts.responses import condition_traces
+        import scripts.response_encoding as responses
+        from scripts.response_encoding import condition_traces
         recordings, trials = self._uneven_cohort()
 
         stored = []
@@ -260,8 +260,8 @@ class TestConditionTraces:
         survives the recording that produced it: the frame handed to the
         reduction carries one row per condition per recording — here 3
         recordings x 5 time points — not one per trial x time point."""
-        import scripts.responses as responses
-        from scripts.responses import condition_traces
+        import scripts.response_encoding as responses
+        from scripts.response_encoding import condition_traces
         recordings, trials = self._uneven_cohort()
 
         with patch.object(responses, 'aggregate_conditions') as reduce_:
@@ -275,7 +275,7 @@ class TestConditionTraces:
         """The frame handed in is the trial set, with no selection re-derived:
         the stored magnitudes already carry the trials the models fitted, so
         every row of them is averaged."""
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         rec, ps = self._recording([[0.] * 5, [10.] * 5, [100.] * 5])
         trials = self._trials(3)
         trials['probabilityLeft'] = [0.5, 0.8, 0.5]
@@ -292,7 +292,7 @@ class TestConditionTraces:
         ``RESPONSE_MAGNITUDE_COLUMNS`` plus whichever factors the run's
         ``RESPONSES`` entry derived, so the conditions averaged within must be
         drawn from that set alone."""
-        from scripts.responses import condition_traces
+        from scripts.response_encoding import condition_traces
         rec, ps = self._recording([[0., 1., 2., 3., 4.],
                                    [2., 3., 4., 5., 6.]])
         trials = self._trials(2)
@@ -332,7 +332,7 @@ class _LinkSession:
              'stimOnTrigger_times': [2.0, 5.0, 8.0],
              'feedback_times': [2.5, 5.5, 8.5]})
         self.trials = self._trials
-        self.wheel_velocity = self.wheel_speed_around_events(2.0)
+        self.wheel_mean_speed = np.array([1.5, 2.0, 2.5])
         self.fits = pd.DataFrame({'predictor': ['contrast'],
                                   'delta_r2': [0.04]})
         self.fitted = None
@@ -351,30 +351,16 @@ class _LinkSession:
                 (name, args, kwargs))
         raise AttributeError(name)
 
-    def wheel_speed_around_events(self, velocity, event='stimOnTrigger_times',
-                                  span=(0.0, 0.4), fs=1000):
-        """A wheel velocity of ``velocity`` over ``span`` s after each trial's
-        ``event`` and 0 elsewhere, so any window inside ``span`` averages to
-        its magnitude."""
-        times = np.arange(0, 12, 1 / fs)
-        inside = np.zeros_like(times, dtype=bool)
-        for onset in self._trials[event]:
-            inside |= (times >= onset + span[0]) & (times <= onset + span[1])
-        return pd.Series(np.where(inside, velocity, 0.0), index=times)
-
-    def extract_responses(self, signals, events=None, window=None):
-        """The real cut: the wheel speed is computed from what it returns."""
-        self.called.append(('extract_responses', (signals,),
-                            {'events': events, 'window': window}))
-        return PhotometrySession.extract_responses(self, signals, events,
-                                                   window)
+    def load_mean_speed(self):
+        """The stored per-trial wheel speed, one value per trial."""
+        return self.wheel_mean_speed
 
     def add_trial_columns(self, frame, name='mean_speed'):
         """The real join, kept on the frame ``filter_trials`` narrows.
 
         Unlike the load and extract steps, this one leaves something the fit
-        reads back — the reaction-time bin, the wheel speed — so the stub does
-        the work rather than only recording the call.
+        reads back — the wheel speed — so the stub does the work rather than
+        only recording the call.
         """
         self.called.append(('add_trial_columns', (frame,), {}))
         self._trials = PhotometrySession.add_trial_columns(self, frame, name)
@@ -404,7 +390,7 @@ class TestLinkFunctions:
     reference to a group."""
 
     def test_fit_session_forwards_its_arguments_and_returns_three_frames(self):
-        from scripts.responses import MODEL_TRIAL_CRITERIA, fit_session
+        from scripts.response_encoding import MODEL_TRIAL_CRITERIA, fit_session
         ps = _LinkSession()
         dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
         donors = {'eid-1': 'donor'}
@@ -416,7 +402,7 @@ class TestLinkFunctions:
         # the shared criteria, which the donors read, do not require it.
         criteria = {**MODEL_TRIAL_CRITERIA,
                     'complete': [*MODEL_TRIAL_CRITERIA['complete'],
-                                 'wheel_speed']}
+                                 'mean_speed']}
         assert ps.fitted == (dropped_terms, donors, criteria)
         assert fits is ps.fits
         # The fitting loop leaves the mask on one fiber x event; the same
@@ -429,7 +415,7 @@ class TestLinkFunctions:
     def test_fit_session_applies_the_criteria_it_is_passed(self):
         """A caller's own trial selection replaces the module's, still with
         the wheel-speed control required present on top."""
-        from scripts.responses import MODEL_TRIAL_CRITERIA, fit_session
+        from scripts.response_encoding import MODEL_TRIAL_CRITERIA, fit_session
         ps = _LinkSession()
         dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
         custom = {**MODEL_TRIAL_CRITERIA,
@@ -440,7 +426,7 @@ class TestLinkFunctions:
                     criteria=custom)
 
         expected = {**custom,
-                    'complete': [*custom['complete'], 'wheel_speed']}
+                    'complete': [*custom['complete'], 'mean_speed']}
         assert ps.fitted[2] == expected
         assert ps.filtered == expected
 
@@ -448,7 +434,7 @@ class TestLinkFunctions:
         """The third frame is taken before the mask exists, so it keeps the
         trial the filtered view drops — the trial whose window was masked end
         to end is exactly what the masking diagnostic counts."""
-        from scripts.responses import fit_session
+        from scripts.response_encoding import fit_session
         ps = _LinkSession()
 
         magnitudes, _, unfiltered = fit_session(
@@ -460,22 +446,19 @@ class TestLinkFunctions:
         # Trial-level columns are joined on either side of the mask.
         assert 'side' in unfiltered.columns
 
-    @pytest.mark.parametrize('velocity', [2.0, -2.0])
-    def test_wheel_speed_is_the_mean_absolute_velocity_over_the_window(
-            self, velocity):
-        """A wheel turning at 2 rad/s either way across the entry's window,
-        and still outside it, scores 2 on every trial, magnitudes and
-        unfiltered frame alike."""
-        from scripts.responses import fit_session
+    @pytest.mark.parametrize('window', list(RESPONSES))
+    def test_mean_speed_is_the_stored_per_trial_speed(self, window):
+        """Every window joins the same per-trial movement speed, magnitudes
+        and unfiltered frame alike, whichever interval it measures."""
+        from scripts.response_encoding import fit_session
         ps = _LinkSession()
-        ps.wheel_velocity = ps.wheel_speed_around_events(velocity)
 
         magnitudes, _, unfiltered = fit_session(
-            ps, RESPONSES['stimulus'],
+            ps, RESPONSES[window],
             {'contrast': ('{response} ~ contrast', ['contrast'])}, {})
 
-        assert unfiltered['wheel_speed'].tolist() == pytest.approx([2.0] * 3)
-        assert magnitudes['wheel_speed'].tolist() == pytest.approx([2.0] * 2)
+        assert unfiltered['mean_speed'].tolist() == [1.5, 2.0, 2.5]
+        assert magnitudes['mean_speed'].tolist() == [1.5, 2.0]
 
     @pytest.mark.parametrize('window', list(RESPONSES))
     def test_the_entry_defines_the_measurement(self, window):
@@ -483,7 +466,7 @@ class TestLinkFunctions:
         averaged, the events masked past, whether the baseline is subtracted
         and the one event measured, so a `baseline` run measures the
         pre-stimulus interval and a run carries a single event throughout."""
-        from scripts.responses import fit_session
+        from scripts.response_encoding import fit_session
         ps = _LinkSession()
         entry = RESPONSES[window]
 
@@ -498,61 +481,6 @@ class TestLinkFunctions:
                              {'events': [entry['event']]})]
 
 
-class TestReactionTimeBins:
-    """``reaction_time_bin`` is the session's own reaction-time terciles, cut
-    onto the trials table by the fitting pass."""
-
-    @staticmethod
-    def _bin(reaction_times):
-        """The binning as ``fit_session`` applies it, for a bare array."""
-        from scripts.responses import TERCILE_LABELS
-        return pd.qcut(pd.Series(reaction_times), 3,
-                       labels=TERCILE_LABELS).astype(str)
-
-    def test_fit_session_bins_before_fitting(self):
-        from scripts.responses import fit_session
-        ps = _LinkSession()
-        entry = {**RESPONSES['stimulus'],
-                 'ANOVA': {'side': [], 'reaction_time_bin': []}}
-
-        magnitudes, _, _ = fit_session(
-            ps, entry, {'contrast': ('{response} ~ contrast', ['contrast'])},
-            {})
-
-        assert set(magnitudes['reaction_time_bin']) <= {'low', 'mid', 'high'}
-
-    def test_bins_are_ordered_terciles_of_the_session(self):
-        """Three near-equal bins, ordered low to high by reaction time."""
-        rng = np.random.default_rng(0)
-        reaction_times = rng.uniform(0.1, 0.5, 30)
-
-        binned = self._bin(reaction_times)
-
-        counts = binned.value_counts()
-        assert len(counts) == 3
-        assert counts.max() - counts.min() <= 2
-        means = pd.Series(reaction_times).groupby(binned).mean()
-        assert means['low'] < means['mid'] < means['high']
-
-    def test_binned_factor_keeps_every_subject_complete(self):
-        """Each session yields all three bins, so no subject loses a cell."""
-        from tests.test_data import _make_group_with_events
-        group, magnitudes = _make_group_with_events()
-        binned = pd.concat(
-            [session.assign(
-                reaction_time_bin=self._bin(session['reaction_time']).values)
-             for _, session in magnitudes.groupby('eid')], ignore_index=True)
-
-        result = group.response_anovaRM_fit(
-            binned, {'reaction_time_bin': [], 'side': []},
-            min_trials=5, min_subjects=2)
-
-        assert len(result) > 0
-        for table in result.values():
-            assert (table['n_subjects'] == 3).all()
-            assert (table['n_subjects_dropped'] == 0).all()
-
-
 class TestPrepareDonor:
     """The first pass's link function, against real sessions.
 
@@ -564,7 +492,7 @@ class TestPrepareDonor:
 
     def test_donor_frame_is_built_without_loading_photometry(self, monkeypatch):
         from iblnm.config import PERSESSION_REGRESSORS
-        from scripts.responses import prepare_donor
+        from scripts.response_encoding import prepare_donor
         from tests.test_data import _donorless_session
 
         ps = _donorless_session(unusable_trials=True)
@@ -582,7 +510,7 @@ class TestPrepareDonor:
         than the same session's focal cells, which also drop the trials whose
         response is null."""
         from iblnm.data import response_column
-        from scripts.responses import (MODEL_TRIAL_CRITERIA,
+        from scripts.response_encoding import (MODEL_TRIAL_CRITERIA,
                                        prepare_donor)
         from tests.test_data import (_add_second_recording, _donorless_session,
                                      _make_session_for_persession,
@@ -596,10 +524,8 @@ class TestPrepareDonor:
         expected = ((trials['choice'] != 0)
                     & (trials['response_times']
                        - trials['stimOnTrigger_times'] > 0.05)
-                    & (trials['firstMovement_times']
-                       - trials['stimOnTrigger_times'] > 0)
-                    & trials[['contrast', 'stim_side',
-                              'feedbackType']].notna().all(axis=1)).sum()
+                    & trials[['contrast', 'stim_side', 'feedbackType',
+                              'iti']].notna().all(axis=1)).sum()
 
         criteria = dict(MODEL_TRIAL_CRITERIA)
         ps.add_trial_columns(ps.cell_magnitudes('DR-l', STIM_ONSET_EVENT))
@@ -607,7 +533,8 @@ class TestPrepareDonor:
             **{**criteria,
                'complete': [*criteria['complete'],
                             response_column('DR-l', STIM_ONSET_EVENT)]})
-        donor = prepare_donor(_donorless_session(unusable_trials=True))
+        donor = prepare_donor(_donorless_session(unusable_trials=True,
+                                                 n_trials=len(trials)))
 
         assert len(donor.frame) == expected
         assert len(donor.frame) > len(ps.trials)
@@ -619,10 +546,11 @@ class TestPrepareDonor:
         `np.where`, so a blank `stim_side` or `feedbackType` comes out as the
         opposite level rather than as a blank — nothing downstream could catch
         it. Four of the fixture's defective trials are the criteria's whole
-        job: no log, and the three blanks. The fifth, trial 1, lacks only a
-        peak velocity, which no response model reads, so it survives.
+        job: no ``iti`` on the first, and the three blanks. The fifth, trial
+        1, lacks only a mean speed, which a donor never carries, so it
+        survives.
         """
-        from scripts.responses import prepare_donor
+        from scripts.response_encoding import prepare_donor
         from tests.test_data import _donorless_session
 
         donor = prepare_donor(_donorless_session(unusable_trials=True))
@@ -632,7 +560,7 @@ class TestPrepareDonor:
 
     def test_donor_frame_applies_the_criteria_it_is_passed(self):
         """A bound the caller adds drops the trials outside it."""
-        from scripts.responses import MODEL_TRIAL_CRITERIA, prepare_donor
+        from scripts.response_encoding import MODEL_TRIAL_CRITERIA, prepare_donor
         from tests.test_data import _donorless_session
 
         custom = {**MODEL_TRIAL_CRITERIA,
@@ -646,7 +574,7 @@ class TestPrepareDonor:
         assert list(bounded['trial']) == [t for t in default if t < 50]
 
     def test_donor_frame_preserves_trial_order(self):
-        from scripts.responses import prepare_donor
+        from scripts.response_encoding import prepare_donor
         from tests.test_data import _donorless_session
 
         ps = _donorless_session()
@@ -688,7 +616,7 @@ class TestComputeMaskingDiagnostics:
         return _make_group(magnitudes, regressors)[1]
 
     def _cell(self, masked_fractions, reaction_times=None):
-        from scripts.responses import compute_masking_diagnostics
+        from scripts.response_encoding import compute_masking_diagnostics
         frame = compute_masking_diagnostics(
             self._magnitudes(masked_fractions, reaction_times),
             window=self._WINDOW)
@@ -724,7 +652,7 @@ class TestComputeMaskingDiagnostics:
         report, so it must survive into the count. Re-deriving a modeling
         selection here would drop it and report no masking at all.
         """
-        from scripts.responses import compute_masking_diagnostics
+        from scripts.response_encoding import compute_masking_diagnostics
         magnitudes = self._magnitudes([1.0, 0.0])
         magnitudes['choice'] = [0, 1]
         magnitudes['response'] = [np.nan, 1.0]
@@ -738,7 +666,7 @@ class TestComputeMaskingDiagnostics:
     def test_cells_split_by_target_event_contrast_and_feedback(self):
         """The frame's grain: one row per (target_NM, event, contrast,
         feedbackType), carrying the schema's columns."""
-        from scripts.responses import compute_masking_diagnostics
+        from scripts.response_encoding import compute_masking_diagnostics
         from iblnm.config import MASKING_DIAGNOSTIC_COLUMNS
         magnitudes = self._magnitudes([0.0] * 4)
         magnitudes['contrast'] = [100.0, 100.0, 0.0, 0.0]
@@ -772,7 +700,7 @@ class TestPlotTraceFigures:
         """A two-region session is read once and yields both its recordings;
         a region carrying no stored cut yields nothing, as in the modelling
         pass, rather than aborting the cohort."""
-        from scripts.responses import _cohort_recordings
+        from scripts.response_encoding import _cohort_recordings
         (tmp_path / 'e1.h5').touch()
         session = MagicMock(filepath=tmp_path / 'e1.h5')
         session.photometry_responses = {'VTA': 'cut'}
@@ -788,7 +716,7 @@ class TestPlotTraceFigures:
         assert session.load_h5.call_count == 1
 
     def test_one_figure_per_cohort(self, tmp_path):
-        from scripts import responses
+        from scripts import response_encoding as responses
         with patch.object(responses, 'condition_traces',
                           return_value=self._aggregate()):
             responses.plot_trace_figures(
@@ -800,7 +728,7 @@ class TestPlotTraceFigures:
     def test_insets_only_where_configured(self, tmp_path):
         """The small-response cohorts named in ``TRACE_INSET_TARGETNMS`` get
         their panels redrawn on their own scale; the others do not."""
-        from scripts import responses
+        from scripts import response_encoding as responses
         from iblnm.config import TRACE_INSET_TARGETNMS
         with ExitStack() as stack:
             stack.enter_context(patch.object(responses, 'condition_traces',
@@ -824,7 +752,7 @@ class TestPlotTraceFigures:
         highest SEM band among them plus a margin, so no trace is clipped and
         the figures still read side by side. The drawer is told the scale
         changed, and no inset is drawn on it."""
-        from scripts import responses
+        from scripts import response_encoding as responses
         # Cohorts come up in sorted order: DR-5HT, then VTA-DA.
         aggregates = [self._aggregate().assign(mean=[0.5, -2.0, 1.0]),
                       self._aggregate().assign(mean=[-0.5, 1.0, 2.0])]
@@ -856,7 +784,7 @@ class TestPlotResponseFigures:
     """The contrast curves: aggregated in the script, drawn by ``vis``."""
 
     def test_one_file_per_target_event_and_mode(self, tmp_path):
-        from scripts.responses import plot_response_figures
+        from scripts.response_encoding import plot_response_figures
         plot_response_figures(_make_movement_group(n_per_cell=5)[1], tmp_path)
 
         names = {p.name for p in tmp_path.glob('*.svg')}
@@ -869,7 +797,7 @@ class TestPlotResponseFigures:
     def test_targets_share_ylim_within_event_and_mode(self, tmp_path):
         """Every target's figure of one event and mode spans the same y-range,
         one covering every target's error bars."""
-        from scripts import responses
+        from scripts import response_encoding as responses
         _, magnitudes = _make_movement_group(n_per_cell=5)
 
         with patch.object(responses, 'plot_relative_contrast') as drawer:
@@ -892,7 +820,7 @@ class TestPlotResponseFigures:
     def test_hands_the_drawer_pooled_condition_means(self, tmp_path):
         """The frame ``plot_relative_contrast`` receives is the pooled mean of
         that cohort-event's trials, one row per (side, contrast, outcome)."""
-        from scripts import responses
+        from scripts import response_encoding as responses
         _, magnitudes = _make_movement_group(n_per_cell=5)
         magnitudes = magnitudes[magnitudes['event'] == 'stimOnTrigger_times']
 
@@ -913,7 +841,7 @@ class TestPlotMaskingFigures:
     """The masking diagnostics save loop: one figure per cohort-event."""
 
     def test_one_file_per_target_and_event(self, tmp_path):
-        from scripts.responses import plot_masking_figures
+        from scripts.response_encoding import plot_masking_figures
         diagnostics = pd.DataFrame([
             {'target_NM': target_nm, 'event': event, 'contrast': 100.0,
              'feedbackType': 1, 'n_trials': 50, 'masked_fraction_mean': 0.2,
@@ -930,29 +858,33 @@ class TestPlotMaskingFigures:
 
 class TestTargetPvalueTable:
     """The per-target swap test, derived from the stored nulls without
-    refitting and corrected within target × event × term class."""
+    refitting and corrected within target × window × term class."""
 
-    def test_qvalue_families_are_target_event_term_class(self):
-        """Two targets, one event, all twelve labels: the q-values form four
-        families of sizes 5, 7, 5, 7, and each family's q-values are the
-        Benjamini-Hochberg correction of that family's p-values alone."""
+    def test_qvalue_families_are_target_window_term_class(self):
+        """One target, the stimulus and feedback windows' labels: the q-values
+        form four families — 3 and 1 stimulus labels, 5 and 1 feedback — and
+        each family's q-values are the Benjamini-Hochberg correction of that
+        family's p-values alone. Rows are kept apart by window, which the
+        table carries."""
         from iblnm.analysis import add_fdr_qvalues
-        from scripts.responses import target_pvalue_table
+        from scripts.response_encoding import target_pvalue_table
         rng = np.random.default_rng(0)
         ols = pd.DataFrame([
-            {'eid': f'{target}{i}', 'subject': f'{target}m{i % 2}',
-             'target_NM': target, 'brain_region': target.split('-')[0],
-             'event': 'stimOnTrigger_times', 'predictor': predictor,
+            {'eid': f'e{i}', 'subject': f'm{i % 2}', 'window': window,
+             'target_NM': 'VTA-DA', 'brain_region': 'VTA',
+             'event': RESPONSES[window]['event'], 'predictor': predictor,
              'delta_r2': 0.01, 'delta_r2_above_null': 0.008,
              'likelihood_ratio': rng.chisquare(1),
              'null': rng.chisquare(1, size=20), 'n_donors': 20}
-            for target in ('VTA-DA', 'DR-5HT') for i in range(4)
-            for predictor in _FEEDBACK_TERMS])
+            for window in ('stimulus', 'feedback') for i in range(4)
+            for predictor in RESPONSE_DROPPED_TERMS[window]])
 
         table = target_pvalue_table(ols)
 
-        families = table.groupby(['target_NM', 'term_class'], sort=False)
-        assert sorted(families.size()) == [5, 5, 7, 7]
+        families = table.groupby(['window', 'term_class'], sort=False)
+        assert families.size().to_dict() == {
+            ('stimulus', 'main'): 3, ('stimulus', 'interaction'): 1,
+            ('feedback', 'main'): 5, ('feedback', 'interaction'): 1}
         for _, family in families:
             alone = add_fdr_qvalues(family.drop(columns='q_value'))
             assert family['q_value'].to_numpy() == pytest.approx(
@@ -1011,7 +943,7 @@ class TestPlotPersessionFigures:
         """``dropone_ylim`` spans the class's ``delta_r2_above_null`` with a
         5% pad, and has no range to give when the values are absent or all
         equal."""
-        from scripts.responses import dropone_ylim
+        from scripts.response_encoding import dropone_ylim
         from iblnm.vis import dropone_term_classes
         frame = self._stub_frame()
 
@@ -1028,7 +960,7 @@ class TestPlotPersessionFigures:
         interaction figure, plus the single full-model R² figure, and no
         per-label figure. This exercises the real figures rather than a
         mock."""
-        from scripts import responses
+        from scripts import response_encoding as responses
         results = self._two_target_frame()
 
         fig_dir = tmp_path / 'models'
@@ -1042,12 +974,32 @@ class TestPlotPersessionFigures:
                          'response_ols_models_total_r2.svg'}
         assert all(p.stat().st_size > 0 for p in fig_dir.glob('*.svg'))
 
+    def test_a_window_without_interactions_draws_its_mains_alone(
+            self, tmp_path):
+        """The baseline window tests one main effect and no interaction: each
+        target gets its main-effect figure and no empty interaction figure,
+        and the full-model R² is read off that main effect, whose reference
+        is the window's only model."""
+        from scripts import response_encoding as responses
+        baseline = RESPONSE_DROPPED_TERMS['baseline']
+        results = self._stub_frame()
+        results = results[results['predictor'] == 'log_iti'].assign(
+            event=STIM_ONSET_EVENT)
+        fig_dir = tmp_path / 'models'
+        fig_dir.mkdir()
+
+        responses.plot_model_figures(results, self._target_table(results),
+                                     fig_dir, baseline)
+
+        assert {p.name for p in fig_dir.glob('*.svg')} == {
+            'VTA-DA_main.svg', 'response_ols_models_total_r2.svg'}
+
     def test_ylim_per_target_and_term_class_from_its_own_rows(self, tmp_path):
         """Each figure spans its own target's ΔR² over its own term class, and
         is handed that class's labels, from the label table given, and the
         per-target table."""
         import matplotlib.pyplot as plt
-        from scripts import responses
+        from scripts import response_encoding as responses
         from iblnm.vis import dropone_term_classes
 
         fig_dir = tmp_path / 'models'
@@ -1083,7 +1035,7 @@ class TestWindowOutputs:
 
     def test_directories_are_created_under_the_window(self, tmp_path,
                                                       monkeypatch):
-        from scripts import responses
+        from scripts import response_encoding as responses
         monkeypatch.setattr(responses, 'RESPONSES_DIR', tmp_path / 'results')
         monkeypatch.setattr(responses, 'RESPONSE_FIGURES_DIR',
                             tmp_path / 'figures')
@@ -1098,7 +1050,7 @@ class TestWindowOutputs:
     def test_result_paths_sit_in_the_window_directory(self, tmp_path):
         """The frame names are relative, so the run's directory decides where
         they are written and read back."""
-        from scripts.responses import RESULT_FPATHS, result_paths
+        from scripts.response_encoding import RESULT_FPATHS, result_paths
         paths = result_paths(tmp_path / 'stimulus')
 
         assert set(paths) == set(RESULT_FPATHS)
@@ -1110,7 +1062,7 @@ class TestWindowOutputs:
         """The entry the run used is written beside its tables; the tuple
         window comes back as a list, and every other value unchanged."""
         import json
-        from scripts.responses import write_run_config
+        from scripts.response_encoding import write_run_config
         entry = RESPONSES[window]
 
         path = write_run_config(entry, tmp_path)
@@ -1126,30 +1078,30 @@ class TestParseArgs:
 
     @pytest.mark.parametrize('window', list(RESPONSES))
     def test_each_window_is_accepted(self, window):
-        from scripts.responses import parse_args
+        from scripts.response_encoding import parse_args
         args = parse_args([window])
 
         assert args.window == window
 
     def test_unknown_window_is_rejected(self):
-        from scripts.responses import parse_args
+        from scripts.response_encoding import parse_args
         with pytest.raises(SystemExit):
             parse_args(['no_such_window'])
 
     def test_window_is_mandatory(self):
         """No window means no analysis unit, so the run cannot be inferred."""
-        from scripts.responses import parse_args
+        from scripts.response_encoding import parse_args
         with pytest.raises(SystemExit):
             parse_args([])
 
     def test_reprocess_is_off_unless_named(self):
-        from scripts.responses import parse_args
+        from scripts.response_encoding import parse_args
 
         assert parse_args(['feedback']).reprocess is False
         assert parse_args(['feedback', '--reprocess']).reprocess is True
 
     def test_normalize_eta_is_off_unless_named(self):
-        from scripts.responses import parse_args
+        from scripts.response_encoding import parse_args
 
         assert parse_args(['feedback']).normalize_eta is False
         assert parse_args(['feedback', '--normalize-eta']).normalize_eta is True
@@ -1184,7 +1136,7 @@ class TestReadResultFrames:
     def test_narrows_keyed_frames(self, tmp_path):
         """A file covering a session the group's filters dropped is narrowed on
         load."""
-        from scripts.responses import read_result_frames
+        from scripts.response_encoding import read_result_frames
         frames = read_result_frames(self._group(tmp_path),
                                     self._write(tmp_path))
 
@@ -1194,7 +1146,7 @@ class TestReadResultFrames:
         """Both passes go through ``process``; reading the cached files runs
         neither."""
         from iblnm.data import PhotometrySessionGroup
-        from scripts.responses import read_result_frames
+        from scripts.response_encoding import read_result_frames
         group = self._group(tmp_path)
         paths = self._write(tmp_path)
 
@@ -1214,9 +1166,9 @@ class TestTwoPassRun:
     """
 
     @staticmethod
-    def _run(tmp_path):
+    def _run(tmp_path, window='stimulus'):
         from tests.test_data import _persession_group
-        from scripts.responses import fit_session, prepare_donor
+        from scripts.response_encoding import fit_session, prepare_donor
         group = _persession_group(
             tmp_path, [('eid-0', 'subj-0', 'VTA-r', 'r', 'VTA-DA'),
                        ('eid-1', 'subj-1', 'DR-l', 'l', 'DR-5HT')],
@@ -1224,9 +1176,8 @@ class TestTwoPassRun:
 
         donors = group.collect_donor_frames(group.process(prepare_donor))
         returns = [frames for frames in
-                   group.process(fit_session, entry=RESPONSES['stimulus'],
-                                 dropped_terms=RESPONSE_DROPPED_TERMS[
-                                     STIM_ONSET_EVENT],
+                   group.process(fit_session, entry=RESPONSES[window],
+                                 dropped_terms=RESPONSE_DROPPED_TERMS[window],
                                  donors=donors)
                    if frames is not None]
         magnitudes = pd.concat([frames[0] for frames in returns],
@@ -1242,14 +1193,25 @@ class TestTwoPassRun:
         donors = self._run(tmp_path)[0]
         assert list(donors) == ['eid-0', 'eid-1']
 
-    def test_wheel_speed_is_held_but_never_scored(self, tmp_path):
-        """The fits are scored for the drop-one labels alone, and the stored
-        magnitudes carry the control every model held, on every row."""
+    @pytest.mark.parametrize('window, labels', [
+        ('baseline', {'log_iti'}),
+        ('stimulus', {'log_iti', 'contrast', 'side', 'contrast:side'})])
+    def test_each_window_scores_its_own_labels(self, tmp_path, window,
+                                               labels):
+        """The window's label table decides what is scored: the baseline
+        tests the inter-trial interval alone, the stimulus window adds the
+        stimulus terms."""
+        _, _, ols, _ = self._run(tmp_path, window)
+
+        assert set(ols['predictor']) == labels
+
+    def test_mean_speed_is_held_but_never_scored(self, tmp_path):
+        """The stored magnitudes carry the movement control every model held,
+        on every row, and no fit is scored for it."""
         _, magnitudes, ols, _ = self._run(tmp_path)
 
-        assert set(ols['predictor']) == set(
-            RESPONSE_DROPPED_TERMS[STIM_ONSET_EVENT])
-        assert magnitudes['wheel_speed'].notna().all()
+        assert 'mean_speed' not in set(ols['predictor'])
+        assert magnitudes['mean_speed'].notna().all()
 
     def test_written_magnitudes_are_the_fitted_trials(self, tmp_path):
         """The stored table carries the rows the models were fitted on: every
@@ -1321,12 +1283,12 @@ class TestReprocessWiring:
         assert 'workers=' not in src.replace('`workers=1`', '')
         assert '--workers' not in src
 
-    def test_fits_and_figures_take_the_windows_event_table(self):
-        """The window's event picks its label table, which the fitting pass
-        and the figures both take."""
+    def test_fits_and_figures_take_the_windows_table(self):
+        """The window picks its label table, which the fitting pass and the
+        figures both take."""
         _, main_block = _responses_source()
         reprocess, default = _reprocess_and_default_branches()
-        assert ("dropped_terms = RESPONSE_DROPPED_TERMS[entry['event']]"
+        assert ("dropped_terms = RESPONSE_DROPPED_TERMS[args.window]"
                 in main_block)
         assert 'dropped_terms=dropped_terms' in reprocess
         assert ("plot_model_figures(ols, target_pvalues, fig_dirs['models'],"
@@ -1339,10 +1301,12 @@ class TestReprocessWiring:
 
     def test_target_table_written_as_csv_on_every_run(self):
         """The per-target test runs after the branches rejoin, unconditionally,
-        and its table is written beside the ANOVA CSV."""
+        and its table is written beside the ANOVA CSV, the fits tagged with
+        the run's window."""
         _, default = _reprocess_and_default_branches()
         common = default.split('# Per-session OLS drop-one', 1)[1]
-        assert '\n    target_pvalues = target_pvalue_table(ols)\n' in common
+        assert ('\n    target_pvalues = target_pvalue_table('
+                'ols.assign(window=args.window))\n') in common
         assert "data_dir / 'ols_models_target.csv'" in common
         assert 'target_pvalues.to_csv(' in common
 
@@ -1355,10 +1319,10 @@ class TestReprocessWiring:
 
 
 def _responses_source():
-    """Return (full source, __main__ block) of scripts/responses.py."""
+    """Return (full source, __main__ block) of scripts/response_encoding.py."""
     from pathlib import Path
-    import scripts.responses
-    src = Path(scripts.responses.__file__).read_text()
+    import scripts.response_encoding
+    src = Path(scripts.response_encoding.__file__).read_text()
     main_block = src.split("if __name__ == '__main__':", 1)[1]
     return src, main_block
 

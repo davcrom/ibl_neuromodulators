@@ -30,7 +30,7 @@ def test_response_fit_returns_the_three_labels_per_recording():
     ps = _measured_session(ps)
     criteria = {**cosyne.RESPONSE_TRIAL_CRITERIA,
                 'complete': [*cosyne.RESPONSE_TRIAL_CRITERIA['complete'],
-                             'wheel_speed']}
+                             'mean_speed']}
 
     fits = ps.fit_responses(cosyne.RESPONSE_DROPPED_TERMS, {},
                             events=[STIM_ONSET_EVENT], **criteria)
@@ -66,7 +66,7 @@ def test_baseline_formula_holds_the_task_and_baseline_only():
     terms = set(formula_terms(cosyne.BASELINE_FORMULA))
     assert {'side', 'C(contrast)', 'C(block_side)', 'quiescence',
             'baseline'} <= terms
-    assert not terms & {'stimulus_slope', 'wheel_speed', 'relative_contrast',
+    assert not terms & {'stimulus_slope', 'mean_speed', 'relative_contrast',
                         'C(relative_contrast)'}
 
 

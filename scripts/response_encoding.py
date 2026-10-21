@@ -1,11 +1,14 @@
 """
-Response Analysis Pipeline
+Response Encoding Models
 
-One `config.RESPONSES` window per invocation, named on the command line: the
-entry supplies the event, the measured window, the baseline correction, the
-masking chronology and the ANOVA design, and its outputs go under a directory
-of its own name. Nothing here compares windows, so a run touches one window's
-outputs and no other's.
+Activity in one `config.RESPONSES` window explained by the task variables
+defined by that point in the trial. The window is named on the command line:
+its entry supplies the event, the measured window, the baseline correction,
+the masking chronology and the ANOVA design, its `config.RESPONSE_DROPPED_TERMS`
+entry the drop-one labels, and its outputs go under a directory of its own
+name. Nothing here compares windows, so a run touches one window's outputs and
+no other's. Every model holds the per-trial `mean_speed` (first movement to
+response) as its movement control.
 
 Three passes over the biased and ephys sessions. The first prepares each
 session's donor frame, the pool the cross-session swap null draws from; the
@@ -18,17 +21,19 @@ frame. The plotting pass reads those frames, condition-averages the store's
 peri-event cuts, and draws the figures.
 
 Output:
-    results/responses/{window}/    — one parquet per result frame, the
-                                     repeated-measures ANOVA table as CSV, and
-                                     config.json, the entry the run used
-    figures/responses/{window}/    — contrast_curves/, event_triggered_averages/,
-                                     diagnostics/, models/
+    results/response_encoding/{window}/  — one parquet per result frame, the
+                                           per-target swap test and the
+                                           repeated-measures ANOVA as CSV, and
+                                           config.json, the entry the run used
+    figures/response_encoding/{window}/  — contrast_curves/,
+                                           event_triggered_averages/,
+                                           diagnostics/, models/
 
 Usage:
-    python scripts/responses.py stimulus              # plot from existing parquet files
-    python scripts/responses.py stimulus --reprocess  # re-extract + re-fit, then plot
-    python scripts/responses.py baseline --reprocess  # the pre-stimulus window
-    python scripts/responses.py stimulus --normalize-eta  # traces scaled per cohort
+    python -m scripts.response_encoding stimulus              # plot from existing parquet files
+    python -m scripts.response_encoding stimulus --reprocess  # re-extract + re-fit, then plot
+    python -m scripts.response_encoding baseline --reprocess  # the pre-stimulus window
+    python -m scripts.response_encoding stimulus --normalize-eta  # traces scaled per cohort
 """
 import argparse
 import json
@@ -47,7 +52,7 @@ from iblnm.config import (
     MASKING_DIAGNOSTIC_STATISTICS,
     RESPONSE_EVENTS, RESPONSES, FIGURE_DPI, RESPONSE_DROPPED_TERMS, TRACE_INSET_TARGETNMS,
     MIN_RESPONSE_TIME, PERSESSION_FDR_GROUP_COLS, PERSESSION_N_RESAMPLES,
-    PERSESSION_PVAL_SEED, RESPONSE_WINDOW,
+    PERSESSION_PVAL_SEED,
 )
 from iblnm import task
 from iblnm.data import (assemble_pvalue_table, DonorFrame, PhotometrySession,
@@ -62,8 +67,7 @@ from iblnm.vis import (
     plot_unique_contribution,
 )
 from iblnm.analysis import (add_fdr_qvalues, aggregate_conditions,
-                            aggregation_keys, band_ylim,
-                            compute_response_magnitude)
+                            aggregation_keys, band_ylim)
 
 
 # =========================================================================
@@ -95,10 +99,6 @@ _TRACE_KEYS = ['eid', 'subject', 'target_NM', 'brain_region']
 # average is narrowed to that schema before it gets here.
 TRACE_CELL_FACTORS = ['side', 'feedbackType', 'contrast', 'probabilityLeft',
                       'eid', 'brain_region', 'subject']
-
-# A `<column>_bin` trials column is that column cut into within-session
-# terciles, labelled low to high.
-TERCILE_LABELS = ('low', 'mid', 'high')
 
 # The trace panels' y-axis label once each cohort is divided by its own peak.
 NORMALIZED_TRACE_YLABEL = r'Normalized $\Delta F/F$'
@@ -406,13 +406,14 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
 # `side`, `choice_side` and `reward` through `np.where`, so a blank
 # `stim_side` or `feedbackType` would come out as the opposite level rather
 # than as a blank — the completeness entry is the only place that can catch
-# those. The reaction-time bound is what a completeness entry cannot say in
-# turn: a reaction time at or below zero is present but has no log.
+# those. `iti` is blank on a session's first trial, which has no previous
+# feedback. The response-time bound is what a completeness entry cannot say in
+# turn: a response time at or below zero is present but has no log.
 MODEL_TRIAL_CRITERIA = {
     'exclude_nogo': True,
     'min_response_time': MIN_RESPONSE_TIME,
-    'complete': ['contrast', 'stim_side', 'feedbackType', 'choice'],
-    'bounds': {'reaction_time': ('>', 0)},
+    'complete': ['contrast', 'stim_side', 'feedbackType', 'choice', 'iti'],
+    'bounds': {'response_time': ('>', 0)},
 }
 
 
@@ -496,7 +497,7 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     """Second pass: fit one session's drop-one models against the donor pool.
 
     Sequences the loading and the measurement the fit reads — the trials with
-    their timings, the ``wheel_speed`` control onto the trials table, and every
+    their timings, the ``mean_speed`` control onto the trials table, and every
     fiber's magnitude at the entry's one event — then fits, then re-applies
     ``criteria``, plus the control required present, with no
     fiber or event named so the
@@ -510,18 +511,16 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     entry : dict
         The run's ``config.RESPONSES`` entry: the event measured, the window
         averaged into a magnitude, whether the pre-event baseline is
-        subtracted, the events past which a trial's samples are blanked, and
-        the ANOVA factors whose binned members are cut against this session's
-        own quantiles.
+        subtracted, and the events past which a trial's samples are blanked.
     dropped_terms : dict
-        Drop-one label -> (reference formula, terms reduced out of it),
-        ``config.RESPONSE_DROPPED_TERMS``.
+        Drop-one label -> (reference formula, terms reduced out of it), the
+        window's ``config.RESPONSE_DROPPED_TERMS`` entry.
     donors : dict
         The whole pass's donor pool, keyed by eid; the session narrows it to
         the sessions its ``donor_scope`` admits.
     criteria : dict
         `PhotometrySession.filter_trials` keyword arguments selecting the
-        trials fitted, ``complete`` extended here with ``wheel_speed``.
+        trials fitted, ``complete`` extended here with ``mean_speed``.
         Defaults to ``MODEL_TRIAL_CRITERIA``.
 
     Returns
@@ -529,8 +528,7 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     magnitudes : pandas.DataFrame
         The filtered magnitude view with its trials joined on and coded
         relative to each recording's hemisphere — one row per recording x event
-        x trial, carrying the rows the models were fitted on, plus the entry's
-        binned ANOVA factors cut against this session's own quantiles.
+        x trial, carrying the rows the models were fitted on.
     fits : pandas.DataFrame
         This session's rows of the population OLS table.
     unfiltered : pandas.DataFrame
@@ -542,22 +540,9 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     """
     ps.load_trials()
     ps.extract_trial_timings()
-    # Terciles of this session's own reaction times, so every session yields
-    # all three bins and no subject loses a cell to the binning.
-    ps.add_trial_columns(
-        pd.qcut(ps.trials['reaction_time'], 3,
-                labels=TERCILE_LABELS).astype(str).values,
-        name='reaction_time_bin')
-    # The movement control: mean absolute wheel velocity over every sample of
-    # the entry's window at its event, neither masked nor baseline-corrected.
-    ps.load_wheel()
-    speed = ps.extract_responses(
-        {'wheel_speed': ps.wheel_velocity.abs()}, events=[entry['event']],
-        window=RESPONSE_WINDOW)['wheel_speed'].sel(event=entry['event'])
-    ps.add_trial_columns(pd.Series(
-        compute_response_magnitude(
-            speed.values, speed['time'].values, entry['window']),
-        index=speed['trial'].values, name='wheel_speed'))
+    # The movement control: mean absolute wheel velocity from first movement
+    # to the response, one value per trial whichever window is measured.
+    ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
     ps.load_responses('photometry')
     # The entry's window, masking chronology and baseline rule are defined for
     # its own event, so only that event is measured: applying them to the other
@@ -569,7 +554,7 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     # Required here rather than in the shared criteria, which the donors read:
     # a donor frame never carries the control.
     criteria = {**criteria,
-                'complete': [*criteria['complete'], 'wheel_speed']}
+                'complete': [*criteria['complete'], 'mean_speed']}
     fits = ps.fit_responses(dropped_terms, donors, **criteria)
     ps.filter_trials(**criteria)
     magnitudes = _join_trials(ps.response_magnitudes, ps.trials)
@@ -656,6 +641,12 @@ def plot_masking_figures(diagnostics: pd.DataFrame, figures_dir) -> None:
         plt.close(fig)
 
 
+# One per-target test per target × window × label. `baseline` and `stimulus`
+# share an event, so the window is what keeps their tests apart; the event
+# rides along because the figures lay their panels out by it.
+PVALUE_CELL_KEYS = ['target_NM', 'window', 'event', 'predictor']
+
+
 def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     """Pool the per-recording fits into the per-target permutation test.
 
@@ -667,19 +658,20 @@ def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     Parameters
     ----------
     ols : pandas.DataFrame
-        The merged per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``),
+        The merged per-recording OLS frame (``config.OLS_PERSESSION_COLUMNS``)
+        plus ``window``, the ``config.RESPONSES`` entry it was fitted on,
         carrying each ``likelihood_ratio`` beside its ``null`` vector.
 
     Returns
     -------
     pandas.DataFrame
-        ``data.RESPONSE_OLS_PVAL_COLUMNS``, one row per (target_NM, event,
-        predictor), ``q_value`` corrected within each
-        ``config.PERSESSION_FDR_GROUP_COLS`` family: one target × event × term
-        class, the terms one figure shows.
+        One row per ``PVALUE_CELL_KEYS`` cell, then the statistics,
+        ``q_value`` corrected within each ``config.PERSESSION_FDR_GROUP_COLS``
+        family: one target × window × term class, the terms one figure shows.
     """
     return add_fdr_qvalues(
-        assemble_pvalue_table(ols, n_bootstrap=PERSESSION_N_RESAMPLES,
+        assemble_pvalue_table(ols, cell_keys=PVALUE_CELL_KEYS,
+                              n_bootstrap=PERSESSION_N_RESAMPLES,
                               random_state=PERSESSION_PVAL_SEED),
         group_cols=PERSESSION_FDR_GROUP_COLS)
 
@@ -752,7 +744,9 @@ def plot_model_figures(results: pd.DataFrame,
         The label table ``results`` was fitted with, a
         ``config.RESPONSE_DROPPED_TERMS`` entry.
     """
-    term_classes = dropone_term_classes(dropped_terms)
+    # A window testing no interaction (the baseline) draws no empty figure.
+    term_classes = {term_class: terms for term_class, terms
+                    in dropone_term_classes(dropped_terms).items() if terms}
     by_target = results.groupby('target_NM')
     for target_nm, target_rows in by_target:
         for term_class, terms in term_classes.items():
@@ -764,8 +758,10 @@ def plot_model_figures(results: pd.DataFrame,
                         dpi=FIGURE_DPI, bbox_inches='tight')
             plt.close(fig)
 
+    # The last label's reference is the window's full model: interactions are
+    # listed last, and a window without one has a single model.
     fig = plot_ols_total_r2_violin(results, 'Per-session full-model R²',
-                                   term_classes['interaction'][0])
+                                   list(dropped_terms)[-1])
     fig.savefig(figures_dir / 'response_ols_models_total_r2.svg',
                 dpi=FIGURE_DPI, bbox_inches='tight')
     plt.close(fig)
@@ -892,7 +888,7 @@ if __name__ == '__main__':
     # Nothing compares windows, so this run touches one window's outputs and
     # no other's; the entry is written beside them.
     entry = RESPONSES[args.window]
-    dropped_terms = RESPONSE_DROPPED_TERMS[entry['event']]
+    dropped_terms = RESPONSE_DROPPED_TERMS[args.window]
     data_dir, fig_dirs = output_dirs(args.window)
     paths = result_paths(data_dir)
     print(f"Response window {args.window!r}: {entry}")
@@ -946,12 +942,7 @@ if __name__ == '__main__':
             print(f"No response magnitudes: all {len(group.sessions)} "
                   "sessions returned nothing. Check the logged errors.")
             raise SystemExit(1)
-        # Factors the entry names but the stored schema does not carry — the
-        # binned ones — ride along, so the ANOVA finds what this pass derived
-        # whether it runs now or off the parquet.
-        derived_factors = [factor for factor in entry['ANOVA']
-                           if factor not in RESPONSE_MAGNITUDE_COLUMNS]
-        magnitudes = magnitudes[RESPONSE_MAGNITUDE_COLUMNS + derived_factors]
+        magnitudes = magnitudes[RESPONSE_MAGNITUDE_COLUMNS]
 
         ols = group.collect_fits([frames[1] for frames in returns])
 
@@ -983,7 +974,7 @@ if __name__ == '__main__':
         for fpath in paths.values():
             if not fpath.exists():
                 print(f"Error: {fpath} not found. Run "
-                      f"`python scripts/responses.py {args.window} "
+                      f"`python -m scripts.response_encoding {args.window} "
                       "--reprocess` first.")
                 raise SystemExit(1)
 
@@ -1054,7 +1045,7 @@ if __name__ == '__main__':
     # The per-target test is a bootstrap over the stored nulls rather than a
     # refit, so it runs here on every run instead of being cached with the fits.
     print("\nRunning the per-target drop-one swap test...")
-    target_pvalues = target_pvalue_table(ols)
+    target_pvalues = target_pvalue_table(ols.assign(window=args.window))
     target_pvalues_path = data_dir / 'ols_models_target.csv'
     target_pvalues.to_csv(target_pvalues_path, index=False)
     print(f"  Per-target p-values saved to {target_pvalues_path}")

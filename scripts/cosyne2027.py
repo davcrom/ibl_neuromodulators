@@ -5,7 +5,7 @@ The abstract's two converse analyses over choice side, feedback and reaction
 time, with the same task covariates. The response model regresses the
 stimulus-evoked response on the task and the three behavioral variables and
 scores each behavioral term by dropping it. Per-recording drop-one fits run
-through `scripts/responses.py`'s machinery against a cross-session swap null,
+through `scripts/response_encoding.py`'s machinery against a cross-session swap null,
 then pool into one test per target, FDR-corrected over a target's three terms.
 The baseline models regress each behavioral variable on pre-stimulus baseline
 activity and the same task covariates, through `scripts/baseline.py`'s
@@ -38,7 +38,7 @@ from iblnm.data import PhotometrySessionGroup, assemble_pvalue_table
 from iblnm.io import _get_default_connection
 from scripts import baseline
 from scripts.baseline import CAUSAL_CELL_KEYS, CAUSAL_MODEL_COLUMNS
-from scripts.responses import MODEL_TRIAL_CRITERIA, fit_session, prepare_donor
+from scripts.response_encoding import MODEL_TRIAL_CRITERIA, fit_session, prepare_donor
 
 COSYNE2027_RESULTS_DIR = RESULTS_DIR / 'cosyne2027'
 
@@ -46,11 +46,11 @@ COSYNE2027_RESULTS_DIR = RESULTS_DIR / 'cosyne2027'
 # each behavioral term scored by dropping it alone. Reaction time is
 # `response_time` (stimulus trigger to choice), the DDM-HMM fits' measure.
 # `C(contrast):side` lets the side effect scale with contrast, which would
-# otherwise load onto `choice_side`. `wheel_speed` is unsigned: it controls
+# otherwise load onto `choice_side`. `mean_speed` is unsigned: it controls
 # vigor, leaving the turn's direction to `choice_side`.
 RESPONSE_FORMULA = ('{response} ~ C(contrast) + side + C(contrast):side'
                     ' + C(block_side) + quiescence + reward + choice_side'
-                    ' + log_response_time + wheel_speed')
+                    ' + log_response_time + mean_speed')
 RESPONSE_DROPPED_TERMS = {
     label: (RESPONSE_FORMULA, [label])
     for label in ('reward', 'choice_side', 'log_response_time')}
@@ -64,7 +64,7 @@ RESPONSE_TRIAL_CRITERIA = {
 }
 
 # Each behavioral outcome on baseline activity and the response model's task
-# covariates, the baseline scored by dropping it. No `wheel_speed`: before the
+# covariates, the baseline scored by dropping it. No `mean_speed`: before the
 # stimulus the quiescence requirement holds it near zero, and after it the
 # wheel measures the outcome itself. `C(contrast):side` spans the signed
 # contrast, which the choice outcome depends on.
@@ -174,7 +174,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def analysis_group(one) -> PhotometrySessionGroup:
-    """The biased and ephys sessions, deduplicated, as `responses.py` and
+    """The biased and ephys sessions, deduplicated, as `response_encoding.py` and
     `baseline.py` scope them."""
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)

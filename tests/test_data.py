@@ -8,7 +8,7 @@ import pytest
 import xarray as xr
 from unittest.mock import MagicMock, patch
 
-from iblnm.config import REQUIRED_CONTRASTS, WHEEL_FS, formula_terms
+from iblnm.config import REQUIRED_CONTRASTS, formula_terms
 from iblnm.data import WHEEL_LABEL
 from iblnm.util import LOG_COLUMNS, contrast_transform
 
@@ -7189,7 +7189,7 @@ def _make_group_for_response_lmm():
     magnitudes['contrast'] *= 100
     magnitudes['signed_contrast'] *= 100
     # The movement control the models' formulas hold.
-    magnitudes['wheel_speed'] = np.random.default_rng(0).uniform(
+    magnitudes['mean_speed'] = np.random.default_rng(0).uniform(
         0, 3, len(magnitudes))
     return group, magnitudes
 
@@ -7311,7 +7311,9 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
 
     # Vary the inter-event gaps so reaction/movement times are not constant
     # (a constant log predictor collinear with the intercept fails the fit).
-    stim_on = np.linspace(10, 10 + n_trials, n_trials)
+    # Trials start 3 s apart, longer than the longest trial, so each one's
+    # `iti` from the previous feedback is positive and has a log.
+    stim_on = 10 + 3.0 * np.arange(n_trials)
     reaction = rng.uniform(0.1, 0.5, n_trials)
     if unusable_trials:
         reaction[0] = 0.0  # no log10
@@ -7353,11 +7355,6 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
     }
     # The stored regressor, reduced from that cut as the download build does.
     ps.extract_mean_speed()
-    # The preprocessed wheel the `wheel_speed` control is cut from, on the
-    # `WHEEL_FS` grid; drawn last so the draws above keep their values.
-    wheel_times = np.arange(0, stim_on[-1] + 5, 1 / WHEEL_FS)
-    ps.wheel_velocity = pd.Series(rng.normal(0, 2, len(wheel_times)),
-                                  index=wheel_times)
     return ps
 
 
@@ -7428,8 +7425,11 @@ def _donorless_session(**kwargs):
 
     A donor contributes a regressor column and a trial order, never a
     response, so the preparation must run on a session that holds no
-    ``photometry_responses`` at all.
+    ``photometry_responses`` at all. One trial longer than the focal default
+    by default: the donor selection requires an ``iti``, which the first trial
+    lacks, so 121 trials leave a donor covering the focal session's 120.
     """
+    kwargs.setdefault('n_trials', 121)
     ps = _make_session_for_persession(**kwargs)
     del ps.photometry_responses
     return ps
@@ -7499,7 +7499,7 @@ def _donor_pool_for(*sessions):
     pass's own link function rather than mirrored here, so the pool these
     fits are scored against cannot drift from the one the pipeline builds.
     """
-    from scripts.responses import prepare_donor
+    from scripts.response_encoding import prepare_donor
     return {ps.eid: prepare_donor(ps) for ps in sessions}
 
 
@@ -7577,30 +7577,14 @@ def _measured_session(ps):
     """``ps`` carried to where a fitting method takes over.
 
     The steps the link function runs before it fits: the trial timings and the
-    ``wheel_speed`` control onto the trials table, then every fiber x event
+    ``mean_speed`` control onto the trials table, then every fiber x event
     magnitude measured. No response column is joined on and no mask is
     computed — those belong to the fit, one pair per combination.
     """
     ps.extract_trial_timings()
-    _join_wheel_speed(ps)
+    ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
     ps.extract_response_magnitudes(**_measurement())
     return ps
-
-
-def _join_wheel_speed(ps, key: str = 'stimulus'):
-    """The ``wheel_speed`` control onto the trials table, as `fit_session`
-    joins it: the mean absolute wheel velocity over the entry's window."""
-    from iblnm.analysis import compute_response_magnitude
-    from iblnm.config import RESPONSE_WINDOW, RESPONSES
-    entry = RESPONSES[key]
-    ps.load_wheel()
-    speed = ps.extract_responses(
-        {'wheel_speed': ps.wheel_velocity.abs()}, events=[entry['event']],
-        window=RESPONSE_WINDOW)['wheel_speed'].sel(event=entry['event'])
-    ps.add_trial_columns(pd.Series(
-        compute_response_magnitude(speed.values, speed['time'].values,
-                                   entry['window']),
-        index=speed['trial'].values, name='wheel_speed'))
 
 
 def _measurement(key: str = 'stimulus') -> dict:
@@ -7623,7 +7607,7 @@ def _measurement(key: str = 'stimulus') -> dict:
 # from which variables the shipped models choose; the interactions with a
 # continuous term are what exercise the swap's design rebuild.
 _FIT_MAINS = ('{response} ~ contrast + side + reward + choice_side'
-              ' + log_response_time + wheel_speed')
+              ' + log_response_time + mean_speed')
 _FIT_FULL = (_FIT_MAINS + ' + contrast:side + contrast:reward'
              ' + contrast:choice_side + contrast:log_response_time'
              ' + side:log_response_time + reward:log_response_time'
@@ -7634,7 +7618,7 @@ def _dropped_terms():
     """Twelve labels over `_FIT_MAINS` / `_FIT_FULL`: each main dropped from
     the main-effects model, each two-way from the full one."""
     return {label: (_FIT_FULL if ':' in label else _FIT_MAINS, [label])
-            for label in formula_terms(_FIT_FULL) if label != 'wheel_speed'}
+            for label in formula_terms(_FIT_FULL) if label != 'mean_speed'}
 
 
 def _drop_labels():
@@ -7787,7 +7771,7 @@ class TestFitRegionResponses:
         assert {len(null) for null in rows['null']} == {1}
 
     def test_fit_region_responses_counts_only_donors_long_enough(self):
-        """Two other-mouse donors, one holding the focal session's 120 trials
+        """Two other-mouse donors, one covering the focal session's 120 trials
         and one holding 80: only the first covers the fitted stretch, so it
         alone is counted and scored against."""
         ps = _session_for_cell_fit(eid='focal-eid', subject='mouse1')
@@ -8109,7 +8093,7 @@ class TestModellingPass:
         objects — neither stage re-derives or re-reads what the preparation
         built."""
         from iblnm.data import PhotometrySession
-        from scripts.responses import prepare_donor
+        from scripts.response_encoding import prepare_donor
         group = _persession_group(
             tmp_path, [('eid-0', 'subj-0', 'VTA-r', 'r', 'VTA-DA'),
                        ('eid-1', 'subj-1', 'DR-l', 'l', 'DR-5HT')])
@@ -8142,7 +8126,7 @@ class TestModellingPass:
             # `fit_responses` reads these off the session and loads nothing.
             ps.load_trials()
             ps.extract_trial_timings()
-            _join_wheel_speed(ps)
+            ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
             ps.load_responses('photometry')
             ps.extract_response_magnitudes(**_measurement())
             return ps.fit_responses(**kwargs)

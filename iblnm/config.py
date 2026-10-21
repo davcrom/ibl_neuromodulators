@@ -17,9 +17,9 @@ PERFORMANCE_FPATH = PROJECT_ROOT / 'data/performance.pqt'
 TRIALS_DIR = PROJECT_ROOT / 'data/trials'  # one {subject}.csv per mouse
 RESULTS_DIR = PROJECT_ROOT / 'results'
 EXPORTS_DIR = PROJECT_ROOT / 'exports'  # one {stem}.zip per export config
-RESPONSES_DIR = RESULTS_DIR / 'responses'
-RESPONSE_FIGURES_DIR = PROJECT_ROOT / 'figures/responses'
-# `scripts/responses.py` runs one RESPONSES window per invocation and writes
+RESPONSES_DIR = RESULTS_DIR / 'response_encoding'
+RESPONSE_FIGURES_DIR = PROJECT_ROOT / 'figures/response_encoding'
+# `scripts/response_encoding.py` runs one RESPONSES window per invocation and writes
 # its tables and figures under a subdirectory of each of those two, named for
 # the window. This path is the pre-window layout, kept for the scripts that
 # read the magnitude table without choosing a window.
@@ -46,7 +46,7 @@ RESPONSE_MAGNITUDE_COLUMNS = ['eid', 'subject', 'session_type', 'NM',
                               'contrast', 'stim_side', 'side', 'feedbackType',
                               'choice', 'choice_side', 'response_time',
                               'reaction_time', 'probabilityLeft',
-                              'wheel_speed']
+                              'mean_speed']
 # How much of the response window the event masking removed, one row per
 # trial type within a cohort. Reported alongside every contrast-dependent
 # result, because masking removes fast trials and does so more often at high

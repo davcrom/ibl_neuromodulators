@@ -45,7 +45,7 @@ from scripts.ddm_hmm_overview import (
     MIN_OUTCOME_TRIALS, behavioral_frame, contra_bias, engagement_ranks,
     load_session_measures, load_session_states, param_components, state_params,
 )
-from scripts.responses import MODEL_TRIAL_CRITERIA
+from scripts.response_encoding import MODEL_TRIAL_CRITERIA
 
 K = DDM_HMM_K
 # The `config.RESPONSES` windows fitted, which are also the measure columns of

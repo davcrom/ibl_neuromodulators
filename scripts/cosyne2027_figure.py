@@ -46,7 +46,7 @@ from scripts.ddm_hmm_cca import (
     CONTRAST_PANEL_TARGETS, CONTRAST_WINDOWS, FIBER_KEYS, PANEL_FEATURES,
     RESULTS_DIR as CCA_DIR, WINDOWS, draw_contrast_coding,
 )
-from scripts.responses import (
+from scripts.response_encoding import (
     _cohort_recordings, condition_traces, read_result_frames, result_paths,
 )
 
@@ -742,7 +742,7 @@ def place_contrast_key(axes: np.ndarray) -> None:
 # =========================================================================
 
 def analysis_group(one) -> PhotometrySessionGroup:
-    """The responses analysis's scope (``scripts/responses.py → main``)."""
+    """The encoding analysis's scope (``scripts/response_encoding.py → main``)."""
     group = PhotometrySessionGroup.from_catalog(
         pd.read_parquet(SESSIONS_FPATH), one=one, h5_dir=SESSIONS_H5_DIR)
     group.filter_sessions(session_types=('biased', 'ephys'))
@@ -810,7 +810,7 @@ def session_response_times(magnitudes: pd.DataFrame) -> pd.DataFrame:
 def stimulus_etas(group: PhotometrySessionGroup,
                   magnitudes: pd.DataFrame) -> pd.DataFrame:
     """Every population's stimulus-onset averages by contrast, as the
-    responses pass computes its trace figures (``scripts/responses.py →
+    encoding pass computes its trace figures (``scripts/response_encoding.py →
     plot_trace_figures``): the trials the stimulus model fitted
     (``magnitudes``, :func:`stimulus_magnitudes`), each cut masked past
     feedback and baseline-subtracted, averaged over mice with a
