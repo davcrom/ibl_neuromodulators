@@ -2754,6 +2754,65 @@ def _format_pvalue(p_value: float, name: str = 'p') -> str:
     return f'{name}<0.001' if p_value < 0.001 else f'{name}={p_value:.2g}'
 
 
+def draw_violin_panel(ax, df_cell, value_col, group_order, group_col='target_NM',
+                      pvalues=None, column_col='event',
+                      alpha=PERSESSION_SIGNIFICANCE_ALPHA):
+    """One panel of pooled violins, one ``group_col`` value per x-slot.
+
+    The panel :func:`_persession_target_grid` draws in each cell of its grid:
+    each slot's violin of pooled per-recording values in its target-NM's
+    color and, given ``pvalues``, its mouse means and pooled estimate
+    (``_pooled_estimate``), then a dashed zero line. No ticks, labels or
+    limits; those are the caller's layout.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+    df_cell : pd.DataFrame
+        One cell's per-recording rows: ``target_NM``, ``subject``,
+        ``predictor``, ``column_col``, ``group_col`` and ``value_col``.
+    value_col : str
+        Column the violins are drawn from.
+    group_order : sequence of str
+        ``group_col`` values in plot order; slot ``i`` is the ``i``-th. A value
+        with no rows leaves its slot empty.
+    group_col : str
+        Column the x-slots are taken from.
+    pvalues : pd.DataFrame or None
+        The per-target table (``data.assemble_pvalue_table``), matched to a
+        slot on its rows' ``column_col``, ``target_NM`` and ``predictor``.
+        ``None`` draws violins alone.
+    column_col : str
+        The panel's column key in ``pvalues``.
+    alpha : float
+        False-discovery-rate threshold; a pooled diamond keeps its color when
+        its row's ``q_value < alpha``.
+    """
+    for slot, group in enumerate(group_order):
+        group_rows = df_cell[df_cell[group_col] == group]
+        if not len(group_rows):
+            continue
+        target_nm = group_rows['target_NM'].iloc[0]
+        base_color = TARGETNM_COLORS.get(target_nm, 'gray')
+        # A recording the swap test could not score is NaN; one of them would
+        # blank the whole violin.
+        _target_violin(ax, slot, group_rows[value_col].dropna().values,
+                       base_color)
+        if pvalues is None:
+            continue
+        summary = _rows_matching(
+            pvalues, {key: group_rows[key].iloc[0]
+                      for key in (column_col, 'target_NM', 'predictor')})
+        if len(summary):
+            _pooled_estimate(
+                ax, slot, group_rows[value_col].max(),
+                group_rows.groupby('subject')[value_col].mean().values,
+                summary.iloc[0],
+                _qvalue_color(base_color, summary['q_value'].iloc[0], alpha),
+                base_color)
+    ax.axhline(0, ls='--', color='gray', lw=0.5)
+
+
 def _persession_target_grid(df, title, rows, supylabel, ylim=None,
                             group_col='target_NM', group_order=None,
                             select=None, pvalues=None, column_col='event',
@@ -2845,31 +2904,9 @@ def _persession_target_grid(df, title, rows, supylabel, ylim=None,
             # rather than the row's predictor.
             df_cell = (df_column if group_col == 'predictor'
                        else df_column[df_column['predictor'] == predictor])
-            for slot, group in enumerate(group_order):
-                group_rows = df_cell[df_cell[group_col] == group]
-                if not len(group_rows):
-                    continue
-                target_nm = group_rows['target_NM'].iloc[0]
-                base_color = TARGETNM_COLORS.get(target_nm, 'gray')
-                # A recording the swap test could not score is NaN; one of
-                # them would blank the whole violin.
-                _target_violin(ax, slot, group_rows[value_col].dropna().values,
-                               base_color)
-                if pvalues is None:
-                    continue
-                summary = _rows_matching(
-                    pvalues, {column_col: column, 'target_NM': target_nm,
-                              'predictor': group if group_col == 'predictor'
-                              else predictor})
-                if len(summary):
-                    _pooled_estimate(
-                        ax, slot, group_rows[value_col].max(),
-                        group_rows.groupby('subject')[value_col].mean().values,
-                        summary.iloc[0],
-                        _qvalue_color(base_color, summary['q_value'].iloc[0],
-                                      alpha),
-                        base_color)
-            ax.axhline(0, ls='--', color='gray', lw=0.5)
+            draw_violin_panel(ax, df_cell, value_col, group_order,
+                              group_col=group_col, pvalues=pvalues,
+                              column_col=column_col, alpha=alpha)
             if r == 0:
                 ax.set_title(column)
             if c == 0:

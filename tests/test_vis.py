@@ -1487,6 +1487,27 @@ class TestPlotOlsDroponeTargetViolin:
             'Unique contribution\n(ΔR² above swap null)')
         plt.close(fig)
 
+    def test_panel_drawer_marks_one_slot_per_label_on_a_given_axes(self):
+        """``draw_violin_panel`` draws one cell onto the caller's axes: each
+        label of one target in its own slot, diamond at the table's pooled
+        value, gray where the label's q is not below alpha."""
+        from iblnm.vis import draw_violin_panel
+        terms = ['side', 'reward']
+        df = self._df(terms)
+        table = self._table(terms).assign(q_value=[0.5, 0.001])
+        fig, ax = plt.subplots()
+        draw_violin_panel(ax, df[df['target_NM'] == 'VTA-DA'],
+                          'delta_r2_above_null', terms,
+                          group_col='predictor', pvalues=table)
+        diamonds = self._marks(ax, 'pooled')
+        offsets = [np.asarray(d.get_offsets())[0] for d in diamonds]
+        assert np.allclose(offsets, [[0, 0.12], [1, 0.22]])
+        assert colors.to_hex(diamonds[0].get_facecolor()[0]) == \
+            colors.to_hex('gray')
+        assert colors.to_hex(diamonds[1].get_facecolor()[0]) == \
+            colors.to_hex(TARGETNM_COLORS['VTA-DA'])
+        plt.close(fig)
+
 
 def test_violin_drawn_from_finite_recordings_when_some_are_nan():
     """A recording the swap test could not score (NaN) is left out of its
