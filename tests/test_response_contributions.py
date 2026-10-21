@@ -34,10 +34,10 @@ def _frames(window):
     return results, tables
 
 
-def _grid():
+def _grid(violins=True):
     frames = {window: _frames(window) for window in WINDOWS}
     return plot_grid({w: f[0] for w, f in frames.items()},
-                     {w: f[1] for w, f in frames.items()})
+                     {w: f[1] for w, f in frames.items()}, violins=violins)
 
 
 def _pooled(ax):
@@ -61,6 +61,17 @@ def test_each_panel_draws_its_target_and_window_labels():
             assert np.allclose(_pooled(ax), expected)
             assert [t.get_text() for t in ax.get_xticklabels()] == terms
     plt.close(fig)
+
+
+def test_grid_without_violins_keeps_the_pooled_values():
+    """The violin-free grid draws no violin and the same diamonds."""
+    from matplotlib.collections import PolyCollection
+    with_violins, without = _grid(), _grid(violins=False)
+    for a, b in zip(with_violins.axes, without.axes):
+        assert np.allclose(_pooled(a), _pooled(b))
+        assert not any(isinstance(c, PolyCollection) for c in b.collections)
+    plt.close(with_violins)
+    plt.close(without)
 
 
 def test_row_shares_one_scale_with_room_for_the_pvalues():

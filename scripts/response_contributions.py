@@ -6,10 +6,12 @@ target-NM, a column per ``config.RESPONSES`` window, each panel the window's
 drop-one labels as ``scripts/response_encoding.py`` draws them per target —
 a violin of per-recording ΔR² above the swap null, one dot per mouse, and the
 pooled diamond over its interval, colored where its q is below alpha. Reads
-the tables that script writes, so run its windows first.
+the tables that script writes, so run its windows first. A second version
+leaves out the violins: the pooled estimates over the mouse means they pool.
 
 Output:
     figures/response-contributions.svg
+    figures/response-contributions-pooled.svg
 
 Usage (from the repository root):
     python -m scripts.response_contributions
@@ -30,7 +32,10 @@ from iblnm.io import _get_default_connection
 from iblnm.vis import add_pvalue_headroom, draw_violin_panel
 from scripts.response_encoding import read_result_frames, result_paths
 
-OUT_FPATH = PROJECT_ROOT / 'figures/response-contributions.svg'
+# Two versions of the grid, keyed by whether the per-recording violins are
+# drawn; the second is the pooled estimates over the mouse means alone.
+OUT_FPATHS = {True: PROJECT_ROOT / 'figures/response-contributions.svg',
+              False: PROJECT_ROOT / 'figures/response-contributions-pooled.svg'}
 # Panel columns, left to right: the config.RESPONSES window each is read from.
 WINDOWS = ('stimulus', 'feedback')
 SLOT_WIDTH = 0.8  # inches per drop-one label
@@ -39,7 +44,8 @@ YLABEL = 'Unique contribution (ΔR² above swap null)'  # as vis.plot_unique_con
 
 
 def plot_grid(results: dict[str, pd.DataFrame],
-              tables: dict[str, pd.DataFrame]) -> plt.Figure:
+              tables: dict[str, pd.DataFrame],
+              violins: bool = True) -> plt.Figure:
     """The whole grid: one row per target-NM in ``results``, in
     ``TARGETNM2POSITION`` order; one column per ``WINDOWS`` entry, its
     ``config.RESPONSE_DROPPED_TERMS`` labels along x in table order, each
@@ -54,6 +60,9 @@ def plot_grid(results: dict[str, pd.DataFrame],
         (``config.OLS_PERSESSION_COLUMNS``).
     tables : dict
         Window -> its per-target table (``ols_models_target.csv``).
+    violins : bool
+        Draw the per-recording violins; without them each panel is the pooled
+        estimates over the mouse means they pool.
     """
     targets = sorted({target for window in WINDOWS
                       for target in results[window]['target_NM']},
@@ -70,7 +79,8 @@ def plot_grid(results: dict[str, pd.DataFrame],
             ols = results[window]
             draw_violin_panel(ax, ols[ols['target_NM'] == target_nm],
                               'delta_r2_above_null', terms[window],
-                              group_col='predictor', pvalues=tables[window])
+                              group_col='predictor', pvalues=tables[window],
+                              violins=violins)
             ax.set_xlim(-0.5, len(terms[window]) - 0.5)
             ax.set_xticks(range(len(terms[window])), terms[window],
                           rotation=30, ha='right', fontsize=TICKFONTSIZE)
@@ -95,9 +105,11 @@ def main() -> None:
         for window in WINDOWS}
     tables = {window: pd.read_csv(RESPONSES_DIR / window / 'ols_models_target.csv')
               for window in WINDOWS}
-    fig = plot_grid(results, tables)
-    fig.savefig(OUT_FPATH, dpi=FIGURE_DPI, bbox_inches='tight')
-    print(f"Saved {OUT_FPATH}")
+    for violins, fpath in OUT_FPATHS.items():
+        fig = plot_grid(results, tables, violins=violins)
+        fig.savefig(fpath, dpi=FIGURE_DPI, bbox_inches='tight')
+        plt.close(fig)
+        print(f"Saved {fpath}")
 
 
 if __name__ == '__main__':
