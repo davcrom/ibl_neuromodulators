@@ -74,16 +74,19 @@ def test_grid_without_violins_keeps_the_pooled_values():
     plt.close(without)
 
 
-def test_row_shares_one_scale_with_room_for_the_pvalues():
-    """A row's panels share y-limits, so its windows read against each other,
-    and the top clears the row's tallest recording — feedback's last label,
-    offset + 1 + 0.5 + 0.01 — by headroom for its p-value."""
+def test_each_panel_scales_to_its_own_window_with_room_for_the_pvalues():
+    """Each panel takes its own y-limits, so a window's labels are not
+    flattened by the other window's, and its top clears its own tallest
+    recording — the window's last label, offset + window index + 0.1 × last
+    label index + 0.01 — by headroom for the p-value. Stimulus values stay
+    below offset + 1, where every feedback value starts."""
     fig = _grid()
     axes = np.array(fig.axes).reshape(len(_TARGETS), len(WINDOWS))
     for row, target in zip(axes, ['VTA-DA', 'DR-5HT']):
-        stimulus, feedback = (ax.get_ylim() for ax in row)
-        assert stimulus == feedback
-        low, high = feedback
-        tallest = _TARGETS[target] + 1.51
-        assert high > tallest + 0.1 * (tallest - low)
+        for ax, window in zip(row, WINDOWS):
+            low, high = ax.get_ylim()
+            tallest = (_TARGETS[target] + WINDOWS.index(window)
+                       + 0.1 * (len(RESPONSE_DROPPED_TERMS[window]) - 1) + 0.01)
+            assert high > tallest + 0.1 * (tallest - low)
+        assert row[0].get_ylim()[1] < _TARGETS[target] + 1
     plt.close(fig)

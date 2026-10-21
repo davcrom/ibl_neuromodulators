@@ -50,8 +50,9 @@ def plot_grid(results: dict[str, pd.DataFrame],
     ``TARGETNM2POSITION`` order; one column per ``WINDOWS`` entry, its
     ``config.RESPONSE_DROPPED_TERMS`` labels along x in table order, each
     panel drawn by ``vis.draw_violin_panel``. Columns are as wide as their
-    label count, so every label's slot is the same width. A row's panels
-    share one y-scale, so a target's windows read against each other.
+    label count, so every label's slot is the same width. Each panel takes
+    its own y-scale: the windows are separate models, tested in separate
+    families, and feedback's reward term would flatten the stimulus labels.
 
     Parameters
     ----------
@@ -73,7 +74,7 @@ def plot_grid(results: dict[str, pd.DataFrame],
         gridspec_kw={'width_ratios': [len(terms[w]) for w in WINDOWS]},
         figsize=(SLOT_WIDTH * sum(map(len, terms.values())),
                  ROW_HEIGHT * len(targets)),
-        sharey='row', layout='constrained')
+        layout='constrained')
     for row, target_nm in zip(axes, targets):
         for ax, window in zip(row, WINDOWS):
             ols = results[window]
@@ -81,10 +82,10 @@ def plot_grid(results: dict[str, pd.DataFrame],
                               'delta_r2_above_null', terms[window],
                               group_col='predictor', pvalues=tables[window],
                               violins=violins)
+            add_pvalue_headroom(ax)
             ax.set_xlim(-0.5, len(terms[window]) - 0.5)
             ax.set_xticks(range(len(terms[window])), terms[window],
                           rotation=30, ha='right', fontsize=TICKFONTSIZE)
-        add_pvalue_headroom(row[0])
         row[0].set_ylabel(target_nm, color=TARGETNM_COLORS[target_nm],
                           fontweight='bold')
     for ax, window in zip(axes[0], WINDOWS):
