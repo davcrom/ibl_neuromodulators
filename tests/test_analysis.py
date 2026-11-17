@@ -2243,6 +2243,52 @@ class TestAggregateConditions:
             scipy_sem([-0.5, -1.5]) * np.sqrt(2))
         assert out['n'].tolist() == [2, 2]
 
+    def test_center_means_balanced_equal_mean_of_mouse_means(self):
+        """With every mouse in every condition, centering the means leaves
+        them at the plain mean of mouse means; the SEM is the within-mouse
+        one."""
+        from iblnm.analysis import aggregate_conditions
+        out = aggregate_conditions(
+            self._two_subject_frame(), 'response', ['contrast'],
+            unit_cols=['subject'], center_by='subject',
+            center_across=['contrast'], center_means=True,
+        ).set_index('contrast')
+        assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
+        assert out.loc[0.0, 'sem'] == pytest.approx(
+            scipy_sem([-0.5, -1.5]) * np.sqrt(2))
+        assert out['n'].tolist() == [2, 2]
+
+    def test_center_means_unbalanced_shift_by_mouse_offsets(self):
+        """A mouse missing a condition: the lone mouse at that condition
+        contributes its centered value plus the grand mean, not its raw
+        value."""
+        from iblnm.analysis import aggregate_conditions
+        df = self._two_subject_frame()
+        df = df[~((df['subject'] == 'B') & (df['contrast'] == 1.0))]
+        kwargs = dict(unit_cols=['subject'], center_by='subject',
+                      center_across=['contrast'])
+        centered = aggregate_conditions(
+            df, 'response', ['contrast'], center_means=True,
+            **kwargs).set_index('contrast')
+        plain = aggregate_conditions(
+            df, 'response', ['contrast'], **kwargs).set_index('contrast')
+        # Mouse means: A 0.1 and 1.1, B 10.1 at contrast 0 only. Subject
+        # means over contrasts 0.6 (A) and 10.1 (B); grand mean over the three
+        # unit values 11.3 / 3. A's centered value at contrast 1 is 0.5.
+        grand = (0.1 + 1.1 + 10.1) / 3
+        assert centered.loc[1.0, 'mean'] == pytest.approx(0.5 + grand)
+        assert centered.loc[0.0, 'mean'] == pytest.approx(
+            (-0.5 + 0.0) / 2 + grand)
+        assert plain.loc[1.0, 'mean'] == pytest.approx(1.1)
+
+    def test_center_means_requires_center_by(self):
+        from iblnm.analysis import aggregate_conditions
+        with pytest.raises(ValueError, match='center_by'):
+            aggregate_conditions(
+                self._two_subject_frame(), 'response', ['contrast'],
+                unit_cols=['subject'], center_across=['contrast'],
+                center_means=True)
+
     def test_center_by_requires_the_conditions_to_center_across(self):
         from iblnm.analysis import aggregate_conditions
         with pytest.raises(ValueError, match='center_across'):
