@@ -5451,7 +5451,7 @@ class PhotometrySessionGroup:
         return self.decoder
 
     def response_anovaRM_fit(self, trials, factors, min_trials, min_subjects,
-                             response_col='response'):
+                             response_col='response', trial_filter=None):
         """Run repeated-measures ANOVA on subject-mean response magnitudes.
 
         For each (target_NM, event) group, aggregates trial-level data to
@@ -5481,6 +5481,11 @@ class PhotometrySessionGroup:
             Minimum subjects per (target_NM, event) group to attempt the ANOVA.
         response_col : str
             Column name for the response magnitude.
+        trial_filter : dict[str, list], optional
+            A ``config.RESPONSES`` entry's ``ANOVA_trials`` mapping: column ->
+            the levels of the trials kept, applied with ``isin`` before
+            aggregation like the factor levels, but not a factor of the
+            design. ``None`` or ``{}`` keeps every trial.
 
         Returns
         -------
@@ -5491,21 +5496,23 @@ class PhotometrySessionGroup:
         Raises
         ------
         ValueError
-            If a named factor is not a column of ``trials`` — a silently
-            dropped factor would change the test without saying so.
+            If a named factor or ``trial_filter`` column is not a column of
+            ``trials`` — a silently dropped one would change the test without
+            saying so.
         """
         from iblnm.analysis import anova_rm
 
-        missing = [factor for factor in factors
-                   if factor not in trials.columns]
+        trial_filter = trial_filter or {}
+        missing = [col for col in [*factors, *trial_filter]
+                   if col not in trials.columns]
         if missing:
             raise ValueError(
-                f'ANOVA factors {missing} are not columns of the magnitude '
+                f'ANOVA columns {missing} are not columns of the magnitude '
                 'frame, and nothing derived them')
 
-        for factor, levels in factors.items():
+        for col, levels in {**trial_filter, **factors}.items():
             if levels:
-                trials = trials[trials[factor].isin(levels)]
+                trials = trials[trials[col].isin(levels)]
 
         results = {}
         for (target_nm, event), df_group in trials.groupby(['target_NM',

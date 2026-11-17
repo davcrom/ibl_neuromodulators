@@ -33,8 +33,8 @@ def test_responses_table():
         'window': (-0.35, -0.1),
         'baseline_correct': False,
         'masking_events': [],
-        'ANOVA': {'contrast': [0, 6.25, 12.5, 25], 'side': [],
-                  'feedbackType': []},
+        'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
+        'ANOVA_trials': {'feedbackType': [1]},
         'min_trials': 5,
         'min_subjects': 2,
     }
@@ -43,8 +43,8 @@ def test_responses_table():
         'window': config.RESPONSE_MAGNITUDE_WINDOW,
         'baseline_correct': True,
         'masking_events': ['feedback_times'],
-        'ANOVA': {'contrast': [0, 6.25, 12.5, 25], 'side': [],
-                  'feedbackType': []},
+        'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
+        'ANOVA_trials': {'feedbackType': [1]},
         'min_trials': 5,
         'min_subjects': 2,
     }
@@ -53,8 +53,8 @@ def test_responses_table():
         'window': config.RESPONSE_MAGNITUDE_WINDOW,
         'baseline_correct': True,
         'masking_events': [],
-        'ANOVA': {'contrast': [0, 6.25, 12.5, 25], 'side': [],
-                  'feedbackType': []},
+        'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
+        'ANOVA_trials': {'feedbackType': [1]},
         'min_trials': 5,
         'min_subjects': 2,
     }

@@ -587,24 +587,27 @@ AGGREGATION_UNITS = {'pool': 'trials', 'subject': 'mice',
 # is the trials-table column the cut is aligned to, `window` the interval
 # measured off it, `masking_events` the following events past which samples are
 # blanked, `ANOVA` the repeated-measures factors mapped to the levels kept ([]
-# keeps all), and `min_trials` / `min_subjects` the cell occupancy a subject and
-# a (target_NM, event) cell must reach.
+# keeps all), `ANOVA_trials` the trials the ANOVA runs on (column -> levels
+# kept, a row filter and not a factor), and `min_trials` / `min_subjects` the
+# cell occupancy a subject and a (target_NM, event) cell must reach.
 #
 # Masking is forward-only: samples are blanked from a following event onward,
 # never before the entry's own event. A window opening before its event is
 # therefore unmasked against the preceding trial -- `baseline` can contain the
 # previous trial's feedback response, and nothing removes it.
-# 100% contrast is dropped from every window's ANOVA: mice rarely err on easy
-# trials, so crossing it with `feedbackType` leaves structurally empty cells
-# and the repeated-measures fit loses every subject that misses one.
+# Every window's ANOVA has one factor, unsigned contrast, on correct trials
+# only. Restricting to correct trials keeps outcome out of the design without
+# crossing it with contrast: mice rarely err at 100%, so a `feedbackType`
+# factor would leave structurally empty cells. The level list excludes 50%, so
+# its trials are dropped before the subject means are taken.
 RESPONSES = {
     'baseline': {
         'event': STIM_ONSET_EVENT,
         'window': (-0.35, -0.1),
         'baseline_correct': False,
         'masking_events': [],
-        'ANOVA': {'contrast': [0, 6.25, 12.5, 25], 'side': [],
-                  'feedbackType': []},
+        'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
+        'ANOVA_trials': {'feedbackType': [1]},
         'min_trials': 5,
         'min_subjects': 2,
     },
@@ -613,8 +616,8 @@ RESPONSES = {
         'window': RESPONSE_MAGNITUDE_WINDOW,
         'baseline_correct': True,
         'masking_events': ['feedback_times'],
-        'ANOVA': {'contrast': [0, 6.25, 12.5, 25], 'side': [],
-                  'feedbackType': []},
+        'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
+        'ANOVA_trials': {'feedbackType': [1]},
         'min_trials': 5,
         'min_subjects': 2,
     },
@@ -623,8 +626,8 @@ RESPONSES = {
         'window': RESPONSE_MAGNITUDE_WINDOW,
         'baseline_correct': True,
         'masking_events': [],
-        'ANOVA': {'contrast': [0, 6.25, 12.5, 25], 'side': [],
-                  'feedbackType': []},
+        'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
+        'ANOVA_trials': {'feedbackType': [1]},
         'min_trials': 5,
         'min_subjects': 2,
     },

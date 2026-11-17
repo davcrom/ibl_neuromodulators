@@ -629,8 +629,10 @@ their time courses compare side by side. It changes figures only, written as
 comparable between cohorts on that scale.
 
 The entry supplies the event, the measured window, whether the pre-event
-baseline is subtracted, the events past which samples are masked, and the
-ANOVA design. Its tables, its `anova_subject_means.csv`, the per-target
+baseline is subtracted, the events past which samples are masked, the
+ANOVA design (one factor, unsigned contrast at 0, 6.25, 12.5, 25 and 100%) and
+the trials it runs on (`ANOVA_trials`, correct trials only — a row filter, not
+a factor). Its tables, its `anova_subject_means.csv`, the per-target
 drop-one test `ols_models_target.csv` and a `config.json`
 holding the entry itself go to `results/response_encoding/{window}/`; its
 figures to `figures/response_encoding/{window}/`. Nothing compares windows, so a run leaves every

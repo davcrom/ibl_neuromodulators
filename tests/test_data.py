@@ -6980,6 +6980,33 @@ class TestAnovaFactorSpec:
                 magnitudes, {'contrast': [], 'block_bias': []},
                 min_trials=5, min_subjects=2)
 
+    def test_trial_filter_restricts_rows_without_becoming_a_factor(self):
+        """Correct trials only: the restriction filters rows, not factors."""
+        group, _ = _make_group_with_events()
+        magnitudes = _percent_contrast_magnitudes()
+        # A contrast-dependent shift on error trials only: with equal numbers
+        # of correct and error trials, a constant shift would leave F alone.
+        errors = magnitudes['feedbackType'] == -1
+        magnitudes.loc[errors, 'response'] += magnitudes.loc[errors, 'contrast']
+
+        restricted = group.response_anovaRM_fit(
+            magnitudes, {'contrast': []}, min_trials=5, min_subjects=2,
+            trial_filter={'feedbackType': [1]})[('VTA-DA', 'feedback')]
+        unrestricted = group.response_anovaRM_fit(
+            magnitudes, {'contrast': []}, min_trials=5,
+            min_subjects=2)[('VTA-DA', 'feedback')]
+
+        assert set(restricted['Source']) == {'contrast'}
+        assert restricted['F'].iloc[0] != pytest.approx(
+            unrestricted['F'].iloc[0])
+
+    def test_trial_filter_unknown_column_raises(self):
+        group, magnitudes = _make_group_with_events()
+        with pytest.raises(ValueError):
+            group.response_anovaRM_fit(
+                magnitudes, {'contrast': []}, min_trials=5, min_subjects=2,
+                trial_filter={'not_a_column': [1]})
+
     def test_cohort_without_two_complete_subjects_is_skipped(self):
         """A cohort too sparse to balance drops out of the results rather than
         ending the run: the repeated-measures fit needs two subjects holding

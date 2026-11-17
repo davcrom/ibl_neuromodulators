@@ -1020,9 +1020,11 @@ if __name__ == '__main__':
     # =====================================================================
     print("\nRunning repeated-measures ANOVA on subject means...")
     print(f"  Factors (level filter, [] keeps all): {entry['ANOVA']}")
+    print(f"  Trials kept: {entry['ANOVA_trials']}")
     anova_results = group.response_anovaRM_fit(
         magnitudes, entry['ANOVA'], min_trials=entry['min_trials'],
-        min_subjects=entry['min_subjects'])
+        min_subjects=entry['min_subjects'],
+        trial_filter=entry['ANOVA_trials'])
     if anova_results:
         all_tables = []
         for (tnm, ev), table in anova_results.items():
