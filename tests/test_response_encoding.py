@@ -220,6 +220,28 @@ class TestConditionTraces:
         assert agg['mean'].tolist() == pytest.approx([expected] * 5)
         assert agg['n'].tolist() == [n] * 5
 
+    def test_default_averages_mouse_means(self):
+        """With no ``mode``, mice are the units: the one condition is balanced,
+        so the centered lines are the plain mean of the two mouse means."""
+        from scripts.response_encoding import condition_traces
+        recordings, trials = self._uneven_cohort()
+
+        agg = condition_traces(recordings, trials, ['feedback_times'],
+                               correct=False)
+
+        assert agg['mean'].tolist() == pytest.approx([(4 / 6 + 10) / 2] * 5)
+        assert agg['n'].tolist() == [2] * 5
+
+    def test_trace_figures_default_to_mouse_centered_lines(self):
+        """The figures and the averages they draw share one default mode."""
+        import inspect
+        from scripts.response_encoding import (condition_traces,
+                                               plot_trace_figures)
+
+        for func in (condition_traces, plot_trace_figures):
+            default = inspect.signature(func).parameters['mode'].default
+            assert default == 'subject_centered_lines'
+
     def test_fiber_mode_weights_each_fiber_the_trials_carry(self):
         """A unit the cell factors do not hold — the ``fiber`` the caller's
         trials carry — is still kept apart in the cells: m1's two fibers and

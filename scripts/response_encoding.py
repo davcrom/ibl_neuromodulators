@@ -165,7 +165,8 @@ def _recording_cells(rec: pd.Series, ps, trials: pd.DataFrame,
 
 def condition_traces(recordings, trials: pd.DataFrame,
                      masking_events: list[str],
-                     mode: str = 'subject_centered', correct: bool = True,
+                     mode: str = 'subject_centered_lines',
+                     correct: bool = True,
                      group_cols=TRACE_GROUP_COLS,
                      center_across=TRACE_CONDITIONS) -> pd.DataFrame:
     """Correct, select and condition-average per-trial traces.
@@ -195,8 +196,11 @@ def condition_traces(recordings, trials: pd.DataFrame,
     masking_events : list of str
         The run's ``config.RESPONSES`` entry's masking chronology, so the
         traces are corrected the way the magnitudes were measured.
-    mode : {'pool', 'subject', 'subject_centered'}
-        Averaging unit, via ``AGGREGATION_MODES``.
+    mode : str
+        An ``AGGREGATION_MODES`` key. The default, ``subject_centered_lines``,
+        averages mouse means with each mouse's offset removed from both the
+        lines and the SEM (Cousineau-Morey), so a mouse with many sessions
+        weighs no more than one with few.
     correct : bool
         Apply the masking and baseline subtraction (see
         :func:`_recording_cells`). False plots the uncorrected trace.
@@ -218,7 +222,8 @@ def condition_traces(recordings, trials: pd.DataFrame,
     # already cover are one table whichever is asked for.
     cell_keys = list(dict.fromkeys(
         list(group_cols) + TRACE_CELL_FACTORS
-        + aggregation_keys(group_cols, **aggregation)))
+        + aggregation_keys(group_cols, aggregation['unit_cols'],
+                           aggregation['center_by'])))
     cells = pd.concat([_recording_cells(rec, ps, trials, masking_events,
                                         cell_keys, correct)
                        for rec, ps in recordings], ignore_index=True)
@@ -250,7 +255,7 @@ def _cohort_recordings(group, cohort: pd.DataFrame):
 
 
 def plot_trace_figures(group, trials, masking_events, figures_dir,
-                       mode='subject_centered', correct=True,
+                       mode='subject_centered_lines', correct=True,
                        normalize=False):
     """Save one event-triggered average figure per cohort, from the store.
 
@@ -271,8 +276,9 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
         The run's ``config.RESPONSES`` entry's masking chronology.
     figures_dir : Path
         Output directory for the SVG figures.
-    mode : {'pool', 'subject', 'subject_centered'}
-        Averaging unit, via ``AGGREGATION_MODES``.
+    mode : str
+        An ``AGGREGATION_MODES`` key, passed to :func:`condition_traces`;
+        mouse-centered mouse means by default.
     correct : bool
         Mask each trace past ``masking_events`` and subtract its baseline.
         False plots the uncorrected average.

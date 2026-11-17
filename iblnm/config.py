@@ -562,8 +562,11 @@ RESPONSE_MAGNITUDE_WINDOW = (0.1, 0.35)  # averaged for a scalar magnitude
 # over the compared conditions removed from the SEM (Cousineau-Morey);
 # `subject_within` is the same correction with mice as the units, and
 # `fiber_within` with fibers, read from a `fiber` column the caller's trials
-# carry. AGGREGATION_UNITS names what each mode's SEM is taken over, for the
-# figure titles.
+# carry. `subject_centered_lines` is `subject_within` with the means centered
+# too (Cousineau): each mouse's mean is removed and the grand mean added back,
+# so a mouse missing a condition does not shift that condition's line by its
+# offset; the event-triggered averages use it. AGGREGATION_UNITS names what
+# each mode's SEM is taken over, for the figure titles.
 AGGREGATION_MODES = {
     'pool': {'unit_cols': None, 'center_by': None},
     'subject': {'unit_cols': ['subject'], 'center_by': None},
@@ -571,10 +574,13 @@ AGGREGATION_MODES = {
                          'center_by': 'subject'},
     'subject_within': {'unit_cols': ['subject'], 'center_by': 'subject'},
     'fiber_within': {'unit_cols': ['fiber'], 'center_by': 'fiber'},
+    'subject_centered_lines': {'unit_cols': ['subject'],
+                               'center_by': 'subject', 'center_means': True},
 }
 AGGREGATION_UNITS = {'pool': 'trials', 'subject': 'mice',
                      'subject_centered': 'recordings, mouse-centred',
                      'subject_within': 'mice, mouse-centred',
+                     'subject_centered_lines': 'mice, mouse-centred',
                      'fiber_within': 'fibers, fiber-centred'}
 
 # One entry per analysis window, keyed by the analysis unit downstream. `event`

@@ -91,7 +91,8 @@ def window_traces(group: PhotometrySessionGroup, window: str) -> pd.DataFrame:
     ``scripts/response_encoding.py → plot_trace_figures`` computes them: the trials
     that window's models fitted (its stored magnitude table), each cut masked
     at the window's masking events and baseline-subtracted, averaged by
-    contrast and outcome with a mouse-centered SEM. Reads the store."""
+    contrast and outcome over mice, with each mouse's offset removed from the
+    lines and the SEM (Cousineau-Morey). Reads the store."""
     magnitudes = read_result_frames(
         group, {'magnitudes': result_paths(RESPONSES_DIR / window)['magnitudes']}
     )['magnitudes']
