@@ -407,7 +407,6 @@ CAUSAL_OUTCOME_LABELS = {
     'log_response_time': 'log response time',
     'accuracy': 'P(correct)',
     'choice': 'P(contra choice)',
-    'mean_speed': 'mean wheel speed (rad/s)',
 }
 
 

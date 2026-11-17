@@ -986,7 +986,6 @@ CAUSAL_OUTCOMES = {
     'log_response_time': ('log_response_time', 'ols', 'unsigned'),
     'accuracy': ('accuracy', 'logit', 'unsigned'),
     'choice': ('choice', 'logit', 'signed'),
-    'mean_speed': ('mean_speed', 'ols', 'unsigned'),
 }
 
 

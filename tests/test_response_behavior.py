@@ -163,20 +163,6 @@ class TestFitSession:
         fixed = rows[rows['model'] == 'fixed']
         assert (fixed['n_trials'] == expected).all()
 
-    def test_mean_speed_outcome_is_the_stored_wheel_product(self):
-        """The fitted outcome column holds each trial's raw mean speed, the
-        fixture's trial number being its position in the wheel product."""
-        from iblnm.data import response_column
-        from scripts.response_behavior import fit_session
-        ps = _causal_session()
-
-        rows = fit_session(ps, 'mean_speed', {})
-
-        assert set(rows['model']) == {'baseline', 'adaptive', 'fixed'}
-        fitted = ps.trials[response_column('DR-l', 'mean_speed')]
-        np.testing.assert_allclose(
-            fitted, ps.wheel_mean_speed[ps.trials['trial']])
-
     def test_fits_only_the_models_and_labels_a_passed_table_names(self):
         from scripts.response_behavior import fit_session
         donors = _donor_pool(_causal_session('donor-eid', 'mouse2', seed=1,
@@ -209,7 +195,7 @@ def _causal_fits(seed=0):
          'likelihood_ratio': rng.chisquare(1),
          'null': rng.chisquare(1, size=10), 'n_donors': 10}
         for target in ('VTA-DA', 'DR-5HT') for i in range(6)
-        for outcome in ('accuracy', 'mean_speed')
+        for outcome in ('accuracy', 'log_response_time')
         for model, predictor in labels])
 
 
@@ -271,7 +257,7 @@ class TestPlotTercileFigures:
         trials = pd.concat([
             response_behavior.baseline_trials(
                 _causal_session(eid=f'e{i}', subject=f'm{i}', seed=i),
-                'mean_speed')
+                'log_response_time')
             for i in range(2)], ignore_index=True)
         drawn = []
 
@@ -281,7 +267,7 @@ class TestPlotTercileFigures:
 
         with patch.object(response_behavior, 'plot_relative_contrast', keep):
             response_behavior.plot_tercile_figures(
-                trials, 'mean_speed', tmp_path, units={'trials': None})
+                trials, 'log_response_time', tmp_path, units={'trials': None})
 
         assert {t for t, *_ in drawn} == {'VTA-DA', 'DR-5HT'}
         assert drawn[0][2] == drawn[1][2]
@@ -347,6 +333,11 @@ class TestParseArgs:
     def test_each_outcome_is_accepted(self, outcome):
         from scripts.response_behavior import parse_args
         assert parse_args([outcome]).outcome == outcome
+
+    def test_mean_speed_outcome_is_rejected(self):
+        from scripts.response_behavior import parse_args
+        with pytest.raises(SystemExit):
+            parse_args(['mean_speed'])
 
     def test_outcome_is_required(self):
         from scripts.response_behavior import parse_args

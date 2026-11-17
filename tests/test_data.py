@@ -3464,18 +3464,27 @@ class TestAddTrialColumns:
 
     def test_add_trial_columns_lands_an_array_under_the_given_name(
             self, mock_session_series):
-        """`wheel_mean_speed` is an array with no keys of its own.
-
-        It comes off the wheel response matrix one value per trial, in the
-        table's own order, so it is aligned by position and named by the
-        caller — `mean_speed`, the name the formulas use.
-        """
+        """An array has no keys of its own: one value per trial, in the
+        table's own order, aligned by position and named by the caller."""
         session = self._session(mock_session_series, self._trials())
 
-        out = session.add_trial_columns(np.array([1.0, 2.0, 3.0, 4.0]))
+        out = session.add_trial_columns(np.array([1.0, 2.0, 3.0, 4.0]),
+                                        name='speed')
 
         assert len(out) == 4
-        np.testing.assert_allclose(out['mean_speed'], [1.0, 2.0, 3.0, 4.0])
+        np.testing.assert_allclose(out['speed'], [1.0, 2.0, 3.0, 4.0])
+
+    def test_add_trial_columns_rejects_an_unnamed_payload(
+            self, mock_session_series):
+        """An array or unnamed Series with no `name` has no column to land
+        in."""
+        session = self._session(mock_session_series, self._trials())
+        series = pd.Series([0.5, 1.5], index=pd.Index([3, 9], name='trial'))
+
+        for payload in (np.array([1.0, 2.0, 3.0, 4.0]), series):
+            with pytest.raises(ValueError):
+                session.add_trial_columns(payload)
+        assert list(session.trials.columns) == ['trial', 'choice']
 
     def test_add_trial_columns_rejects_repeated_trial_keys(
             self, mock_session_series):
@@ -7157,7 +7166,6 @@ def _session_with_planted_trials(n_regions=1, fast_response=False):
         'choice': [1, 1, 0, 1],                    # trial 2: no-go
         'probabilityLeft': [0.5, 0.5, 0.5, 0.8],   # trial 3: biased block
     })
-    ps.wheel_mean_speed = np.array([1.0, 2.0, 3.0, 4.0])
     return ps
 
 
@@ -7440,8 +7448,8 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
         ps.trials.loc[2, 'stim_side'] = None
         ps.trials.loc[3, 'feedbackType'] = np.nan
         ps.trials.loc[4, 'contrast'] = np.nan
-    # The wheel cut is what `mean_speed` is built from; the caller writes it
-    # to the store alongside the photometry.
+    # The wheel cut is what `mean_speed` is measured from at fit time; the
+    # caller writes it to the store alongside the photometry.
     wheel_cut = rng.normal(0, 1, (1, n_trials, 50))
     if unusable_trials:
         wheel_cut[:, 1, :] = np.nan  # no velocity, so no mean_speed
@@ -7455,8 +7463,6 @@ def _make_session_for_persession(n_trials=120, contrast_gain=2.0, seed=0,
                     'time': np.arange(50) / 50},
         )
     }
-    # The stored regressor, reduced from that cut as the download build does.
-    ps.extract_mean_speed()
     return ps
 
 
@@ -7683,9 +7689,12 @@ def _measured_session(ps):
     magnitude measured. No response column is joined on and no mask is
     computed — those belong to the fit, one pair per combination.
     """
+    measurement = _measurement()
     ps.extract_trial_timings()
-    ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
-    ps.extract_response_magnitudes(**_measurement())
+    ps.add_trial_columns(ps.window_mean_speed(
+        measurement['window'], measurement['masking_events']),
+        name='mean_speed')
+    ps.extract_response_magnitudes(**measurement)
     return ps
 
 
@@ -8226,11 +8235,15 @@ class TestModellingPass:
         def fit(ps, **kwargs):
             # The measurement sequence the link function runs before it fits;
             # `fit_responses` reads these off the session and loads nothing.
+            measurement = _measurement()
             ps.load_trials()
             ps.extract_trial_timings()
-            ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
+            ps.load_responses('wheel')
+            ps.add_trial_columns(ps.window_mean_speed(
+                measurement['window'], measurement['masking_events']),
+                name='mean_speed')
             ps.load_responses('photometry')
-            ps.extract_response_magnitudes(**_measurement())
+            ps.extract_response_magnitudes(**measurement)
             return ps.fit_responses(**kwargs)
 
         with patch('iblnm.data.h5py.File', open_spy):

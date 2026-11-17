@@ -252,7 +252,7 @@ which ones survive.
 | Script | Purpose |
 |---|---|
 | `response_encoding.py` | Encoding models, activity ~ task: trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on fiber means, and the condition-averaged traces (fibers as units, centered within fiber) — one `config.RESPONSES` window per run (see "The per-session encoding models") |
-| `response_behavior.py` | Behavior models, behavior ~ activity: whether pre-stimulus baseline and early stimulus slope predict response time, accuracy, choice and mean wheel speed on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The behavior models") |
+| `response_behavior.py` | Behavior models, behavior ~ activity: whether pre-stimulus baseline and early stimulus slope predict response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The behavior models") |
 | `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the baseline, stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
@@ -306,7 +306,7 @@ ps = PhotometrySession(session_row, one=one)
 ps.load_h5(SESSIONS_H5_DIR / f'{ps.eid}.h5')
 # → ps.photometry['GCaMP_preprocessed'], ps.trials, ps.photometry_responses,
 #   ps.movement_responses, ps.wheel_position, ps.wheel_velocity,
-#   ps.wheel_responses, ps.wheel_mean_speed
+#   ps.wheel_responses
 ```
 
 ### Validation
@@ -407,16 +407,7 @@ ps.load_responses('wheel')   # events=['stimOn_times'],
                              # window=(0.0, 'response_times')
 # → {'velocity': DataArray}; trials share one time axis spanning to the
 #   longest trial, each NaN-padded from its own choice onward
-
-ps.load_mean_speed()
-# → np.ndarray, one mean absolute velocity per trial from its first movement
-#   to its choice, reduced from that matrix and stored beside it; NaN where a
-#   trial has no first movement or no wheel samples after it
 ```
-
-`mean_speed` is the only regressor the store holds. It is a property of the
-wheel signal, whereas coding, log transforms and trial selection follow a model
-design and would go stale when the design changes.
 
 Every channel carries the full event axis. A channel's own response event is
 `config.LABEL2EVENT[label]`; its baseline is the `stimOn_times` cell over
@@ -1112,7 +1103,7 @@ python -m scripts.response_behavior choice --reprocess  # fit, save, plot
 python -m scripts.response_behavior choice              # re-plot from saved fits
 ```
 
-Each run fits one outcome, a `config.CAUSAL_OUTCOMES` key, so the four can
+Each run fits one outcome, a `config.CAUSAL_OUTCOMES` key, so the three can
 run as separate processes. The group is built and filtered as in
 `scripts/response_encoding.py`: biased and ephys sessions, deduplicated.
 
@@ -1121,7 +1112,6 @@ run as separate processes. The group is built and filtered as in
 | `log_response_time` | log of choice (`response_times`) - stimulus onset | OLS (`analysis.SubstitutableOLS`) |
 | `accuracy` | `feedbackType == 1` | Firth-penalized logistic (`analysis.SubstitutableLogit`) |
 | `choice` | chosen side contralateral to the fiber | Firth-penalized logistic |
-| `mean_speed` | mean absolute wheel velocity from first movement to the choice, the stored `wheel/velocity/mean_speed`, raw | OLS |
 
 Three activity predictors are measured per recording off the stored
 stimulus-onset cut, none baseline-corrected (`measure_activity`):
@@ -1133,7 +1123,7 @@ stimulus-onset cut, none baseline-corrected (`measure_activity`):
 | `fixed_slope` | slope over `config.EARLY_WINDOW` (50 to 200 ms), unmasked, on trials with no first movement inside it |
 
 Every model holds four controls: contrast as a categorical (unsigned for the
-timing, accuracy and speed outcomes, hemisphere-relative signed for choice,
+timing and accuracy outcomes, hemisphere-relative signed for choice,
 with -0 and +0 one level), `trial_number`, `log_iti` and `previous_outcome`
 (the trial before's `feedbackType`, ±0.5), coded as in the encoding models.
 Block side, quiescence and any behavior, `mean_speed` included, are not
@@ -1467,16 +1457,10 @@ movement channel.
 │       ├── preprocessed/
 │       │   ├── times     float64 (V,)   uniform grid at WHEEL_FS
 │       │   └── signal    float64 (V,)   velocity, radians per second
-│       ├── responses/
-│       │   ├── times          float64 (Wf,)  0 → longest trial's feedback
-│       │   ├── trials         int64   (T,)
-│       │   └── stimOn_times   float64 (T, Wf)  NaN past each trial's feedback
-│       └── mean_speed/
-│           └── values   float64 (T,)   mean abs velocity per trial, first
-│                                       movement → choice, reduced from the
-│                                       responses matrix; NaN where the trial
-│                                       has no first movement or no wheel
-│                                       samples after it
+│       └── responses/
+│           ├── times          float64 (Wf,)  0 → longest trial's feedback
+│           ├── trials         int64   (T,)
+│           └── stimOn_times   float64 (T, Wf)  NaN past each trial's feedback
 │
 ├── hmm/                             DDM-HMM fits imported from collaborator CSVs;
 │   └── ddm-k{K}/                    one group per fitted K (DDM states, the

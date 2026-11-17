@@ -43,7 +43,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Preprocessing pipeline steps | `config.py → PREPROCESSING_PIPELINES` |
 | Analysis windows | `config.py → RESPONSE_WINDOW, BASELINE_WINDOW, RESPONSE_MAGNITUDE_WINDOW` |
 | Response encoding models (activity ~ task, one `config.RESPONSES` window per run: `python -m scripts.response_encoding {baseline,stimulus,feedback} [--reprocess] [--normalize-eta]`; `results/response_encoding/{window}/`, `figures/response_encoding/{window}/`), drop-one labels | `config.py → {BASELINE,STIMULUS,FEEDBACK}_ENCODING_FORMULA, {STIMULUS,FEEDBACK}_MAIN_EFFECTS_ENCODING_FORMULA, RESPONSE_DROPPED_TERMS` (window → label → reference formula and dropped terms; the rules deciding what enters are the comment above the formulas), `PERSESSION_REGRESSORS`, `PERSESSION_FDR_GROUP_COLS`, `PREDICTOR_TRANSFORMS`; coding, including the `contrast_correct`/`contrast_error` slopes, `data.py → PhotometrySession.code_predictors`; `iti` and `previous_outcome` `PhotometrySession.extract_trial_timings`; `mean_speed`, `choice_side`, `log_response_time` and `trial_number` are controls, never labels; y-scale classes `vis.py → dropone_term_classes`; interpretation in `README.md`; script `scripts/response_encoding.py → MODEL_TRIAL_CRITERIA, prepare_donor, fit_session, target_pvalue_table`, per-target figures `plot_model_figures`, drawer `vis.py → plot_unique_contribution`; the fit and swap take the engine as an argument (`analysis.SubstitutableModel` subclasses: `SubstitutableOLS`, `SubstitutableLogit`) through `data.py → PhotometrySession.fit_region_responses` and `analysis.py → permutation_null_likelihood_ratio`, and the per-target assembler its cell keys (`data.py → assemble_pvalue_table`) |
-| Response behavior models (behavior ~ photometry: baseline, adaptive and fixed early slopes predicting response time, accuracy, choice, mean wheel speed; one outcome per run: `python -m scripts.response_behavior {log_response_time,accuracy,choice,mean_speed} [--reprocess]`; `results/response_behavior/`, `figures/response_behavior/{outcome}/`) | `scripts/response_behavior.py → ACTIVITY_COLUMNS, CAUSAL_TRIAL_CRITERIA, OUTCOME_VALUES, measure_activity, prepare_donor, fit_session, target_table, CAUSAL_FDR_GROUP_COLS, plot_target_figures, plot_tercile_figures`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, EARLY_WINDOW, ADAPTIVE_SLOPE_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; design decisions in `README.md` |
+| Response behavior models (behavior ~ photometry: baseline, adaptive and fixed early slopes predicting response time, accuracy, choice; one outcome per run: `python -m scripts.response_behavior {log_response_time,accuracy,choice} [--reprocess]`; `results/response_behavior/`, `figures/response_behavior/{outcome}/`) | `scripts/response_behavior.py → ACTIVITY_COLUMNS, CAUSAL_TRIAL_CRITERIA, OUTCOME_VALUES, measure_activity, prepare_donor, fit_session, target_table, CAUSAL_FDR_GROUP_COLS, plot_target_figures, plot_tercile_figures`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, EARLY_WINDOW, ADAPTIVE_SLOPE_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; design decisions in `README.md` |
 | Colors and plot params | `config.py → NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR` |
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |
@@ -377,7 +377,6 @@ ps.load_neurophotometrics_qc()    # ps.neurophotometrics_qc, from H5 or scored
 ps.load_raw_wheel()       # ps.wheel_position, the irregular encoder samples
 ps.load_wheel()           # ps.wheel_velocity at WHEEL_FS, from H5 or built
 ps.load_responses('wheel')        # ps.wheel_responses, from H5 or cut
-ps.load_mean_speed()      # ps.wheel_mean_speed per trial, from H5 or reduced
 ps.load_camera_times()    # ps.pose_times, from H5 or Alyx
 ps.load_pose()            # ps.pose, from H5 or Alyx
 ps.load_motion_energy()   # ps.motion_energy, from H5 or Alyx
@@ -402,7 +401,6 @@ products — `trials/table` and the raw groups — have none:
 | `trials/performance` | `extract_performance` |
 | `photometry/preprocessed` | `extract_preprocessed_photometry` |
 | `wheel/preprocessed` | `extract_wheel_velocity` |
-| `wheel/mean_speed` | `extract_mean_speed` |
 | `video/preprocessed` | `extract_movement_signals` |
 | `photometry/responses`, `wheel/responses`, `video/responses` | `extract_responses` |
 | `photometry/neurophotometrics/qc` | `run_neurophotometrics_qc` |
@@ -490,14 +488,6 @@ them to `analysis.differentiate(series, fs)`, which interpolates onto the
 `WHEEL_FS` grid before differentiating, matching
 `brainbox.behavior.wheel.velocity_filtered` at its default corner frequency and
 order. Only the velocity is gridded; the position stays raw.
-`extract_mean_speed` is the wheel's fourth product: `analysis.mean_speed`
-reducing the stimulus-onset response matrix to one mean absolute velocity per
-trial, from that trial's first movement to its choice (reaction times matched
-to matrix rows by the `trial` coordinate), stored under
-`wheel/velocity/mean_speed` through the frame-data handler pair because it
-carries no index of its own. It is the one regressor
-the store holds, since it is a property of the wheel signal rather than of a
-model design; `build_wheel` computes it after the cut it reduces.
 
 The video modality carries three raw products rather than one, because its three
 datasets are fetched by separate ONE calls and fail separately:
@@ -561,7 +551,7 @@ labels, handing each pair one group and one payload.
 | `_save_time_series` / `_load_time_series` | time-indexed `pd.Series` (one signal, dataset `signal`) or `pd.DataFrame` (one dataset per column) | preprocessed photometry, raw wheel position, preprocessed wheel velocity |
 | `_save_peri_event_matrix` / `_load_peri_event_matrix` | `xr.DataArray(event, trial, time)` | responses, whether the label is a brain region (`photometry/`), the wheel (`wheel/`) or a movement channel (`video/`) |
 | `_save_scalars` / `_load_scalars` | flat `dict[str, float]` stored as group attrs | QC metrics, preprocessing diagnostics |
-| `_save_frame_data` / `_load_frame_data` | index-free `np.ndarray` (dataset `values`) or `pd.DataFrame` (one dataset per column) | the three raw video datasets, the wheel's per-trial `mean_speed` |
+| `_save_frame_data` / `_load_frame_data` | index-free `np.ndarray` (dataset `values`) or `pd.DataFrame` (one dataset per column) | the three raw video datasets |
 | `_save_attrs` / `_load_attrs` | flat `dict` of scalars and 1-D arrays stored as group attrs, bytes decoded to str; `keys=` restricts the read | `photometry/{region}/manual_qc`, `video/manual_qc` (`keys=LP_QC_LABELS`), `hmm/ddm-k{K}` run summary and parameters |
 
 `_save_frame_data` replaces only the group's datasets, not the group, because

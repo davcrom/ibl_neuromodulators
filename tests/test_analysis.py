@@ -17,7 +17,6 @@ from iblnm.analysis import (
     repeated_measures_spearman,
     transition_delta_stats,
     get_responses,
-    mean_speed,
     normalize_responses,
     normalized_outcome_difference,
     resample_signal,
@@ -369,21 +368,6 @@ class TestComputeMaskedFraction:
         response[tpts < 0.1] = np.nan
         result = compute_masked_fraction(response, tpts, window=(0.1, 0.35))
         assert result == pytest.approx(0.0)
-
-
-class TestMeanSpeed:
-
-    def test_averages_absolute_velocity_from_each_start(self):
-        """Samples before the start and the NaN padding after the response are
-        excluded; a trial with no start scores NaN."""
-        wheel_vel = np.array([[5.0, -5.0, -1.0, 3.0, np.nan],
-                              [1.0, 2.0, 3.0, 4.0, 5.0]])
-        times = np.array([0.0, 0.1, 0.2, 0.3, 0.4])
-        starts = np.array([0.2, np.nan])
-
-        speed = mean_speed(wheel_vel, times, starts)
-
-        np.testing.assert_allclose(speed, [2.0, np.nan])
 
 
 class TestKeypointSpeed:

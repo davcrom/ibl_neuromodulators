@@ -1627,34 +1627,6 @@ def _event_diff(trials, end_col, start_col):
     return np.full(len(trials), np.nan)
 
 
-def mean_speed(wheel_vel: np.ndarray, times: np.ndarray,
-               starts: np.ndarray) -> np.ndarray:
-    """Per-trial mean absolute wheel velocity from each trial's start.
-
-    Parameters
-    ----------
-    wheel_vel : numpy.ndarray
-        (trial, time) velocity, NaN-padded past each trial's window end — the
-        stimulus-locked cut ending at the response.
-    times : numpy.ndarray
-        Time axis of `wheel_vel`, in seconds from the alignment event.
-    starts : numpy.ndarray
-        Per-trial start of the averaging window, on the same axis — the
-        reaction time, so the average covers the movement and not the wait.
-
-    Returns
-    -------
-    numpy.ndarray
-        Mean speed per trial in the units of `wheel_vel`; NaN where `starts` is
-        NaN or no finite sample remains after it.
-    """
-    speed = np.where(times[None, :] >= starts[:, None],  # NaN starts: no samples
-                     np.abs(wheel_vel), np.nan)
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)  # all-NaN rows
-        return np.nanmean(speed, axis=1)
-
-
 def aggregation_keys(group_cols: Sequence[str],
                      unit_cols: Sequence[str] | None = None) -> list[str]:
     """The columns a :func:`aggregate_conditions` call distinguishes.

@@ -14,7 +14,7 @@ ANALYSIS_SCRIPTS = {
     'ddm_hmm_overview': [],
     'encoding': ['some-eid', 'SNc'],
     'example_session': [],
-    'response_behavior': ['mean_speed'],
+    'response_behavior': ['choice'],
     'response_encoding': ['baseline'],
     'task_performance': [],
 }

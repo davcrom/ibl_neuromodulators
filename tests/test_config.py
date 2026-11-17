@@ -379,7 +379,6 @@ def test_causal_outcomes():
         'log_response_time': ('log_response_time', 'ols', 'unsigned'),
         'accuracy': ('accuracy', 'logit', 'unsigned'),
         'choice': ('choice', 'logit', 'signed'),
-        'mean_speed': ('mean_speed', 'ols', 'unsigned'),
     }
     assert config.EARLY_WINDOW == (0.05, 0.2)
     assert config.ADAPTIVE_SLOPE_WINDOW == (0.05, 0.15)

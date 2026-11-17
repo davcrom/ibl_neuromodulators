@@ -153,8 +153,8 @@ def _relative_trials(ps, region: str) -> pd.DataFrame:
 
 # Outcome dependent column (config.CAUSAL_OUTCOMES) -> its per-trial values,
 # from the hemisphere-relative trials. Response time ends at the choice, never
-# at feedback; mean speed is the stored wheel product, raw. A trial with no
-# outcome scores NaN, so the completeness criterion drops it.
+# at feedback. A trial with no outcome scores NaN, so the completeness
+# criterion drops it.
 OUTCOME_VALUES = {
     'log_response_time': lambda trials: np.log(
         trials['response_time'].where(trials['response_time'] > 0)),
@@ -162,19 +162,7 @@ OUTCOME_VALUES = {
     .where(trials['feedbackType'].notna()),
     'choice': lambda trials: (trials['choice_side'] == 'contra').astype(float)
     .where(trials['choice'].isin([-1, 1])),
-    'mean_speed': lambda trials: trials['mean_speed'],
 }
-
-
-def load_outcome_inputs(ps, dependent: str) -> None:
-    """Put on the trials what ``dependent`` reads beyond the trials table.
-
-    Only ``mean_speed`` does: the per-trial wheel product
-    (:meth:`PhotometrySession.load_mean_speed`). It is loaded for that
-    outcome alone, so the other outcomes and the donors never need a wheel.
-    """
-    if dependent == 'mean_speed':
-        ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
 
 
 def outcome_values(ps, region: str, dependent: str) -> pd.Series:
@@ -258,7 +246,6 @@ def fit_session(ps, outcome: str, donors: dict,
     if dropped_terms is None:
         dropped_terms = CAUSAL_DROPPED_TERMS[family]
     activity = measure_activity(ps)
-    load_outcome_inputs(ps, dependent)
     targets = dict(zip(ps.brain_region, ps.target_NM))
     rng = np.random.default_rng(PERSESSION_PVAL_SEED)
     fits = []
@@ -347,7 +334,6 @@ def baseline_trials(ps, outcome: str) -> pd.DataFrame:
     dependent = CAUSAL_OUTCOMES[outcome][0]
     targets = dict(zip(ps.brain_region, ps.target_NM))
     activity = measure_activity(ps)
-    load_outcome_inputs(ps, dependent)
     frames = []
     for region in activity.index.unique('brain_region'):
         select_recording(ps, activity, region)

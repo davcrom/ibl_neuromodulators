@@ -1182,13 +1182,11 @@ def _load_photometry(session, h5_file):
 
 
 def _save_wheel(session, h5_file):
-    """Write the wheel's four products under `wheel/{WHEEL_LABEL}/`.
+    """Write the wheel's three products under `wheel/{WHEEL_LABEL}/`.
 
     Raw position and preprocessed velocity sit on different time bases, so each
     is its own time-series group; the responses matrix is written by the same
-    peri-event pair every modality uses. The mean speed is one value per
-    trial with no time axis of its own, which is the shape the frame-data pair
-    carries.
+    peri-event pair every modality uses.
     """
     wheel_group = h5_file.require_group('wheel')
     label_group = wheel_group.require_group(WHEEL_LABEL)
@@ -1198,9 +1196,6 @@ def _save_wheel(session, h5_file):
     if hasattr(session, 'wheel_velocity'):
         _save_time_series(_replace_group(label_group, 'preprocessed'),
                           session.wheel_velocity)
-    if hasattr(session, 'wheel_mean_speed'):
-        _save_frame_data(_replace_group(label_group, 'mean_speed'),
-                         session.wheel_mean_speed)
     for label, responses in getattr(session, 'wheel_responses', {}).items():
         _save_peri_event_matrix(
             _replace_group(wheel_group.require_group(label), 'responses'),
@@ -1219,9 +1214,6 @@ def _load_wheel(session, h5_file):
         if 'preprocessed' in label_group:
             session.wheel_velocity = _load_time_series(
                 label_group['preprocessed'])
-        if 'mean_speed' in label_group:
-            session.wheel_mean_speed = _load_frame_data(
-                label_group['mean_speed'])
     _set_if_read(session, 'wheel_responses', _read_label_responses(wheel_group))
 
 
@@ -1234,14 +1226,13 @@ LP_QC_PASS = 'PASS'
 def _save_frame_data(
     group: h5py.Group, data: np.ndarray | pd.DataFrame,
 ) -> None:
-    """Write per-frame or per-trial data into `group`.
+    """Write per-frame data into `group`.
 
     The pair carries values indexed by something other than time, with no index
     of their own: video's three raw datasets, each stored on the camera's own
     frame axis — that is what keeps `video/pose` and `video/motion_energy` free
-    of `video/times` as an input — and the wheel's `mean_speed`, one value
-    per trial. A 1-D array becomes the single dataset `values`; a DataFrame
-    becomes one dataset per column.
+    of `video/times` as an input. A 1-D array becomes the single dataset
+    `values`; a DataFrame becomes one dataset per column.
 
     Only the group's datasets are replaced, not the group itself: the
     `motion_energy` group holds this product's frames alongside the
@@ -2981,28 +2972,24 @@ class PhotometrySession(PhotometrySessionLoader):
     def add_trial_columns(
             self,
             frame: pd.DataFrame | pd.Series | np.ndarray,
-            name: str = 'mean_speed',
+            name: str | None = None,
     ) -> pd.DataFrame:
         """Join a trial-indexed payload onto `self.trials`, keeping its rows.
 
         The trials table carries `trial` — the stored ONE trial index — as a
         column rather than as its index, because the H5 round-trip rebuilds a
         RangeIndex. Keyed payloads are therefore aligned on that column, and a
-        trial the payload does not cover gets NaN. This is how
-        `wheel_mean_speed` becomes the `mean_speed` column, and how one
-        fiber x event's response magnitudes become a column an analysis can
-        filter on.
+        trial the payload does not cover gets NaN. This is how one fiber x
+        event's response magnitudes become a column an analysis can filter on.
 
         Parameters
         ----------
         frame : pandas.DataFrame or pandas.Series or numpy.ndarray
             A frame or Series indexed by `trial`, adding one column per name;
-            or a 1-D array of one value per trial, aligned by position, which
-            is the shape `wheel_mean_speed` comes in.
-        name : str
+            or a 1-D array of one value per trial, aligned by position.
+        name : str, optional
             Column name for the payloads that carry none — an array, or an
-            unnamed Series. Defaults to `mean_speed`, the only such payload
-            in the pipeline and the name `config.PREDICTOR_TRANSFORMS` codes.
+            unnamed Series — and required for them.
 
         Returns
         -------
@@ -3013,12 +3000,17 @@ class PhotometrySession(PhotometrySessionLoader):
         Raises
         ------
         ValueError
-            The payload repeats a trial key — a many-to-one join would multiply
-            the table's rows rather than fail — or carries keys that are not
-            this session's trials, which is what a payload indexed by row
-            position looks like. An array of the wrong length raises from the
-            assignment.
+            The payload carries no column name and `name` is not given; repeats
+            a trial key — a many-to-one join would multiply the table's rows
+            rather than fail — or carries keys that are not this session's
+            trials, which is what a payload indexed by row position looks like.
+            An array of the wrong length raises from the assignment.
         """
+        if name is None and (isinstance(frame, np.ndarray)
+                             or (isinstance(frame, pd.Series)
+                                 and frame.name is None)):
+            raise ValueError(
+                f"payload carries no column name; pass `name` (eid {self.eid})")
         if isinstance(frame, np.ndarray):
             self.trials[name] = frame
             return self.trials
@@ -3270,56 +3262,6 @@ class PhotometrySession(PhotometrySessionLoader):
         """
         self.wheel_velocity = analysis.differentiate(self.wheel_position, fs=fs)
         return self.wheel_velocity
-
-    def load_mean_speed(self) -> np.ndarray:
-        """Return the per-trial mean wheel speed, building it if absent.
-
-        Reads `wheel/{WHEEL_LABEL}/mean_speed` when it is stored; otherwise
-        cuts the wheel responses — fetching the encoder samples if those are
-        missing too — reduces them, and writes the product on the way out.
-
-        Returns
-        -------
-        numpy.ndarray
-            Mean absolute velocity (radians per second) per trial, also
-            assigned to ``self.wheel_mean_speed``.
-        """
-        if hasattr(self, 'wheel_mean_speed'):
-            return self.wheel_mean_speed
-        if self.stored_product_exists('wheel/mean_speed'):
-            with h5py.File(self.filepath, 'r') as h5:
-                self.wheel_mean_speed = _load_frame_data(
-                    h5[f'wheel/{WHEEL_LABEL}/mean_speed'])
-            return self.wheel_mean_speed
-        self.load_responses('wheel')
-        self.extract_mean_speed()
-        self.save_h5(groups=['wheel'])
-        return self.wheel_mean_speed
-
-    def extract_mean_speed(self) -> np.ndarray:
-        """Reduce `self.wheel_responses` to one mean speed per trial.
-
-        The response matrix is cut from stimulus onset to the choice; averaging
-        it from each trial's reaction time (`firstMovement_times` relative to
-        stimulus onset) leaves the wait before the movement out. Reaction times
-        are matched to the matrix rows by the `trial` coordinate, not by row
-        position. Writes nothing; :meth:`load_mean_speed` saves.
-
-        Returns
-        -------
-        numpy.ndarray
-            Mean absolute velocity (radians per second) per trial, aligned to
-            the `trial` coordinate of the response matrix. NaN where the trial
-            has no first movement or no wheel samples after it. Also assigned
-            to ``self.wheel_mean_speed``.
-        """
-        matrix = self.wheel_responses[WHEEL_LABEL].sel(event=_WHEEL_T0_EVENT)
-        trials = self.trials.set_index('trial').loc[matrix.coords['trial'].values]
-        reaction_times = (trials['firstMovement_times']
-                          - trials[STIM_ONSET_EVENT]).to_numpy()
-        self.wheel_mean_speed = analysis.mean_speed(
-            matrix.values, matrix.coords['time'].values, reaction_times)
-        return self.wheel_mean_speed
 
     def _wheel_signals(self) -> dict[str, pd.Series]:
         """The wheel's preprocessed velocity keyed by its H5 label.
