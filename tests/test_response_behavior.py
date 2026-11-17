@@ -260,9 +260,9 @@ class TestBaselineTrials:
 
 class TestPlotTercileFigures:
 
-    def test_one_figure_per_target_and_mode_of_pooled_tercile_means(
+    def test_one_figure_per_target_and_unit_of_pooled_tercile_means(
             self, tmp_path):
-        """One contrast-curve figure per target and aggregation mode, the
+        """One contrast-curve figure per target and averaging unit, the
         drawer handed the target's mean outcome per side, contrast and
         baseline tercile, every target on one y-range."""
         from unittest.mock import patch
@@ -281,7 +281,7 @@ class TestPlotTercileFigures:
 
         with patch.object(response_behavior, 'plot_relative_contrast', keep):
             response_behavior.plot_tercile_figures(
-                trials, 'mean_speed', tmp_path, modes=('pool',))
+                trials, 'mean_speed', tmp_path, units={'trials': None})
 
         assert {t for t, *_ in drawn} == {'VTA-DA', 'DR-5HT'}
         assert drawn[0][2] == drawn[1][2]
@@ -293,7 +293,7 @@ class TestPlotTercileFigures:
                 agg_df.set_index(keys)['mean'].sort_index(),
                 expected.sort_index(), check_names=False)
         assert {p.name for p in tmp_path.glob('*.svg')} == {
-            'VTA-DA_tercile_pool.svg', 'DR-5HT_tercile_pool.svg'}
+            'VTA-DA_tercile_trials.svg', 'DR-5HT_tercile_trials.svg'}
 
 
 class TestPlotTargetFigures:

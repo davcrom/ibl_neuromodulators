@@ -29,9 +29,9 @@ import pandas as pd
 
 from iblnm import analysis, task
 from iblnm.analysis import add_fdr_qvalues, aggregate_conditions, band_ylim
-from iblnm.config import (ADAPTIVE_SLOPE_WINDOW, AGGREGATION_MODES,
-                          AGGREGATION_UNITS, CAUSAL_DROPPED_TERMS,
-                          CAUSAL_OUTCOMES, EARLY_WINDOW, FIGURE_DPI,
+from iblnm.config import (ADAPTIVE_SLOPE_WINDOW, CAUSAL_DROPPED_TERMS,
+                          CAUSAL_OUTCOMES, CONTRAST_CURVE_UNITS,
+                          EARLY_WINDOW, FIGURE_DPI,
                           MIN_TRIALS_PERSESSION,
                           OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
                           PERSESSION_PVAL_SEED, PROJECT_ROOT, RESPONSES,
@@ -438,19 +438,17 @@ def target_path(outcome: str) -> Path:
 TERCILE_LINE_STYLES = {'high': {'label': 'high baseline'},
                        'low': {'alpha': 0.4, 'label': 'low baseline'}}
 TERCILE_GROUP_COLS = ['target_NM', 'side', 'contrast', 'tercile']
-# The keys compared within mouse, for the mouse-centered SEM.
-TERCILE_CONDITIONS = ['side', 'contrast', 'tercile']
 
 
 def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
                          figures_dir: Path,
-                         modes=('pool', 'subject')) -> None:
+                         units: dict = CONTRAST_CURVE_UNITS) -> None:
     """Save the outcome's contrast curves by baseline tercile, per target.
 
     The response contrast curves' layout and aggregation
     (``response_encoding.py → plot_response_figures``), with baseline terciles in
-    place of feedback: one figure per target and aggregation mode,
-    ``{target_NM}_tercile_{mode}.svg``. A target with fewer than two mice is
+    place of feedback: one figure per target and averaging unit,
+    ``{target_NM}_tercile_{unit}.svg``. A target with fewer than two mice is
     skipped.
 
     Parameters
@@ -461,13 +459,13 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
         A ``config.CAUSAL_OUTCOMES`` key.
     figures_dir : Path
         The outcome's directory for the SVG figures.
-    modes : sequence of str
-        Keys of ``config.AGGREGATION_MODES``.
+    units : dict
+        Unit name -> ``aggregate_conditions`` ``unit_cols``, one figure each
+        (``config.CONTRAST_CURVE_UNITS``).
     """
-    for mode in modes:
+    for unit, unit_cols in units.items():
         cells = aggregate_conditions(trials, 'outcome', TERCILE_GROUP_COLS,
-                                     center_across=TERCILE_CONDITIONS,
-                                     **AGGREGATION_MODES[mode])
+                                     unit_cols=unit_cols)
         # One y-range over the drawn terciles, shared by every target.
         ylim = band_ylim(cells[cells['tercile'].isin(TERCILE_LINE_STYLES)])
         for target_nm, target_trials in trials.groupby('target_NM'):
@@ -478,11 +476,11 @@ def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
                 f'{target_nm}: {outcome} by baseline tercile\n'
                 f"{target_trials['eid'].nunique()} sessions, "
                 f"{target_trials['subject'].nunique()} mice; "
-                f'mean ± SEM over {AGGREGATION_UNITS[mode]}',
+                f'mean ± SEM over {unit}',
                 ylabel=CAUSAL_OUTCOME_LABELS[outcome],
                 line_col='tercile', line_styles=TERCILE_LINE_STYLES,
                 ylim=ylim)
-            fig.savefig(figures_dir / f'{target_nm}_tercile_{mode}.svg',
+            fig.savefig(figures_dir / f'{target_nm}_tercile_{unit}.svg',
                         dpi=FIGURE_DPI, bbox_inches='tight')
             plt.close(fig)
 

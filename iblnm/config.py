@@ -555,33 +555,10 @@ RESPONSE_WINDOW = (-1, 1)          # the stored peri-event cut
 BASELINE_WINDOW = (-0.1, 0)        # pre-event baseline, subtracted per trial
 RESPONSE_MAGNITUDE_WINDOW = (0.1, 0.35)  # averaged for a scalar magnitude
 
-# Contrast-curve aggregation modes as `analysis.aggregate_conditions`
-# arguments: what each mean is taken over, and whether the between-subject
-# offset is removed from the SEM. `pool` weights trials, `subject` weights
-# mice, and `subject_centered` weights recordings with each subject's mean
-# over the compared conditions removed from the SEM (Cousineau-Morey);
-# `subject_within` is the same correction with mice as the units, and
-# `fiber_within` with fibers, read from a `fiber` column the caller's trials
-# carry. `subject_centered_lines` is `subject_within` with the means centered
-# too (Cousineau): each mouse's mean is removed and the grand mean added back,
-# so a mouse missing a condition does not shift that condition's line by its
-# offset; the event-triggered averages use it. AGGREGATION_UNITS names what
-# each mode's SEM is taken over, for the figure titles.
-AGGREGATION_MODES = {
-    'pool': {'unit_cols': None, 'center_by': None},
-    'subject': {'unit_cols': ['subject'], 'center_by': None},
-    'subject_centered': {'unit_cols': ['eid', 'brain_region'],
-                         'center_by': 'subject'},
-    'subject_within': {'unit_cols': ['subject'], 'center_by': 'subject'},
-    'fiber_within': {'unit_cols': ['fiber'], 'center_by': 'fiber'},
-    'subject_centered_lines': {'unit_cols': ['subject'],
-                               'center_by': 'subject', 'center_means': True},
-}
-AGGREGATION_UNITS = {'pool': 'trials', 'subject': 'mice',
-                     'subject_centered': 'recordings, mouse-centred',
-                     'subject_within': 'mice, mouse-centred',
-                     'subject_centered_lines': 'mice, mouse-centred',
-                     'fiber_within': 'fibers, fiber-centred'}
+# The units the contrast curves' means and SEMs are taken over, one figure
+# each: the name (in the file name and title) -> `aggregate_conditions`
+# `unit_cols`, None weighting every trial.
+CONTRAST_CURVE_UNITS = {'trials': None, 'mice': ['subject']}
 
 # One entry per analysis window, keyed by the analysis unit downstream. `event`
 # is the trials-table column the cut is aligned to, `window` the interval

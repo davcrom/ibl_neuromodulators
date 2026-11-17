@@ -46,7 +46,7 @@ matplotlib.use('Agg')  # batch figure generation; never open interactive windows
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
-    AGGREGATION_MODES, AGGREGATION_UNITS, SESSIONS_FPATH, SESSIONS_H5_DIR,
+    CONTRAST_CURVE_UNITS, SESSIONS_FPATH, SESSIONS_H5_DIR,
     RESPONSES_DIR, RESPONSE_FIGURES_DIR, RESPONSE_MAGNITUDE_COLUMNS,
     MASKING_DIAGNOSTIC_GROUP_COLS,
     MASKING_DIAGNOSTIC_STATISTICS,
@@ -82,14 +82,17 @@ TRACE_GROUP_COLS = ['target_NM', 'event', 'contrast', 'feedbackType', 'time']
 # two panels are the contra and ipsi halves of the curve.
 CONTRAST_GROUP_COLS = ['target_NM', 'event', 'side', 'contrast', 'feedbackType']
 
-# The keys of each that are compared within mouse, for the mouse-centered
-# SEM; the rest (target, event, time) are strata.
+# The trace keys compared within fiber, for the fiber-centered lines and SEM;
+# the rest (target, event, time) are strata.
 TRACE_CONDITIONS = ['contrast', 'feedbackType']
-CONTRAST_CONDITIONS = ['side', 'contrast', 'feedbackType']
 
 # Columns identifying the recording a trace sample came from, carried through
-# the long frame so the aggregation can average over recordings or subjects.
-_TRACE_KEYS = ['eid', 'subject', 'target_NM', 'brain_region']
+# the long frame so the aggregation can average over fibers.
+_TRACE_KEYS = ['eid', 'subject', 'target_NM', 'brain_region', 'hemisphere']
+
+# The unit the event-triggered averages and the contrast ANOVA are taken over:
+# one fiber, followed across every session it was recorded in.
+FIBER_COLS = ['subject', 'target_NM', 'hemisphere']
 
 # The trial conditions each recording's traces are averaged within, on top of
 # whichever keys the figure itself groups on. Finer than any figure's own
@@ -137,9 +140,8 @@ def _recording_cells(rec: pd.Series, ps, trials: pd.DataFrame,
     Returns
     -------
     pandas.DataFrame
-        ``cell_keys`` plus ``value``, the cell's mean, ``n_trials``, the trials
-        behind it, and ``sumsq``, their sum of squared values. ``time`` is one
-        of ``cell_keys``, so masking shows up as a count that falls across the
+        ``cell_keys`` plus ``value``, the cell's mean, and ``n_trials``, the
+        trials behind it. ``time`` is one of ``cell_keys``, so masking shows up as a count that falls across the
         window rather than as a null cell: a trial blanked partway through
         contributes to the samples before its mask and not to those after.
         The join onto ``trials`` is inner, so a trial the selection dropped
@@ -156,32 +158,30 @@ def _recording_cells(rec: pd.Series, ps, trials: pd.DataFrame,
     selected = samples.merge(keys.drop(columns=_TRACE_KEYS),
                              on=['event', 'trial'], how='inner').assign(
         **{key: rec[key] for key in _TRACE_KEYS})
-    return (selected.assign(sumsq=selected['value'] ** 2)
-            .groupby(cell_keys, dropna=False, observed=True)
-            .agg(value=('value', 'mean'), n_trials=('value', 'count'),
-                 sumsq=('sumsq', 'sum'))
+    return (selected.groupby(cell_keys, dropna=False, observed=True)
+            .agg(value=('value', 'mean'), n_trials=('value', 'count'))
             .reset_index())
 
 
 def condition_traces(recordings, trials: pd.DataFrame,
                      masking_events: list[str],
-                     mode: str = 'subject_centered_lines',
                      correct: bool = True,
                      group_cols=TRACE_GROUP_COLS,
                      center_across=TRACE_CONDITIONS) -> pd.DataFrame:
-    """Correct, select and condition-average per-trial traces.
+    """Correct, select and condition-average per-trial traces over fibers.
 
     The plotting pass's whole computation. Each recording is averaged within
     trial conditions as it is read (:func:`_recording_cells`) and only those
     averages are kept, so what the pass holds scales with conditions x
     recordings rather than with the cohort's trials.
 
-    What is stored does not depend on ``mode``: the cells are always cut at
-    ``TRACE_CELL_FACTORS``, finer than any figure's own grouping, and each
-    carries the trials behind it. Only their combination differs — pooling
-    weights every recording's cells by those counts, and the two unit modes
-    weight them into a unit mean before averaging units equally. Both give
-    the answer the per-trial reduction gave.
+    The cells are then weighted by their trial counts into one mean per fiber
+    (``FIBER_COLS``: a fiber's sessions are pooled over their trials), and the
+    fibers are averaged with equal weight. Each fiber's mean over the
+    ``center_across`` conditions is removed and the grand mean added back,
+    for both the lines and the SEM (Cousineau-Morey), so a fiber with many
+    sessions weighs no more than one with few and its offset does not widen
+    the band.
 
     Parameters
     ----------
@@ -196,11 +196,6 @@ def condition_traces(recordings, trials: pd.DataFrame,
     masking_events : list of str
         The run's ``config.RESPONSES`` entry's masking chronology, so the
         traces are corrected the way the magnitudes were measured.
-    mode : str
-        An ``AGGREGATION_MODES`` key. The default, ``subject_centered_lines``,
-        averages mouse means with each mouse's offset removed from both the
-        lines and the SEM (Cousineau-Morey), so a mouse with many sessions
-        weighs no more than one with few.
     correct : bool
         Apply the masking and baseline subtraction (see
         :func:`_recording_cells`). False plots the uncorrected trace.
@@ -208,28 +203,23 @@ def condition_traces(recordings, trials: pd.DataFrame,
         Condition keys the means are taken within; ``time`` is one of them, so
         each condition comes back as a trace.
     center_across : sequence of str
-        The ``group_cols`` compared within mouse, which a centered ``mode``
-        takes each mouse's mean over.
+        The ``group_cols`` compared within fiber, which each fiber's mean is
+        taken over.
 
     Returns
     -------
     pandas.DataFrame
-        ``group_cols`` plus ``mean``, ``sem`` and ``n``, the
+        ``group_cols`` plus ``mean``, ``sem`` and ``n`` (fibers), the
         :func:`iblnm.analysis.aggregate_conditions` output shape.
     """
-    aggregation = AGGREGATION_MODES[mode]
-    # The mode's own unit keys last, so the cells of the modes the factors
-    # already cover are one table whichever is asked for.
-    cell_keys = list(dict.fromkeys(
-        list(group_cols) + TRACE_CELL_FACTORS
-        + aggregation_keys(group_cols, aggregation['unit_cols'],
-                           aggregation['center_by'])))
+    cell_keys = aggregation_keys([*group_cols, *TRACE_CELL_FACTORS],
+                                 FIBER_COLS)
     cells = pd.concat([_recording_cells(rec, ps, trials, masking_events,
                                         cell_keys, correct)
                        for rec, ps in recordings], ignore_index=True)
     return aggregate_conditions(cells, 'value', group_cols,
-                                count_col='n_trials', sumsq_col='sumsq',
-                                center_across=center_across, **aggregation)
+                                unit_cols=FIBER_COLS, count_col='n_trials',
+                                center_across=center_across)
 
 
 def _cohort_recordings(group, cohort: pd.DataFrame):
@@ -255,8 +245,7 @@ def _cohort_recordings(group, cohort: pd.DataFrame):
 
 
 def plot_trace_figures(group, trials, masking_events, figures_dir,
-                       mode='subject_centered_lines', correct=True,
-                       normalize=False):
+                       correct=True, normalize=False):
     """Save one event-triggered average figure per cohort, from the store.
 
     The plotting pass: one cohort at a time, each recording's stored peri-event
@@ -276,9 +265,6 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
         The run's ``config.RESPONSES`` entry's masking chronology.
     figures_dir : Path
         Output directory for the SVG figures.
-    mode : str
-        An ``AGGREGATION_MODES`` key, passed to :func:`condition_traces`;
-        mouse-centered mouse means by default.
     correct : bool
         Mask each trace past ``masking_events`` and subtract its baseline.
         False plots the uncorrected average.
@@ -297,7 +283,7 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
     cohorts = []
     for target_nm, cohort in group.recordings.groupby('target_NM'):
         cells = condition_traces(_cohort_recordings(group, cohort), trials,
-                                 masking_events, mode=mode, correct=correct)
+                                 masking_events, correct=correct)
         if normalize:
             peak = cells['mean'].abs().max()
             cells = cells.assign(mean=cells['mean'] / peak,
@@ -346,11 +332,11 @@ def print_response_summary(df_responses):
 
 
 def plot_response_figures(magnitudes, figures_dir, response_col='response',
-                          modes=('pool', 'subject')):
+                          units=CONTRAST_CURVE_UNITS):
     """Plot response magnitude by contrast x feedback x stimulus side.
 
-    Produces one figure per (target_NM, event) and aggregation mode, named
-    ``{target_NM}_{event}_{response_col}_{mode}.svg``. The aggregation happens
+    Produces one figure per (target_NM, event) and averaging unit, named
+    ``{target_NM}_{event}_{response_col}_{unit}.svg``. The aggregation happens
     here — ``vis`` receives means and SEMs and draws them as given.
 
     Parameters
@@ -363,16 +349,13 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
         Output directory for SVG files.
     response_col : str
         Column name for the response magnitude, also the window label.
-    modes : sequence of str
-        Aggregation modes to plot, keys of ``AGGREGATION_MODES``. Every mode
-        draws the same means where it weights units equally; they differ in
-        what the error bars are taken over.
+    units : dict
+        Unit name -> ``aggregate_conditions`` ``unit_cols``, one figure each
+        (``config.CONTRAST_CURVE_UNITS``).
     """
-    for mode in modes:
+    for unit, unit_cols in units.items():
         cells = aggregate_conditions(magnitudes, response_col,
-                                     CONTRAST_GROUP_COLS,
-                                     center_across=CONTRAST_CONDITIONS,
-                                     **AGGREGATION_MODES[mode])
+                                     CONTRAST_GROUP_COLS, unit_cols=unit_cols)
         # One y-range per event, shared by every target's figure.
         ylims = {event: band_ylim(event_cells)
                  for event, event_cells in cells.groupby('event')}
@@ -388,9 +371,9 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
                 f'{target_nm} response at {event_label}\n'
                 f"{df_group['eid'].nunique()} sessions, "
                 f"{df_group['subject'].nunique()} mice; "
-                f'mean ± SEM over {AGGREGATION_UNITS[mode]}',
+                f'mean ± SEM over {unit}',
                 ylim=ylims[event])
-            fname = f'{target_nm}_{event_label}_{response_col}_{mode}.svg'
+            fname = f'{target_nm}_{event_label}_{response_col}_{unit}.svg'
             fig.savefig(figures_dir / fname, dpi=FIGURE_DPI,
                         bbox_inches='tight')
             plt.close(fig)

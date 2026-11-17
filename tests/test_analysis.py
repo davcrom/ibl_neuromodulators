@@ -2209,33 +2209,15 @@ class TestAggregateConditions:
             'response': [0.0, 1.0, 0.2, 1.2, 10.0, 13.0, 10.2, 13.2],
         })
 
-    def test_center_by_removes_subject_mean_across_conditions(self):
-        """Cousineau-Morey: each recording loses its subject's mean over both
-        contrasts, so the offset leaves the SEM but the subjects' different
-        effects stay in it; the means are the uncentered ones."""
+    def test_center_across_balanced_equals_mean_of_unit_means(self):
+        """With every mouse in every condition, centering leaves the means at
+        the plain mean of mouse means; the SEM is the within-mouse one (Morey
+        factor sqrt(2 / 1) for two conditions) and ``n`` counts mice."""
         from iblnm.analysis import aggregate_conditions
         out = aggregate_conditions(
             self._two_subject_frame(), 'response', ['contrast'],
-            unit_cols=['eid', 'brain_region'], center_by='subject',
-            center_across=['contrast']).set_index('contrast')
-        # Subject means 0.6 (A) and 11.6 (B); two conditions, so the Morey
-        # factor is sqrt(2 / 1).
-        assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
-        assert out.loc[0.0, 'sem'] == pytest.approx(
-            scipy_sem([-0.6, -0.4, -1.6, -1.4]) * np.sqrt(2))
-        assert out.loc[1.0, 'sem'] == pytest.approx(
-            scipy_sem([0.4, 0.6, 1.4, 1.6]) * np.sqrt(2))
-        assert out['n'].tolist() == [4, 4]
-
-    def test_subject_within_mode_centers_mouse_means(self):
-        """Mice are the units and the SEM is within mouse: the mean is the
-        mean of mouse means, ``n`` counts mice."""
-        from iblnm.analysis import aggregate_conditions
-        from iblnm.config import AGGREGATION_MODES
-        out = aggregate_conditions(
-            self._two_subject_frame(), 'response', ['contrast'],
-            center_across=['contrast'],
-            **AGGREGATION_MODES['subject_within']).set_index('contrast')
+            unit_cols=['subject'], center_across=['contrast'],
+        ).set_index('contrast')
         # Mouse means 0.1, 1.1 (A) and 10.1, 13.1 (B); over both contrasts
         # 0.6 and 11.6.
         assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
@@ -2243,58 +2225,48 @@ class TestAggregateConditions:
             scipy_sem([-0.5, -1.5]) * np.sqrt(2))
         assert out['n'].tolist() == [2, 2]
 
-    def test_center_means_balanced_equal_mean_of_mouse_means(self):
-        """With every mouse in every condition, centering the means leaves
-        them at the plain mean of mouse means; the SEM is the within-mouse
-        one."""
-        from iblnm.analysis import aggregate_conditions
-        out = aggregate_conditions(
-            self._two_subject_frame(), 'response', ['contrast'],
-            unit_cols=['subject'], center_by='subject',
-            center_across=['contrast'], center_means=True,
-        ).set_index('contrast')
-        assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
-        assert out.loc[0.0, 'sem'] == pytest.approx(
-            scipy_sem([-0.5, -1.5]) * np.sqrt(2))
-        assert out['n'].tolist() == [2, 2]
-
-    def test_center_means_unbalanced_shift_by_mouse_offsets(self):
+    def test_center_across_unbalanced_removes_unit_offsets(self):
         """A mouse missing a condition: the lone mouse at that condition
         contributes its centered value plus the grand mean, not its raw
         value."""
         from iblnm.analysis import aggregate_conditions
         df = self._two_subject_frame()
         df = df[~((df['subject'] == 'B') & (df['contrast'] == 1.0))]
-        kwargs = dict(unit_cols=['subject'], center_by='subject',
-                      center_across=['contrast'])
         centered = aggregate_conditions(
-            df, 'response', ['contrast'], center_means=True,
-            **kwargs).set_index('contrast')
+            df, 'response', ['contrast'], unit_cols=['subject'],
+            center_across=['contrast']).set_index('contrast')
         plain = aggregate_conditions(
-            df, 'response', ['contrast'], **kwargs).set_index('contrast')
-        # Mouse means: A 0.1 and 1.1, B 10.1 at contrast 0 only. Subject
-        # means over contrasts 0.6 (A) and 10.1 (B); grand mean over the three
-        # unit values 11.3 / 3. A's centered value at contrast 1 is 0.5.
+            df, 'response', ['contrast'],
+            unit_cols=['subject']).set_index('contrast')
+        # Mouse means: A 0.1 and 1.1, B 10.1 at contrast 0 only. Mouse means
+        # over contrasts 0.6 (A) and 10.1 (B); grand mean over the three unit
+        # values 11.3 / 3. A's centered value at contrast 1 is 0.5.
         grand = (0.1 + 1.1 + 10.1) / 3
         assert centered.loc[1.0, 'mean'] == pytest.approx(0.5 + grand)
         assert centered.loc[0.0, 'mean'] == pytest.approx(
             (-0.5 + 0.0) / 2 + grand)
         assert plain.loc[1.0, 'mean'] == pytest.approx(1.1)
 
-    def test_center_means_requires_center_by(self):
+    def test_center_across_with_a_multi_column_unit(self):
+        """A unit named by several columns is centered on its own mean: each
+        (subject, eid) recording loses its mean over both contrasts."""
         from iblnm.analysis import aggregate_conditions
-        with pytest.raises(ValueError, match='center_by'):
-            aggregate_conditions(
-                self._two_subject_frame(), 'response', ['contrast'],
-                unit_cols=['subject'], center_across=['contrast'],
-                center_means=True)
+        out = aggregate_conditions(
+            self._two_subject_frame(), 'response', ['contrast'],
+            unit_cols=['subject', 'eid'], center_across=['contrast'],
+        ).set_index('contrast')
+        # Recording means over contrasts 0.5, 0.7, 11.5, 11.7.
+        assert out['mean'].tolist() == pytest.approx([5.1, 7.1])
+        assert out.loc[0.0, 'sem'] == pytest.approx(
+            scipy_sem([-0.5, -0.5, -1.5, -1.5]) * np.sqrt(2))
+        assert out['n'].tolist() == [4, 4]
 
-    def test_center_by_requires_the_conditions_to_center_across(self):
+    def test_center_across_requires_unit_cols(self):
         from iblnm.analysis import aggregate_conditions
-        with pytest.raises(ValueError, match='center_across'):
+        with pytest.raises(ValueError, match='unit_cols'):
             aggregate_conditions(
                 self._two_subject_frame(), 'response', ['contrast'],
-                unit_cols=['eid', 'brain_region'], center_by='subject')
+                center_across=['contrast'])
 
     def test_all_nan_group_yields_nan(self):
         from iblnm.analysis import aggregate_conditions
@@ -2314,8 +2286,7 @@ class TestAggregateConditions:
         df = self._two_subject_frame()
         before = df.copy(deep=True)
         aggregate_conditions(df, 'response', ['contrast'],
-                             unit_cols=['eid', 'brain_region'],
-                             center_by='subject', center_across=['contrast'])
+                             unit_cols=['subject'], center_across=['contrast'])
         pd.testing.assert_frame_equal(df, before)
 
 
@@ -2333,29 +2304,13 @@ class TestAggregateConditions:
             'contrast': [0.0] * 3,
             'response': [3.0, 7.0, 10.0],
             'n_trials': [3, 1, 1],
-            'sumsq': [35.0, 49.0, 100.0],
         })
 
-    def test_pool_over_cells_matches_pool_over_trials(self):
-        """Pooling pre-aggregated cells reproduces the trial-level mean, SEM
-        and count, which needs the within-cell sum of squares as well as the
-        count — the cell means alone do not carry the within-cell spread."""
+    def test_count_col_without_units_is_rejected(self):
+        """Cell counts weight cells into unit means, so with no unit there is
+        nothing to weight them into."""
         from iblnm.analysis import aggregate_conditions
-        out = aggregate_conditions(
-            self._cells(), 'response', ['contrast'], count_col='n_trials',
-            sumsq_col='sumsq').iloc[0]
-        reference = aggregate_conditions(
-            self._frame(), 'response', ['contrast']).iloc[0]
-
-        assert out['mean'] == pytest.approx(reference['mean'])
-        assert out['sem'] == pytest.approx(reference['sem'])
-        assert out['n'] == reference['n']
-
-    def test_pooling_cells_without_sumsq_is_rejected(self):
-        """The within-cell spread cannot be recovered from cell means, so
-        pooling without it raises rather than returning an SEM over cells."""
-        from iblnm.analysis import aggregate_conditions
-        with pytest.raises(ValueError, match='sum of squares'):
+        with pytest.raises(ValueError, match='unit_cols'):
             aggregate_conditions(self._cells(), 'response', ['contrast'],
                                  count_col='n_trials')
 

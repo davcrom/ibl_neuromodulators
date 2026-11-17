@@ -106,7 +106,8 @@ class TestConditionTraces:
     # -0.1 sample alone, so a hand-computed baseline is one number per trial.
     _TIMES = np.array([-0.2, -0.1, 0.0, 0.1, 0.2])
 
-    def _recording(self, traces, feedback_lags=None, eid='e1', subject='m1'):
+    def _recording(self, traces, feedback_lags=None, eid='e1', subject='m1',
+                   hemisphere='r'):
         """One ``(recording row, session)`` pair holding the given traces.
 
         ``traces`` is one row per trial, one column per entry of ``_TIMES``.
@@ -128,15 +129,16 @@ class TestConditionTraces:
             coords={'event': [STIM_ONSET_EVENT], 'trial': np.arange(n),
                     'time': self._TIMES})
         rec = pd.Series({'eid': eid, 'subject': subject, 'brain_region': 'VTA',
-                         'hemisphere': 'r', 'target_NM': 'VTA-DA'})
+                         'hemisphere': hemisphere, 'target_NM': 'VTA-DA'})
         return rec, _TraceSession(trials, {'VTA': responses})
 
     def _trials(self, n, eid='e1', subject='m1', contrast=100.0,
-                feedback_type=1, probability_left=0.5):
+                feedback_type=1, probability_left=0.5, hemisphere='r'):
         """The merged trial frame the selection runs on, one row per trial."""
         return pd.DataFrame({
             'eid': eid, 'subject': subject, 'target_NM': 'VTA-DA',
-            'brain_region': 'VTA', 'event': STIM_ONSET_EVENT,
+            'brain_region': 'VTA', 'hemisphere': hemisphere,
+            'event': STIM_ONSET_EVENT,
             'trial': np.arange(n), 'response': 1.0,
             'contrast': contrast, 'feedbackType': feedback_type,
             'choice': 1, 'response_time': 1.0, 'reaction_time': 0.2,
@@ -151,11 +153,11 @@ class TestConditionTraces:
         rec, ps = self._recording([[0., 1., 2., 3., 4.],
                                    [2., 3., 4., 5., 6.]])
         agg = condition_traces([(rec, ps)], self._trials(2),
-                               ['feedback_times'], mode='pool', correct=False)
+                               ['feedback_times'], correct=False)
 
         assert agg['mean'].tolist() == [1., 2., 3., 4., 5.]
         assert agg['time'].tolist() == self._TIMES.tolist()
-        assert (agg['n'] == 2).all()
+        assert (agg['n'] == 1).all()
 
     def test_correction_masks_the_next_event_and_subtracts_the_baseline(self):
         """With the correction on, each trial loses the samples past its
@@ -168,119 +170,66 @@ class TestConditionTraces:
                                    [2., 3., 4., 5., 6.]],
                                   feedback_lags=[0.15, 10.0])
         agg = condition_traces([(rec, ps)], self._trials(2), ['feedback_times'],
-                               mode='pool', correct=True)
+                               correct=True)
 
         assert agg['mean'].tolist() == [-1., 0., 1., 2., 3.]
-        assert agg['n'].tolist() == [2, 2, 2, 2, 1]
 
     def test_the_runs_masking_chronology_is_the_traces(self):
         """The masking events come from the run's ``config.RESPONSES`` entry,
         so a window with none — the pre-stimulus ``baseline`` — averages every
-        sample the cut holds, feedback included."""
+        sample the cut holds, feedback included: the first trial's 0.2 s
+        sample (3 after its baseline) joins the second's (7)."""
         from scripts.response_encoding import condition_traces
         rec, ps = self._recording([[0., 1., 2., 3., 4.],
-                                   [2., 3., 4., 5., 6.]],
+                                   [2., 3., 4., 5., 10.]],
                                   feedback_lags=[0.15, 10.0])
-        agg = condition_traces([(rec, ps)], self._trials(2), [],
-                               mode='pool', correct=True)
+        masked, unmasked = (
+            condition_traces([(rec, ps)], self._trials(2), masking,
+                             correct=True)
+            for masking in (['feedback_times'], []))
 
-        assert agg['n'].tolist() == [2, 2, 2, 2, 2]
+        assert masked['mean'].iloc[-1] == pytest.approx(7.)
+        assert unmasked['mean'].iloc[-1] == pytest.approx(5.)
 
     def _uneven_cohort(self):
-        """Three recordings, flat traces, deliberately unbalanced.
+        """Four recordings, flat traces, deliberately unbalanced.
 
-        Subject m1 records twice — 4 trials at 0 and 2 trials at 2 — and
-        subject m2 once, 1 trial at 10. Each mode therefore lands on its own
-        number: trials weight m1's 6 trials, subjects weight the two mice
-        equally, and recordings weight the three fibers equally.
+        Mouse m1's right fiber is recorded twice — 4 trials at 0, then 2
+        trials at 2 — and its left fiber once, 1 trial at 6. Mouse m2's one
+        fiber holds 1 trial at 10.
         """
-        recordings = [self._recording([[0.] * 5] * 4, eid='e1', subject='m1'),
-                      self._recording([[2.] * 5] * 2, eid='e2', subject='m1'),
-                      self._recording([[10.] * 5], eid='e3', subject='m2')]
+        recordings = [
+            self._recording([[0.] * 5] * 4, eid='e1', subject='m1'),
+            self._recording([[2.] * 5] * 2, eid='e2', subject='m1'),
+            self._recording([[6.] * 5], eid='e3', subject='m1',
+                            hemisphere='l'),
+            self._recording([[10.] * 5], eid='e4', subject='m2')]
         trials = pd.concat([self._trials(4, eid='e1', subject='m1'),
                             self._trials(2, eid='e2', subject='m1'),
-                            self._trials(1, eid='e3', subject='m2')],
+                            self._trials(1, eid='e3', subject='m1',
+                                         hemisphere='l'),
+                            self._trials(1, eid='e4', subject='m2')],
                            ignore_index=True)
         return recordings, trials
 
-    @pytest.mark.parametrize('mode, expected, n', [
-        ('pool', 14 / 7, 7),               # every trial a unit
-        ('subject', (4 / 6 + 10) / 2, 2),  # mean of the two subject means
-        ('subject_centered', 4.0, 3),      # mean of the three recording means
-    ])
-    def test_each_mode_weights_its_own_unit(self, mode, expected, n):
-        """The same traces reduce to a different mean under each mode, and ``n``
-        reports the units the SEM was taken over."""
-        from scripts.response_encoding import condition_traces
-        recordings, trials = self._uneven_cohort()
-
-        agg = condition_traces(recordings, trials, ['feedback_times'],
-                               mode=mode, correct=False)
-
-        assert agg['mean'].tolist() == pytest.approx([expected] * 5)
-        assert agg['n'].tolist() == [n] * 5
-
-    def test_default_averages_mouse_means(self):
-        """With no ``mode``, mice are the units: the one condition is balanced,
-        so the centered lines are the plain mean of the two mouse means."""
+    def test_averages_fiber_means(self):
+        """Fibers are the units: a fiber's sessions are pooled over their
+        trials (m1's right fiber means 4/6), a mouse's two hemispheres are two
+        fibers, and every fiber weighs the same."""
         from scripts.response_encoding import condition_traces
         recordings, trials = self._uneven_cohort()
 
         agg = condition_traces(recordings, trials, ['feedback_times'],
                                correct=False)
 
-        assert agg['mean'].tolist() == pytest.approx([(4 / 6 + 10) / 2] * 5)
-        assert agg['n'].tolist() == [2] * 5
-
-    def test_trace_figures_default_to_mouse_centered_lines(self):
-        """The figures and the averages they draw share one default mode."""
-        import inspect
-        from scripts.response_encoding import (condition_traces,
-                                               plot_trace_figures)
-
-        for func in (condition_traces, plot_trace_figures):
-            default = inspect.signature(func).parameters['mode'].default
-            assert default == 'subject_centered_lines'
-
-    def test_fiber_mode_weights_each_fiber_the_trials_carry(self):
-        """A unit the cell factors do not hold — the ``fiber`` the caller's
-        trials carry — is still kept apart in the cells: m1's two fibers and
-        m2's one are averaged as three equal units."""
-        from scripts.response_encoding import condition_traces
-        recordings, trials = self._uneven_cohort()
-        trials['fiber'] = trials['eid'].map({'e1': 'a', 'e2': 'b', 'e3': 'c'})
-        trials['state'] = 'engaged'
-
-        agg = condition_traces(recordings, trials, ['feedback_times'],
-                               mode='fiber_within', correct=False,
-                               group_cols=['target_NM', 'state', 'time'],
-                               center_across=['state'])
-
-        assert agg['mean'].tolist() == pytest.approx([4.0] * 5)
+        assert agg['mean'].tolist() == pytest.approx(
+            [(4 / 6 + 6 + 10) / 3] * 5)
         assert agg['n'].tolist() == [3] * 5
-
-    def test_the_stored_averages_do_not_depend_on_the_mode(self):
-        """Each session's per-condition averages are the same table whichever
-        average is asked for, so one pass over the store answers both: only
-        how they are combined afterwards differs."""
-        import scripts.response_encoding as responses
-        from scripts.response_encoding import condition_traces
-        recordings, trials = self._uneven_cohort()
-
-        stored = []
-        for mode in ('pool', 'subject', 'subject_centered'):
-            with patch.object(responses, 'aggregate_conditions') as reduce_:
-                condition_traces(recordings, trials, ['feedback_times'],
-                                 mode=mode, correct=False)
-            stored.append(reduce_.call_args.args[0])
-
-        for other in stored[1:]:
-            pd.testing.assert_frame_equal(stored[0], other)
 
     def test_reduces_each_recording_before_reading_the_next(self):
         """Peak memory is what bounds this pass, so no per-trial sample
         survives the recording that produced it: the frame handed to the
-        reduction carries one row per condition per recording — here 3
+        reduction carries one row per condition per recording — here 4
         recordings x 5 time points — not one per trial x time point."""
         import scripts.response_encoding as responses
         from scripts.response_encoding import condition_traces
@@ -288,10 +237,10 @@ class TestConditionTraces:
 
         with patch.object(responses, 'aggregate_conditions') as reduce_:
             condition_traces(recordings, trials, ['feedback_times'],
-                             mode='subject_centered', correct=False)
+                             correct=False)
 
         cells = reduce_.call_args.args[0]
-        assert len(cells) == 15
+        assert len(cells) == 20
 
     def test_averages_the_trials_the_models_are_fitted_on(self):
         """The frame handed in is the trial set, with no selection re-derived:
@@ -304,10 +253,9 @@ class TestConditionTraces:
         trials['choice'] = [1, 1, 0]
 
         agg = condition_traces([(rec, ps)], trials, ['feedback_times'],
-                               mode='pool', correct=False)
+                               correct=False)
 
         assert agg['mean'].tolist() == [pytest.approx(110 / 3)] * 5
-        assert agg['n'].tolist() == [3] * 5
 
     def test_averages_a_frame_carrying_only_the_stored_columns(self):
         """The magnitude frame the script hands in carries
@@ -322,10 +270,9 @@ class TestConditionTraces:
                          if col in trials]]
 
         agg = condition_traces([(rec, ps)], stored, ['feedback_times'],
-                               mode='pool', correct=False)
+                               correct=False)
 
         assert agg['mean'].tolist() == [1., 2., 3., 4., 5.]
-        assert agg['n'].tolist() == [2] * 5
 
 
 class _LinkSession:
@@ -805,7 +752,7 @@ class TestPlotTraceFigures:
 class TestPlotResponseFigures:
     """The contrast curves: aggregated in the script, drawn by ``vis``."""
 
-    def test_one_file_per_target_event_and_mode(self, tmp_path):
+    def test_one_file_per_target_event_and_unit(self, tmp_path):
         from scripts.response_encoding import plot_response_figures
         plot_response_figures(_make_movement_group(n_per_cell=5)[1], tmp_path)
 
@@ -814,17 +761,17 @@ class TestPlotResponseFigures:
             f'{target_nm}_{event}_response{suffix}.svg'
             for target_nm in ('VTA-DA', 'DR-5HT')
             for event in ('stimOnTrigger', 'firstMovement', 'feedback')
-            for suffix in ('_pool', '_subject')}
+            for suffix in ('_trials', '_mice')}
 
-    def test_targets_share_ylim_within_event_and_mode(self, tmp_path):
-        """Every target's figure of one event and mode spans the same y-range,
+    def test_targets_share_ylim_within_event_and_unit(self, tmp_path):
+        """Every target's figure of one event and unit spans the same y-range,
         one covering every target's error bars."""
         from scripts import response_encoding as responses
         _, magnitudes = _make_movement_group(n_per_cell=5)
 
         with patch.object(responses, 'plot_relative_contrast') as drawer:
             responses.plot_response_figures(magnitudes, tmp_path,
-                                            modes=('pool',))
+                                            units={'trials': None})
 
         by_title = {}
         for call in drawer.call_args_list:
@@ -848,7 +795,7 @@ class TestPlotResponseFigures:
 
         with patch.object(responses, 'plot_relative_contrast') as drawer:
             responses.plot_response_figures(magnitudes, tmp_path,
-                                            modes=('pool',))
+                                            units={'trials': None})
 
         agg_df, target_nm, _ = drawer.call_args_list[0].args
         cell = magnitudes[magnitudes['target_NM'] == target_nm]
