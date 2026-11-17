@@ -5451,12 +5451,14 @@ class PhotometrySessionGroup:
         return self.decoder
 
     def response_anovaRM_fit(self, trials, factors, min_trials, min_subjects,
-                             response_col='response', trial_filter=None):
-        """Run repeated-measures ANOVA on subject-mean response magnitudes.
+                             response_col='response', trial_filter=None,
+                             unit_cols=('subject',)):
+        """Run repeated-measures ANOVA on unit-mean response magnitudes.
 
         For each (target_NM, event) group, aggregates trial-level data to
-        subject means over the entry's factors, then runs the repeated-measures
-        ANOVA via ``anova_rm``. Masking is forward-only, so a pre-event window
+        one mean per unit (``unit_cols``) and condition cell over the entry's
+        factors, then runs the repeated-measures ANOVA via ``anova_rm`` with
+        each unit as a subject. Masking is forward-only, so a pre-event window
         can carry the previous trial's feedback response into every cell of the
         design; nothing here removes it.
 
@@ -5475,10 +5477,10 @@ class PhotometrySessionGroup:
             aggregation, so a filtered level never counts toward a subject's
             completeness.
         min_trials : int
-            Minimum trials per subject x condition cell. Cells with fewer
-            trials are dropped before aggregation.
+            Minimum trials per unit x condition cell. Cells with fewer trials
+            are dropped before aggregation.
         min_subjects : int
-            Minimum subjects per (target_NM, event) group to attempt the ANOVA.
+            Minimum units per (target_NM, event) group to attempt the ANOVA.
         response_col : str
             Column name for the response magnitude.
         trial_filter : dict[str, list], optional
@@ -5486,6 +5488,10 @@ class PhotometrySessionGroup:
             the levels of the trials kept, applied with ``isin`` before
             aggregation like the factor levels, but not a factor of the
             design. ``None`` or ``{}`` keeps every trial.
+        unit_cols : sequence of str
+            Columns identifying the repeated-measures subject, e.g. a fiber's
+            ``(subject, target_NM, hemisphere)``. The table's ``n_subjects``
+            counts these units.
 
         Returns
         -------
@@ -5513,36 +5519,36 @@ class PhotometrySessionGroup:
         for col, levels in {**trial_filter, **factors}.items():
             if levels:
                 trials = trials[trials[col].isin(levels)]
+        trials = trials.assign(unit=trials.groupby(list(unit_cols)).ngroup())
 
         results = {}
         for (target_nm, event), df_group in trials.groupby(['target_NM',
                                                             'event']):
-            if df_group['subject'].nunique() < min_subjects:
+            if df_group['unit'].nunique() < min_subjects:
                 continue
             event_label = event.replace('_times', '')
 
-            # Aggregate to subject means per condition cell
-            group_cols = ['subject', *factors]
+            # Aggregate to unit means per condition cell
+            group_cols = ['unit', *factors]
             cell_counts = df_group.groupby(group_cols)[response_col].count()
             # Drop cells with too few trials
             valid_cells = cell_counts[cell_counts >= min_trials].reset_index()
             if len(valid_cells) == 0:
                 continue
-            subject_means = (
+            unit_means = (
                 df_group.merge(valid_cells[group_cols], on=group_cols, how='inner')
                 .groupby(group_cols, as_index=False)[response_col]
                 .mean()
             )
-            # The balance requirement, not just the subject count: the fit
-            # drops a subject missing any cell, so a cohort too sparse to
-            # leave two complete ones is skipped rather than ending the run.
-            cells_per_subject = subject_means.groupby('subject').size()
-            n_cells = subject_means.groupby(list(factors)).ngroups
-            if (cells_per_subject == n_cells).sum() < min_subjects:
+            # The balance requirement, not just the unit count: the fit drops
+            # a unit missing any cell, so a cohort too sparse to leave two
+            # complete ones is skipped rather than ending the run.
+            cells_per_unit = unit_means.groupby('unit').size()
+            n_cells = unit_means.groupby(list(factors)).ngroups
+            if (cells_per_unit == n_cells).sum() < min_subjects:
                 continue
 
-            table = anova_rm(subject_means, response_col, 'subject',
-                             list(factors))
+            table = anova_rm(unit_means, response_col, 'unit', list(factors))
             results[(target_nm, event_label)] = table
 
         self.anova_results = results

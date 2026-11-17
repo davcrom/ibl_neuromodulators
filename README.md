@@ -251,7 +251,7 @@ which ones survive.
 
 | Script | Purpose |
 |---|---|
-| `response_encoding.py` | Encoding models, activity ~ task: trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on subject means, and the condition-averaged traces — one `config.RESPONSES` window per run (see "The per-session encoding models") |
+| `response_encoding.py` | Encoding models, activity ~ task: trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on fiber means, and the condition-averaged traces (fibers as units, centered within fiber) — one `config.RESPONSES` window per run (see "The per-session encoding models") |
 | `response_behavior.py` | Behavior models, behavior ~ activity: whether pre-stimulus baseline and early stimulus slope predict response time, accuracy, choice and mean wheel speed on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The behavior models") |
 | `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the baseline, stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
 | `task_performance.py` | Learning curves, psychometric trajectories per target |

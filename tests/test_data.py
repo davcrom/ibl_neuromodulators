@@ -7000,6 +7000,24 @@ class TestAnovaFactorSpec:
         assert restricted['F'].iloc[0] != pytest.approx(
             unrestricted['F'].iloc[0])
 
+    def test_unit_cols_make_each_fiber_a_repeated_measures_subject(self):
+        """A mouse's second fiber is a second subject of the design: copying
+        one mouse's rows onto its other hemisphere adds one unit."""
+        group, magnitudes = _make_group_with_events()
+        second_fiber = magnitudes[magnitudes['subject'] == 's0'].assign(
+            hemisphere='l')
+        magnitudes = pd.concat([magnitudes, second_fiber], ignore_index=True)
+
+        by_mouse, by_fiber = (
+            group.response_anovaRM_fit(
+                magnitudes, {'contrast': []}, min_trials=5, min_subjects=2,
+                **kwargs)[('VTA-DA', 'feedback')]
+            for kwargs in ({}, {'unit_cols': ['subject', 'target_NM',
+                                              'hemisphere']}))
+
+        assert (by_mouse['n_subjects'] == 3).all()
+        assert (by_fiber['n_subjects'] == 4).all()
+
     def test_trial_filter_unknown_column_raises(self):
         group, magnitudes = _make_group_with_events()
         with pytest.raises(ValueError):

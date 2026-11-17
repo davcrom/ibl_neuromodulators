@@ -999,20 +999,20 @@ if __name__ == '__main__':
     print(f"Masking diagnostic figures saved to {fig_dirs['diagnostics']}")
 
     # =====================================================================
-    # Repeated-measures ANOVA on subject means
+    # Repeated-measures ANOVA on fiber means
     # =====================================================================
-    print("\nRunning repeated-measures ANOVA on subject means...")
+    print("\nRunning repeated-measures ANOVA on fiber means...")
     print(f"  Factors (level filter, [] keeps all): {entry['ANOVA']}")
     print(f"  Trials kept: {entry['ANOVA_trials']}")
     anova_results = group.response_anovaRM_fit(
         magnitudes, entry['ANOVA'], min_trials=entry['min_trials'],
         min_subjects=entry['min_subjects'],
-        trial_filter=entry['ANOVA_trials'])
+        trial_filter=entry['ANOVA_trials'], unit_cols=FIBER_COLS)
     if anova_results:
         all_tables = []
         for (tnm, ev), table in anova_results.items():
             print(f"\n  {tnm} x {ev} "
-                  f"({table['n_subjects'].iloc[0]} subjects, "
+                  f"({table['n_subjects'].iloc[0]} fibers, "
                   f"{table['n_subjects_dropped'].iloc[0]} incomplete "
                   f"and dropped):")
             for _, row in table.iterrows():
