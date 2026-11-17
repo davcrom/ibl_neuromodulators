@@ -196,8 +196,8 @@ def test_predictor_coding_produces_every_model_column():
     produced = set(PhotometrySession.code_predictors(trials).columns)
     for table in config.RESPONSE_DROPPED_TERMS.values():
         for reference, _ in table.values():
-            assert set(config.formula_terms(reference)) - {'contrast:side'} \
-                <= produced
+            assert {term for term in config.formula_terms(reference)
+                    if ':' not in term} <= produced
     assert set(config.PERSESSION_REGRESSORS) <= produced
 
 
@@ -207,14 +207,13 @@ _CONTROLS = {
     'baseline': ['trial_number'],
     'stimulus': ['mean_speed', 'choice_side', 'log_response_time',
                  'trial_number'],
-    'feedback': ['mean_speed', 'choice_side', 'log_response_time',
-                 'trial_number'],
+    'feedback': ['trial_number'],
 }
 
 
 def test_encoding_formulas():
     """The window formulas, pinned as literal data: what is defined by then,
-    the controls, and `contrast:side` in the full models only."""
+    the controls, and each window's interaction in its full model only."""
     controls = ' + mean_speed + choice_side + log_response_time + trial_number'
     assert config.BASELINE_ENCODING_FORMULA == (
         '{response} ~ log_iti + trial_number')
@@ -225,10 +224,10 @@ def test_encoding_formulas():
         + ' + contrast:side')
     assert config.FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA == (
         '{response} ~ log_iti + contrast_correct + contrast_error + side'
-        ' + reward' + controls)
+        ' + reward + trial_number')
     assert config.FEEDBACK_ENCODING_FORMULA == (
         '{response} ~ log_iti + contrast_correct + contrast_error + side'
-        ' + reward' + controls + ' + contrast:side')
+        ' + reward + trial_number + side:reward')
 
 
 def test_one_label_table_per_response_window():
@@ -239,7 +238,7 @@ def test_one_label_table_per_response_window():
     ('baseline', ['log_iti']),
     ('stimulus', ['log_iti', 'contrast', 'side', 'contrast:side']),
     ('feedback', ['log_iti', 'contrast_correct', 'contrast_error', 'side',
-                  'reward', 'contrast:side'])])
+                  'reward', 'side:reward'])])
 def test_tested_terms_per_window(window, labels):
     assert list(config.RESPONSE_DROPPED_TERMS[window]) == labels
 
@@ -308,8 +307,7 @@ def test_a_main_effect_label_is_scored_between_interaction_free_models():
         config.RESPONSE_DROPPED_TERMS['feedback'])['side']
     assert reference == config.FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA
     assert reduced == ('{response} ~ log_iti + contrast_correct'
-                       ' + contrast_error + reward + mean_speed + choice_side'
-                       ' + log_response_time + trial_number')
+                       ' + contrast_error + reward + trial_number')
 
 
 def test_an_interaction_label_leaves_its_constituent_mains_standing():

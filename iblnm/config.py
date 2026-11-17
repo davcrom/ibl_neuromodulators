@@ -707,8 +707,7 @@ def zscore(values):
 # `contrast` is log2-coded (unconditionally: nothing fits another coding) and
 # `side`, `choice_side` and `feedbackType` are deviation-coded to +/-0.5, which
 # already puts them on their within-frame mean. response_time is heavily
-# right-skewed so it enters log-transformed; mean_speed is roughly symmetric
-# raw (skew 0.6, -2.0 once logged) and enters raw.
+# right-skewed so it enters log-transformed; mean_speed enters raw.
 # The continuous entries fold in their own mean-centering, over the frame
 # `code_predictors` is handed (one recording-event for the per-session fits),
 # so every main effect is read at that frame's own mean rather than at a raw
@@ -860,10 +859,13 @@ PERSESSION_REGRESSORS = ['log_iti', 'contrast', 'side', 'contrast_correct',
 # with a tested term. Controls are main effects in every reference and every
 # reduced model, never a label and never in an interaction, so they are never
 # swapped, scored, pooled or plotted. `trial_number` absorbs residual
-# photobleaching drift in every window. From stimulus onset the movement is
-# underway on fast trials: `mean_speed` (unsigned) and `choice_side` (its
+# photobleaching drift in every window, and is the only control at baseline
+# and at feedback, where the movement is over. At stimulus onset the movement
+# is underway on fast trials: `mean_speed` (unsigned) and `choice_side` (its
 # direction) keep movement activity off `side`, and `log_response_time` keeps
-# it off contrast, which shortens responses.
+# it off contrast, which shortens responses. `mean_speed` is the mean absolute
+# wheel velocity over the fitted `RESPONSES` entry's window, masked as the
+# photometry measure is.
 #
 # Not in any model: `log_reaction_time` (response time, matching the DDM-HMM
 # fits, is the one timing), `previous_outcome` (its overlap with `log_iti` is
@@ -872,25 +874,24 @@ PERSESSION_REGRESSORS = ['log_iti', 'contrast', 'side', 'contrast_correct',
 # Each window with an interaction has a full model and a main-effects model,
 # the reference a main effect is scored against: the mains and the controls,
 # none of their interactions, so a main effect is assessed in models that carry
-# no term it is marginal to (Nelder 1977). At feedback the contrast slope is
-# split by outcome (`contrast_correct`, `contrast_error`, coded in
-# `code_predictors`), so `reward` is the correct - error difference at mean
-# contrast and `contrast:side` reads the centered contrast.
-_ENCODING_CONTROLS = (' + mean_speed + choice_side + log_response_time'
-                      ' + trial_number')
-
+# no term it is marginal to (Nelder 1977). `contrast:side` is tested at
+# stimulus onset only. At feedback the contrast slope is split by outcome
+# (`contrast_correct`, `contrast_error`, coded in `code_predictors`), so
+# `reward` is the correct - error difference at mean contrast, and
+# `side:reward` tests whether that difference depends on the stimulus side.
 BASELINE_ENCODING_FORMULA = '{response} ~ log_iti + trial_number'
 
 STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA = (
-    '{response} ~ log_iti + contrast + side' + _ENCODING_CONTROLS)
+    '{response} ~ log_iti + contrast + side + mean_speed + choice_side'
+    ' + log_response_time + trial_number')
 STIMULUS_ENCODING_FORMULA = (
     STIMULUS_MAIN_EFFECTS_ENCODING_FORMULA + ' + contrast:side')
 
 FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA = (
     '{response} ~ log_iti + contrast_correct + contrast_error + side'
-    ' + reward' + _ENCODING_CONTROLS)
+    ' + reward + trial_number')
 FEEDBACK_ENCODING_FORMULA = (
-    FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA + ' + contrast:side')
+    FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA + ' + side:reward')
 
 # Drop-one labels per `RESPONSES` window (`baseline` and `stimulus` share
 # STIM_ONSET_EVENT, so the window, not the event, keys the table): each names a
@@ -922,7 +923,7 @@ RESPONSE_DROPPED_TERMS = {
                            ['contrast_error']),
         'side': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA, ['side']),
         'reward': (FEEDBACK_MAIN_EFFECTS_ENCODING_FORMULA, ['reward']),
-        'contrast:side': (FEEDBACK_ENCODING_FORMULA, ['contrast:side']),
+        'side:reward': (FEEDBACK_ENCODING_FORMULA, ['side:reward']),
     },
 }
 

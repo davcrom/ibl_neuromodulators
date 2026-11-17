@@ -695,7 +695,7 @@ ones whose window was masked end to end and whose magnitude is therefore NaN.
 
 `scripts/response_encoding.py` fits one OLS model per recording in the run's
 window: the window mean of the GCaMP response against the task variables
-defined by then, `contrast:side`, and controls. The formulas are in
+defined by then, one interaction, and controls. The formulas are in
 `config.py`, keyed by window, and the rules deciding what enters each are
 written once, in the comment above them (see also "Statistical design
 decisions"):
@@ -704,7 +704,7 @@ decisions"):
 |---|---|---|---|---|
 | `baseline` | `config.BASELINE_ENCODING_FORMULA` | `log_iti` | none | `trial_number` |
 | `stimulus` | `config.STIMULUS_ENCODING_FORMULA` | `log_iti`, `contrast`, `side` | `contrast:side` | `mean_speed`, `choice_side`, `log_response_time`, `trial_number` |
-| `feedback` | `config.FEEDBACK_ENCODING_FORMULA` | `log_iti`, `contrast_correct`, `contrast_error`, `side`, `reward` | `contrast:side` | as at stimulus |
+| `feedback` | `config.FEEDBACK_ENCODING_FORMULA` | `log_iti`, `contrast_correct`, `contrast_error`, `side`, `reward` | `side:reward` | `trial_number` |
 
 The `baseline` and `stimulus` windows are both aligned to stimulus onset,
 which is why the tables are keyed by window rather than by event. Accuracy
@@ -743,7 +743,7 @@ At feedback the contrast slope is split by outcome rather than tested as
 `contrast` plus `contrast:reward`. The two parametrizations span the same
 design, but the split reads directly as the question asked of a feedback
 response: how activity scales with contrast after a reward, and after an
-error. `contrast:side` reads the pooled centered contrast at both windows.
+error.
 
 #### Drop-one labels
 
@@ -806,7 +806,8 @@ Each entry is a settled choice and the source it rests on.
   and nothing later.** The inter-trial interval is set before stimulus onset;
   contrast and side once the stimulus is up; the outcome once feedback is
   delivered. So the baseline tests `log_iti` alone, stimulus onset adds
-  `contrast`, `side` and `contrast:side`, and feedback adds the outcome.
+  `contrast`, `side` and `contrast:side`, and feedback adds the outcome and
+  `side:reward`.
   Behavior (the wheel, the choice, the response time) and trial history are
   never tested: they are things the activity may cause, or share a cause
   with, rather than task variables it encodes. Accuracy is not a control
@@ -821,9 +822,12 @@ Each entry is a settled choice and the source it rests on.
   regressed out of the signal first, because regressing them out first would
   credit them with all the variance they share with the task terms, and the
   drop-one values would then understate those terms by the overlap.
-  `trial_number` absorbs residual photobleaching drift in every window. From
-  stimulus onset the movement is underway on fast trials and shapes the
-  calcium signal, so three controls keep it off the task terms: `mean_speed`,
+  `trial_number` absorbs residual photobleaching drift in every window, and
+  it is the only control at baseline and at feedback, where the movement is
+  over. `choice_side` is no feedback control: there it equals `side` times
+  the outcome. At stimulus onset the movement is underway on fast trials and
+  shapes the calcium signal, so three more controls keep it off the task
+  terms: `mean_speed`,
   how fast the wheel turned from first movement to the choice, unsigned so
   turns in opposite directions do not cancel; `choice_side`, the direction of
   the turn, without which activity tied to it would be credited to `side`,
@@ -849,11 +853,11 @@ Each entry is a settled choice and the source it rests on.
   marginality principle.
   Nelder JA (1977). A reformulation of linear models. *Journal of the Royal
   Statistical Society, Series A* 140:48-77. doi:10.2307/2344517
-- **`contrast:side` is the one tested interaction**, in the stimulus and
-  feedback windows alike. At feedback the contrast-by-outcome product is
-  carried by the split slopes, and
-  `side:reward` would re-encode the choice (`choice_side` equals `side` times
-  `reward` on go trials), which is a control. Controls enter without
+- **The stimulus and feedback windows test one interaction each.**
+  `contrast:side` is tested at
+  stimulus onset only. At feedback the contrast-by-outcome product is carried
+  by the split slopes, and `side:reward` tests whether the outcome response
+  differs between contra and ipsi stimuli. Controls enter without
   interactions.
 - **The p-value comes from the cross-session swap null, never from a
   formula.** The F and likelihood-ratio tests read a p-value off a reference
@@ -1077,7 +1081,7 @@ model as one violin per target.
 
 | Term | Stimulus window | Feedback window |
 |---|---|---|
-| `contrast:side` | Lateralized visual drive. | Lateralized visual drive. |
+| `contrast:side` | Lateralized visual drive. | Not tested. |
 | `contrast_correct`, `contrast_error` | Not tested. | Reward prediction error: a signed error predicts two equal slopes, an unsigned error two opposite ones. |
 
 Why signed and unsigned errors separate here: expected value rises with
