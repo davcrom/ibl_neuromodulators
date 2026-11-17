@@ -4207,6 +4207,63 @@ class TestMaskSubsequentEvents:
         assert not np.isnan(mat[1, 3])  # feedback NaN → not masked
 
 
+class TestWindowMeanSpeed:
+    """PhotometrySession.window_mean_speed reduces the stored wheel cut."""
+
+    @staticmethod
+    def _session(mock_session_series, velocities, feedback=None,
+                 trials=(0, 1, 2)):
+        from iblnm.data import PhotometrySession
+        session = PhotometrySession(mock_session_series, one=MagicMock(),
+                                    load_data=False)
+        velocities = np.asarray(velocities, dtype=float)
+        n_trials, n_samples = velocities.shape
+        session.wheel_responses = {
+            WHEEL_LABEL: xr.DataArray(
+                velocities[None], dims=['event', 'trial', 'time'],
+                coords={'event': ['stimOnTrigger_times'],
+                        'trial': list(trials),
+                        'time': np.arange(n_samples) / 10}),
+        }
+        session.trials = pd.DataFrame({
+            'trial': list(trials),
+            'stimOnTrigger_times': np.zeros(n_trials),
+            'feedback_times': (np.full(n_trials, np.nan) if feedback is None
+                               else feedback),
+        })
+        return session
+
+    def test_mean_absolute_velocity_over_the_window(self, mock_session_series):
+        # Samples at 0.0–0.5 s; window (0.0, 0.35) holds 0.0, 0.1, 0.2, 0.3.
+        velocities = [[-1, 2, -3, 4, -100, 100]] * 3
+        session = self._session(mock_session_series, velocities)
+        speed = session.window_mean_speed((0.0, 0.35), ['feedback_times'])
+        np.testing.assert_allclose(speed.values, [2.5, 2.5, 2.5])
+
+    def test_samples_past_feedback_are_excluded(self, mock_session_series):
+        # Trial 1's feedback at 0.15 s keeps the 0.0 and 0.1 s samples only.
+        velocities = [[-1, 2, -3, 4, -100, 100]] * 3
+        session = self._session(mock_session_series, velocities,
+                                feedback=[1.0, 0.15, np.nan])
+        speed = session.window_mean_speed((0.0, 0.35), ['feedback_times'])
+        np.testing.assert_allclose(speed.values, [2.5, 1.5, 2.5])
+
+    def test_a_trial_nan_over_the_window_is_nan(self, mock_session_series):
+        velocities = [[1, 1, 1, 1, 1, 1],
+                      [np.nan, np.nan, np.nan, np.nan, 5, 5],
+                      [1, 1, 1, 1, 1, 1]]
+        session = self._session(mock_session_series, velocities)
+        speed = session.window_mean_speed((0.0, 0.35), ['feedback_times'])
+        assert np.isnan(speed.iloc[1])
+        np.testing.assert_allclose(speed.values[[0, 2]], [1.0, 1.0])
+
+    def test_indexed_by_the_cut_trial_coordinate(self, mock_session_series):
+        session = self._session(mock_session_series, [[1, 2, 3, 4, 5, 6]] * 3,
+                                trials=(5, 7, 9))
+        speed = session.window_mean_speed((0.0, 0.35), ['feedback_times'])
+        assert speed.index.tolist() == [5, 7, 9]
+
+
 class TestMatchPhotometryToMetadata:
     """_match_photometry_to_metadata renames columns to match brain_region metadata."""
 

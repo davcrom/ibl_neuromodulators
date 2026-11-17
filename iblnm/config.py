@@ -45,8 +45,7 @@ RESPONSE_MAGNITUDE_COLUMNS = ['eid', 'subject', 'session_type', 'NM',
                               'event', 'trial', 'response', 'masked_fraction',
                               'contrast', 'stim_side', 'side', 'feedbackType',
                               'choice', 'choice_side', 'response_time',
-                              'reaction_time', 'probabilityLeft',
-                              'mean_speed']
+                              'reaction_time', 'probabilityLeft']
 # How much of the response window the event masking removed, one row per
 # trial type within a cohort. Reported alongside every contrast-dependent
 # result, because masking removes fast trials and does so more often at high
@@ -783,8 +782,6 @@ PHOTOMETRY_BANDS = ('GCaMP', 'Isosbestic')
 
 # The wheel matrix is cut from stimulus onset to each trial's own choice, so
 # the window end names a trials column rather than a fixed offset in seconds.
-# Cutting to the choice rather than to feedback delivery keeps mean_speed —
-# an average over the window — free of the outcome-dependent feedback lag.
 WHEEL_RESPONSE_EVENTS = [STIM_ONSET_EVENT]
 WHEEL_RESPONSE_WINDOW = (0.0, 'response_times')
 

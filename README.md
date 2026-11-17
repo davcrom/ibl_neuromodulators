@@ -669,7 +669,6 @@ values repeat across a session's recordings and events.
 | `response_time` | float | choice (`response_times`) - stimOn (seconds) |
 | `reaction_time` | float | firstMovement - stimOn (seconds) |
 | `probabilityLeft` | float | Block probability |
-| `mean_speed` | float | Mean absolute wheel velocity from first movement to the choice (the stored `wheel/velocity/mean_speed`) |
 
 ### `results/response_encoding/{window}/masking_diagnostics.parquet` — one row per (target_NM x event x contrast x feedbackType)
 
@@ -712,8 +711,9 @@ enters only as `reward`, at feedback. Behavior (the wheel, the choice, the
 response time) and trial history are never tested; reaction time,
 `previous_outcome`, the block side and the quiescence period enter no model.
 Trials are go trials with a response time above `config.MIN_RESPONSE_TIME`
-and a complete contrast, side, outcome, choice, `iti` and `mean_speed`
-(`MODEL_TRIAL_CRITERIA`).
+and a complete contrast, side, outcome, choice and `iti`
+(`MODEL_TRIAL_CRITERIA`), and, where a formula holds it, a complete
+`mean_speed`.
 
 Coding comes from `config.PREDICTOR_TRANSFORMS`, through
 `PhotometrySession.code_predictors`, with the two lateralized columns derived
@@ -730,7 +730,7 @@ hemisphere. `iti` and `previous_outcome` are added to the trials by
 | `log_iti` | log10(stimOn - previous trial's `feedback_times`), mean-centered |
 | `choice_side` | control: chosen side, contra +0.5, ipsi -0.5 |
 | `log_response_time` | control: log10(`response_times` - stimOn), mean-centered |
-| `mean_speed` | control: mean absolute wheel velocity from first movement to the choice, the stored `wheel/velocity/mean_speed`, raw and mean-centered |
+| `mean_speed` | control: mean absolute wheel velocity over the run's `config.RESPONSES` window, masked at its `masking_events` as the photometry measure is, from the stored wheel cut at fit time (`PhotometrySession.window_mean_speed`), mean-centered |
 | `trial_number` | control: the within-session `trial` index, mean-centered |
 
 Centering is within the frame handed to `code_predictors`, one recording for
@@ -828,13 +828,14 @@ Each entry is a settled choice and the source it rests on.
   the outcome. At stimulus onset the movement is underway on fast trials and
   shapes the calcium signal, so three more controls keep it off the task
   terms: `mean_speed`,
-  how fast the wheel turned from first movement to the choice, unsigned so
+  how fast the wheel turned during the fitted window, unsigned so
   turns in opposite directions do not cancel; `choice_side`, the direction of
   the turn, without which activity tied to it would be credited to `side`,
   which matches the turn on every correct trial; and `log_response_time`,
   without which faster responses at high contrast would be credited to
-  `contrast`. `mean_speed` is measured over the movement rather than over the
-  response window, so it is one value per trial whichever window is fitted.
+  `contrast`. `mean_speed` is measured over the samples the photometry measure
+  averages — the run's window, masked at the same events — not from first
+  movement to the choice, so it controls the movement inside the window only.
   Response time, not reaction time, is the one timing, matching the DDM-HMM
   fits.
 - **ΔR² is a unique contribution.** A label's drop-one ΔR² is the variance no

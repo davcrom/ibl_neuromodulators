@@ -7,8 +7,9 @@ its entry supplies the event, the measured window, the baseline correction,
 the masking chronology and the ANOVA design, its `config.RESPONSE_DROPPED_TERMS`
 entry the drop-one labels, and its outputs go under a directory of its own
 name. Nothing here compares windows, so a run touches one window's outputs and
-no other's. Every model holds the per-trial `mean_speed` (first movement to
-response) as its movement control.
+no other's. The stimulus models hold `mean_speed` as their movement control:
+the mean absolute wheel velocity over the window the run measures, masked as
+the photometry measure is, computed at fit time from the stored wheel cut.
 
 Three passes over the biased and ephys sessions. The first prepares each
 session's donor frame, the pool the cross-session swap null draws from; the
@@ -52,7 +53,7 @@ from iblnm.config import (
     MASKING_DIAGNOSTIC_STATISTICS,
     RESPONSE_EVENTS, RESPONSES, FIGURE_DPI, RESPONSE_DROPPED_TERMS, TRACE_INSET_TARGETNMS,
     MIN_RESPONSE_TIME, PERSESSION_FDR_GROUP_COLS, PERSESSION_N_RESAMPLES,
-    PERSESSION_PVAL_SEED,
+    PERSESSION_PVAL_SEED, formula_terms,
 )
 from iblnm import task
 from iblnm.data import (assemble_pvalue_table, DonorFrame, PhotometrySession,
@@ -486,9 +487,11 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     """Second pass: fit one session's drop-one models against the donor pool.
 
     Sequences the loading and the measurement the fit reads — the trials with
-    their timings, the ``mean_speed`` control onto the trials table, and every
+    their timings, the ``mean_speed`` control onto the trials table when a
+    formula holds it (the mean absolute wheel velocity over the entry's
+    ``window``, masked at its ``masking_events``), and every
     fiber's magnitude at the entry's one event — then fits, then re-applies
-    ``criteria``, plus the control required present, with no
+    ``criteria``, plus the control required present if held, with no
     fiber or event named so the
     magnitudes read back span every recording the session holds rather than the
     last combination the loop happened to mask.
@@ -509,7 +512,8 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
         the sessions its ``donor_scope`` admits.
     criteria : dict
         `PhotometrySession.filter_trials` keyword arguments selecting the
-        trials fitted, ``complete`` extended here with ``mean_speed``.
+        trials fitted, ``complete`` extended here with ``mean_speed`` when a
+        formula holds it.
         Defaults to ``MODEL_TRIAL_CRITERIA``.
 
     Returns
@@ -529,9 +533,16 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     """
     ps.load_trials()
     ps.extract_trial_timings()
-    # The movement control: mean absolute wheel velocity from first movement
-    # to the response, one value per trial whichever window is measured.
-    ps.add_trial_columns(ps.load_mean_speed(), name='mean_speed')
+    holds_speed = any('mean_speed' in formula_terms(formula)
+                      for formula, _ in dropped_terms.values())
+    if holds_speed:
+        # The movement control: mean |wheel velocity| over the window the
+        # photometry is measured in, masked as that measure is. Joined before
+        # any trial filter, since the masking aligns to the trials by position.
+        ps.load_responses('wheel')
+        ps.add_trial_columns(
+            ps.window_mean_speed(entry['window'], entry['masking_events']),
+            name='mean_speed')
     ps.load_responses('photometry')
     # The entry's window, masking chronology and baseline rule are defined for
     # its own event, so only that event is measured: applying them to the other
@@ -542,8 +553,9 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     unfiltered = _join_trials(ps.masking_diagnostics(), ps.trials)
     # Required here rather than in the shared criteria, which the donors read:
     # a donor frame never carries the control.
-    criteria = {**criteria,
-                'complete': [*criteria['complete'], 'mean_speed']}
+    if holds_speed:
+        criteria = {**criteria,
+                    'complete': [*criteria['complete'], 'mean_speed']}
     fits = ps.fit_responses(dropped_terms, donors, **criteria)
     ps.filter_trials(**criteria)
     magnitudes = _join_trials(ps.response_magnitudes, ps.trials)

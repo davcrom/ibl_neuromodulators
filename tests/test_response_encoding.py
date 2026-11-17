@@ -9,7 +9,7 @@ import xarray as xr
 
 from iblnm.config import (RESPONSE_DROPPED_TERMS, RESPONSE_MAGNITUDE_COLUMNS,
                           RESPONSES, STIM_ONSET_EVENT)
-from iblnm.data import PhotometrySession
+from iblnm.data import WHEEL_LABEL, PhotometrySession
 
 # The fullest label table: five mains and one interaction.
 _FEEDBACK_TERMS = RESPONSE_DROPPED_TERMS['feedback']
@@ -301,7 +301,13 @@ class _LinkSession:
              'stimOnTrigger_times': [2.0, 5.0, 8.0],
              'feedback_times': [2.5, 5.5, 8.5]})
         self.trials = self._trials
-        self.wheel_mean_speed = np.array([1.5, 2.0, 2.5])
+        # Constant |velocity| per trial over 0–0.5 s, so any window mean is
+        # that trial's value.
+        self.wheel_responses = {WHEEL_LABEL: xr.DataArray(
+            np.repeat([[-1.5], [2.0], [-2.5]], 6, axis=1)[None],
+            dims=['event', 'trial', 'time'],
+            coords={'event': ['stimOnTrigger_times'], 'trial': [0, 1, 2],
+                    'time': np.arange(6) / 10})}
         self.fits = pd.DataFrame({'predictor': ['contrast'],
                                   'delta_r2': [0.04]})
         self.fitted = None
@@ -320,9 +326,14 @@ class _LinkSession:
                 (name, args, kwargs))
         raise AttributeError(name)
 
-    def load_mean_speed(self):
-        """The stored per-trial wheel speed, one value per trial."""
-        return self.wheel_mean_speed
+    def window_mean_speed(self, window, masking_events):
+        """The real reduction of the planted wheel cut."""
+        return PhotometrySession.window_mean_speed(self, window,
+                                                   masking_events)
+
+    def mask_subsequent_events(self, responses, masking_events):
+        return PhotometrySession.mask_subsequent_events(self, responses,
+                                                        masking_events)
 
     def add_trial_columns(self, frame, name='mean_speed'):
         """The real join, kept on the frame ``filter_trials`` narrows.
@@ -361,7 +372,8 @@ class TestLinkFunctions:
     def test_fit_session_forwards_its_arguments_and_returns_three_frames(self):
         from scripts.response_encoding import MODEL_TRIAL_CRITERIA, fit_session
         ps = _LinkSession()
-        dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
+        dropped_terms = {'contrast': ('{response} ~ contrast + mean_speed',
+                                      ['contrast'])}
         donors = {'eid-1': 'donor'}
 
         magnitudes, fits, unfiltered = fit_session(
@@ -381,12 +393,17 @@ class TestLinkFunctions:
         # Right-hemisphere fiber, so the left stimulus of trial 0 is contra.
         assert list(magnitudes['side']) == ['contra', 'ipsi']
 
-    def test_fit_session_applies_the_criteria_it_is_passed(self):
-        """A caller's own trial selection replaces the module's, still with
-        the wheel-speed control required present on top."""
+    @pytest.mark.parametrize('formula, control', [
+        ('{response} ~ contrast + mean_speed', ['mean_speed']),
+        ('{response} ~ contrast', [])])
+    def test_fit_session_applies_the_criteria_it_is_passed(self, formula,
+                                                           control):
+        """A caller's own trial selection replaces the module's, with the
+        wheel-speed control required present on top only when a formula
+        holds it."""
         from scripts.response_encoding import MODEL_TRIAL_CRITERIA, fit_session
         ps = _LinkSession()
-        dropped_terms = {'contrast': ('{response} ~ contrast', ['contrast'])}
+        dropped_terms = {'contrast': (formula, ['contrast'])}
         custom = {**MODEL_TRIAL_CRITERIA,
                   'complete': [*MODEL_TRIAL_CRITERIA['complete'],
                                'quiescencePeriod']}
@@ -394,8 +411,7 @@ class TestLinkFunctions:
         fit_session(ps, RESPONSES['stimulus'], dropped_terms, {},
                     criteria=custom)
 
-        expected = {**custom,
-                    'complete': [*custom['complete'], 'mean_speed']}
+        expected = {**custom, 'complete': [*custom['complete'], *control]}
         assert ps.fitted[2] == expected
         assert ps.filtered == expected
 
@@ -415,19 +431,43 @@ class TestLinkFunctions:
         # Trial-level columns are joined on either side of the mask.
         assert 'side' in unfiltered.columns
 
-    @pytest.mark.parametrize('window', list(RESPONSES))
-    def test_mean_speed_is_the_stored_per_trial_speed(self, window):
-        """Every window joins the same per-trial movement speed, magnitudes
-        and unfiltered frame alike, whichever interval it measures."""
+    def test_stimulus_run_joins_the_window_mean_speed(self):
+        """The stimulus formulas hold `mean_speed`, so the run joins the mean
+        |velocity| over its own window, magnitudes and unfiltered frame
+        alike."""
         from scripts.response_encoding import fit_session
         ps = _LinkSession()
 
         magnitudes, _, unfiltered = fit_session(
-            ps, RESPONSES[window],
-            {'contrast': ('{response} ~ contrast', ['contrast'])}, {})
+            ps, RESPONSES['stimulus'], RESPONSE_DROPPED_TERMS['stimulus'], {})
 
+        assert ('load_responses', ('wheel',), {}) in ps.called
         assert unfiltered['mean_speed'].tolist() == [1.5, 2.0, 2.5]
         assert magnitudes['mean_speed'].tolist() == [1.5, 2.0]
+
+    def test_mean_speed_is_measured_over_the_entry_window(self):
+        """The window and masking come from the entry: a window past the
+        trial's feedback leaves no sample, so the speed is NaN."""
+        from scripts.response_encoding import fit_session
+        ps = _LinkSession()
+        entry = {**RESPONSES['stimulus'], 'window': (0.55, 0.65)}
+
+        _, _, unfiltered = fit_session(
+            ps, entry, RESPONSE_DROPPED_TERMS['stimulus'], {})
+
+        assert unfiltered['mean_speed'].isna().all()
+
+    @pytest.mark.parametrize('window', ['baseline', 'feedback'])
+    def test_runs_without_the_control_never_load_the_wheel(self, window):
+        from scripts.response_encoding import fit_session
+        ps = _LinkSession()
+
+        _, _, unfiltered = fit_session(
+            ps, RESPONSES[window], RESPONSE_DROPPED_TERMS[window], {})
+
+        assert 'mean_speed' not in unfiltered.columns
+        assert not [call for call in ps.called
+                    if call[0] == 'load_responses' and call[1] == ('wheel',)]
 
     @pytest.mark.parametrize('window', list(RESPONSES))
     def test_the_entry_defines_the_measurement(self, window):

@@ -2900,6 +2900,43 @@ class PhotometrySession(PhotometrySessionLoader):
             result.loc[dict(event=event)] = result.sel(event=event).where(keep_da)
         return result
 
+    def window_mean_speed(self, window: tuple[float, float],
+                          masking_events: Sequence[str]) -> pd.Series:
+        """Mean absolute wheel velocity per trial over a stimulus-locked window.
+
+        Reads the stored wheel cut (``self.wheel_responses``, which
+        :meth:`load_responses` ``('wheel')`` fills), blanks each trial's samples
+        past ``masking_events`` as :meth:`mask_subsequent_events` does, and
+        averages ``|velocity|`` over ``window`` with the reduction the
+        photometry magnitudes use, so the speed covers the samples the response
+        measure does. The caller chooses window and masking; call this before
+        any trial filter, since masking aligns to ``self.trials`` by position.
+
+        Parameters
+        ----------
+        window : tuple of float
+            (start, end) in seconds relative to stimulus onset.
+        masking_events : Sequence[str]
+            Trials-table columns past which samples are blanked.
+
+        Returns
+        -------
+        pandas.Series
+            Radians per second, indexed by the cut's ``trial`` coordinate. NaN
+            where no finite sample remains in the window.
+        """
+        responses = self.mask_subsequent_events(
+            self.wheel_responses[WHEEL_LABEL], masking_events)
+        plane = responses.sel(event=_WHEEL_T0_EVENT)
+        with warnings.catch_warnings():
+            # A trial with no finite sample in the window averages an empty
+            # slice; NaN is the intended value there.
+            warnings.simplefilter('ignore', RuntimeWarning)
+            speed = analysis.compute_response_magnitude(
+                np.abs(plane.values), plane.coords['time'].values, window)
+        return pd.Series(speed, index=pd.Index(plane.coords['trial'].values,
+                                               name='trial'))
+
     # =========================================================================
     # Task Performance Methods
     # =========================================================================
