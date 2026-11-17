@@ -554,6 +554,7 @@ POSE_QC_THRESHOLDS = {'min_peak_val': ('>', 0.5)}
 RESPONSE_WINDOW = (-1, 1)          # the stored peri-event cut
 BASELINE_WINDOW = (-0.1, 0)        # pre-event baseline, subtracted per trial
 RESPONSE_MAGNITUDE_WINDOW = (0.1, 0.35)  # averaged for a scalar magnitude
+STIMULUS_RESPONSE_WINDOW = (0.0, 0.35)  # from stimulus onset, masked at feedback
 
 # The units the contrast curves' means and SEMs are taken over, one figure
 # each: the name (in the file name and title) -> `aggregate_conditions`
@@ -590,7 +591,7 @@ RESPONSES = {
     },
     'stimulus': {
         'event': STIM_ONSET_EVENT,
-        'window': RESPONSE_MAGNITUDE_WINDOW,
+        'window': STIMULUS_RESPONSE_WINDOW,
         'baseline_correct': True,
         'masking_events': ['feedback_times'],
         'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
@@ -1037,7 +1038,9 @@ for _tables in CAUSAL_DROPPED_TERMS.values():
 
 # False-start cutoff: a go trial whose response_time is at or below this is a
 # wheel turn already underway at stimulus onset, not a response to the stimulus.
-MIN_RESPONSE_TIME = 0.05  # seconds
+# With the stimulus window masked at feedback, a kept trial has at least 3
+# photometry samples in it (0, 0.033 and 0.067 s at TARGET_FS = 30).
+MIN_RESPONSE_TIME = 0.067  # seconds
 
 # Per-session OLS drop-one thresholds: minimum trials for a recording to be fit.
 MIN_TRIALS_PERSESSION = 50

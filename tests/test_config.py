@@ -40,7 +40,7 @@ def test_responses_table():
     }
     assert config.RESPONSES['stimulus'] == {
         'event': config.STIM_ONSET_EVENT,
-        'window': config.RESPONSE_MAGNITUDE_WINDOW,
+        'window': (0.0, 0.35),
         'baseline_correct': True,
         'masking_events': ['feedback_times'],
         'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
@@ -50,7 +50,7 @@ def test_responses_table():
     }
     assert config.RESPONSES['feedback'] == {
         'event': 'feedback_times',
-        'window': config.RESPONSE_MAGNITUDE_WINDOW,
+        'window': (0.1, 0.35),
         'baseline_correct': True,
         'masking_events': [],
         'ANOVA': {'contrast': [0, 6.25, 12.5, 25, 100]},
@@ -59,8 +59,14 @@ def test_responses_table():
         'min_subjects': 2,
     }
     # the measurement window is the constant itself, not a copy of its values
-    assert config.RESPONSES['stimulus']['window'] is config.RESPONSE_MAGNITUDE_WINDOW
+    assert config.RESPONSES['stimulus']['window'] is config.STIMULUS_RESPONSE_WINDOW
     assert config.RESPONSES['feedback']['window'] is config.RESPONSE_MAGNITUDE_WINDOW
+
+
+def test_min_response_time_leaves_three_stimulus_samples():
+    """At TARGET_FS a kept trial has samples at 0, 1/fs and 2/fs before feedback."""
+    assert config.MIN_RESPONSE_TIME == 0.067
+    assert config.MIN_RESPONSE_TIME >= 2 / config.TARGET_FS
 
 
 def _responses_entry(**overrides):
