@@ -402,14 +402,6 @@ def target_overview_barplot(df_sessions, ax=None, barwidth=0.8,
     return ax
 
 
-# Y-axis label of each causal outcome's (`config.CAUSAL_OUTCOMES`) mean.
-CAUSAL_OUTCOME_LABELS = {
-    'log_response_time': 'log response time',
-    'accuracy': 'P(correct)',
-    'choice': 'P(contra choice)',
-}
-
-
 def _add_bar_labels(ax, positions, values, hemisphere_counts=None, color='white',
                     horizontal=False, bottoms=None):
     """Add text labels to bars with optional L/R breakdown.
@@ -1557,9 +1549,7 @@ FEEDBACK_LINE_STYLES = {1: {'linestyle': '-', 'label': 'correct'},
 
 
 def plot_relative_contrast(agg_df, target_nm, title,
-                           ylabel=r'$\Delta$ activity (z-score)',
-                           line_col='feedbackType',
-                           line_styles=FEEDBACK_LINE_STYLES, ylim=None,
+                           ylabel=r'$\Delta$ activity (z-score)', ylim=None,
                            fig=None):
     """Plot aggregated means by contrast, contra and ipsi panels.
 
@@ -1576,19 +1566,15 @@ def plot_relative_contrast(agg_df, target_nm, title,
     agg_df : pd.DataFrame
         One row per condition of a single target-NM, in the
         ``aggregate_conditions`` output shape: group keys ``side``
-        ('contra' / 'ipsi'), ``contrast`` (absolute) and ``line_col``, plus
-        ``mean``, ``sem`` and ``n``.
+        ('contra' / 'ipsi'), ``contrast`` (absolute) and ``feedbackType``,
+        plus ``mean``, ``sem`` and ``n``. The lines split on
+        ``feedbackType``, styled by ``FEEDBACK_LINE_STYLES``.
     target_nm : str
         Target-NM label; picks the line color.
     title : str
         Figure suptitle.
     ylabel : str
         What ``mean`` holds.
-    line_col : str
-        Column whose values split the lines.
-    line_styles : dict
-        ``line_col`` value -> ``errorbar`` keyword arguments, one line each in
-        dict order; values absent from the frame draw nothing.
     ylim : tuple[float, float] or None
         Shared y-range, so figures of one analysis compare across targets.
         ``None`` autoscales.
@@ -1615,8 +1601,8 @@ def plot_relative_contrast(agg_df, target_nm, title,
     for ax, side in ((ax_c, 'contra'), (ax_i, 'ipsi')):
         df_side = agg_df[agg_df['side'] == side]
 
-        for value, style in line_styles.items():
-            df_line = df_side[df_side[line_col] == value]
+        for value, style in FEEDBACK_LINE_STYLES.items():
+            df_line = df_side[df_side['feedbackType'] == value]
             if len(df_line) == 0:
                 continue
 

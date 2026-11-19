@@ -28,10 +28,9 @@ import numpy as np
 import pandas as pd
 
 from iblnm import analysis, task
-from iblnm.analysis import add_fdr_qvalues, aggregate_conditions, band_ylim
+from iblnm.analysis import add_fdr_qvalues
 from iblnm.config import (ADAPTIVE_SLOPE_WINDOW, CAUSAL_DROPPED_TERMS,
-                          CAUSAL_OUTCOMES, CONTRAST_CURVE_UNITS,
-                          EARLY_WINDOW, FIGURE_DPI,
+                          CAUSAL_OUTCOMES, EARLY_WINDOW, FIGURE_DPI,
                           MIN_TRIALS_PERSESSION,
                           OLS_PERSESSION_COLUMNS, PERSESSION_N_RESAMPLES,
                           PERSESSION_PVAL_SEED, PROJECT_ROOT, RESPONSES,
@@ -41,8 +40,7 @@ from iblnm.config import (ADAPTIVE_SLOPE_WINDOW, CAUSAL_DROPPED_TERMS,
 from iblnm.data import (DonorFrame, PhotometrySession, PhotometrySessionGroup,
                         assemble_pvalue_table, response_column)
 from iblnm.io import _get_default_connection
-from iblnm.vis import (CAUSAL_OUTCOME_LABELS, plot_relative_contrast,
-                       plot_unique_contribution)
+from iblnm.vis import plot_unique_contribution
 
 
 # The activity predictors, measured per recording off the stored stimulus-onset
@@ -311,45 +309,6 @@ def target_table(fits: pd.DataFrame) -> pd.DataFrame:
         group_cols=CAUSAL_FDR_GROUP_COLS)
 
 
-# Thirds of a recording's baseline, low to high.
-TERCILES = ['low', 'mid', 'high']
-
-
-def baseline_trials(ps, outcome: str) -> pd.DataFrame:
-    """Every recording's baseline-model trials, as the figures read them.
-
-    Sides are relative to the recording's hemisphere, so ``choice`` is the
-    contralateral choice whichever hemisphere the fiber is in. Every recording
-    contributes, whatever its fit's significance.
-
-    Returns
-    -------
-    pandas.DataFrame
-        One row per recording x trial under the ``baseline`` model's
-        criteria, in ``ps.brain_region`` order: ``eid``, ``subject``,
-        ``brain_region``, ``target_NM``, the stimulus ``side`` and absolute
-        ``contrast``, ``baseline``, its ``tercile`` within the recording
-        (``TERCILES``) and the ``outcome`` (NaN where the trial has none).
-    """
-    dependent = CAUSAL_OUTCOMES[outcome][0]
-    targets = dict(zip(ps.brain_region, ps.target_NM))
-    activity = measure_activity(ps)
-    frames = []
-    for region in activity.index.unique('brain_region'):
-        select_recording(ps, activity, region)
-        ps.filter_trials(**CAUSAL_TRIAL_CRITERIA['baseline'])
-        trials = _relative_trials(ps, region)
-        values = OUTCOME_VALUES[dependent](trials)
-        # Trials with no outcome draw nothing, so they set no tercile edge.
-        frames.append(trials[['side', 'contrast', 'baseline']].assign(
-            eid=ps.eid, subject=ps.subject, brain_region=region,
-            target_NM=targets[region],
-            tercile=pd.qcut(trials['baseline'].where(values.notna()), 3,
-                            labels=TERCILES),
-            outcome=values))
-    return pd.concat(frames, ignore_index=True)
-
-
 # config.CAUSAL_OUTCOMES engine name -> what a fit's `delta_r2` holds.
 EFFECT_MEASURES = {'ols': 'ΔR²', 'logit': 'deviance explained'}
 
@@ -419,58 +378,6 @@ def target_path(outcome: str) -> Path:
     return BEHAVIOR_RESULTS_DIR / f'causal_target_{outcome}.csv'
 
 
-# Lines of the tercile contrast curves: the bottom and top thirds of each
-# recording's baseline, the low third faded. The middle third is not drawn.
-TERCILE_LINE_STYLES = {'high': {'label': 'high baseline'},
-                       'low': {'alpha': 0.4, 'label': 'low baseline'}}
-TERCILE_GROUP_COLS = ['target_NM', 'side', 'contrast', 'tercile']
-
-
-def plot_tercile_figures(trials: pd.DataFrame, outcome: str,
-                         figures_dir: Path,
-                         units: dict = CONTRAST_CURVE_UNITS) -> None:
-    """Save the outcome's contrast curves by baseline tercile, per target.
-
-    The response contrast curves' layout and aggregation
-    (``response_encoding.py → plot_response_figures``), with baseline terciles in
-    place of feedback: one figure per target and averaging unit,
-    ``{target_NM}_tercile_{unit}.svg``. A target with fewer than two mice is
-    skipped.
-
-    Parameters
-    ----------
-    trials : pandas.DataFrame
-        :func:`baseline_trials` over every session.
-    outcome : str
-        A ``config.CAUSAL_OUTCOMES`` key.
-    figures_dir : Path
-        The outcome's directory for the SVG figures.
-    units : dict
-        Unit name -> ``aggregate_conditions`` ``unit_cols``, one figure each
-        (``config.CONTRAST_CURVE_UNITS``).
-    """
-    for unit, unit_cols in units.items():
-        cells = aggregate_conditions(trials, 'outcome', TERCILE_GROUP_COLS,
-                                     unit_cols=unit_cols)
-        # One y-range over the drawn terciles, shared by every target.
-        ylim = band_ylim(cells[cells['tercile'].isin(TERCILE_LINE_STYLES)])
-        for target_nm, target_trials in trials.groupby('target_NM'):
-            if target_trials['subject'].nunique() < 2:
-                continue
-            fig = plot_relative_contrast(
-                cells[cells['target_NM'] == target_nm], target_nm,
-                f'{target_nm}: {outcome} by baseline tercile\n'
-                f"{target_trials['eid'].nunique()} sessions, "
-                f"{target_trials['subject'].nunique()} mice; "
-                f'mean ± SEM over {unit}',
-                ylabel=CAUSAL_OUTCOME_LABELS[outcome],
-                line_col='tercile', line_styles=TERCILE_LINE_STYLES,
-                ylim=ylim)
-            fig.savefig(figures_dir / f'{target_nm}_tercile_{unit}.svg',
-                        dpi=FIGURE_DPI, bbox_inches='tight')
-            plt.close(fig)
-
-
 if __name__ == '__main__':
     args = parse_args()
 
@@ -514,10 +421,4 @@ if __name__ == '__main__':
     outcome_dir = BEHAVIOR_FIGURES_DIR / args.outcome
     outcome_dir.mkdir(parents=True, exist_ok=True)
     plot_target_figures(fits, table, args.outcome, outcome_dir)
-    print("Measuring tercile curves...")
-    plot_tercile_figures(
-        pd.concat([frame for frame in group.process(
-            baseline_trials, outcome=args.outcome) if frame is not None],
-            ignore_index=True),
-        args.outcome, outcome_dir)
     print(f"Figures saved to {outcome_dir}")

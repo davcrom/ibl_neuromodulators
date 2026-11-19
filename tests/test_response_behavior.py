@@ -223,65 +223,6 @@ class TestTargetTable:
                 alone['q_value'].to_numpy())
 
 
-class TestBaselineTrials:
-
-    def test_one_table_with_each_recordings_baseline_thirds(self):
-        """Every recording's trials in one table, keyed by target and mouse,
-        each trial's tercile the third of its own recording's baseline it
-        falls in."""
-        from scripts.response_behavior import baseline_trials
-
-        ps = _causal_session()
-        trials = baseline_trials(ps, 'log_response_time')
-
-        assert list(trials['target_NM'].unique()) == ['VTA-DA', 'DR-5HT']
-        assert set(trials['subject']) == {ps.subject}
-        for _, recording in trials.groupby('brain_region'):
-            low, high = recording['baseline'].quantile([1 / 3, 2 / 3])
-            by_tercile = recording.groupby('tercile', observed=True)['baseline']
-            assert by_tercile.max()['low'] <= low
-            assert by_tercile.min()['high'] >= high
-            assert set(recording['side']) == {'contra', 'ipsi'}
-
-
-class TestPlotTercileFigures:
-
-    def test_one_figure_per_target_and_unit_of_pooled_tercile_means(
-            self, tmp_path):
-        """One contrast-curve figure per target and averaging unit, the
-        drawer handed the target's mean outcome per side, contrast and
-        baseline tercile, every target on one y-range."""
-        from unittest.mock import patch
-        import matplotlib.pyplot as plt
-        from scripts import response_behavior
-        trials = pd.concat([
-            response_behavior.baseline_trials(
-                _causal_session(eid=f'e{i}', subject=f'm{i}', seed=i),
-                'log_response_time')
-            for i in range(2)], ignore_index=True)
-        drawn = []
-
-        def keep(agg_df, target_nm, *args, **kwargs):
-            drawn.append((target_nm, agg_df, kwargs['ylim']))
-            return plt.figure()
-
-        with patch.object(response_behavior, 'plot_relative_contrast', keep):
-            response_behavior.plot_tercile_figures(
-                trials, 'log_response_time', tmp_path, units={'trials': None})
-
-        assert {t for t, *_ in drawn} == {'VTA-DA', 'DR-5HT'}
-        assert drawn[0][2] == drawn[1][2]
-        keys = ['side', 'contrast', 'tercile']
-        for target_nm, agg_df, _ in drawn:
-            cell = trials[trials['target_NM'] == target_nm]
-            expected = cell.groupby(keys, observed=True)['outcome'].mean()
-            pd.testing.assert_series_equal(
-                agg_df.set_index(keys)['mean'].sort_index(),
-                expected.sort_index(), check_names=False)
-        assert {p.name for p in tmp_path.glob('*.svg')} == {
-            'VTA-DA_tercile_trials.svg', 'DR-5HT_tercile_trials.svg'}
-
-
 class TestPlotTargetFigures:
 
     def test_one_figure_per_target_and_model_with_its_own_terms(self,
