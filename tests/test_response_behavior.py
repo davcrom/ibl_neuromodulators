@@ -290,7 +290,48 @@ class TestParseArgs:
         with pytest.raises(SystemExit):
             parse_args(['--model', 'performance'])
 
-    def test_reprocess_is_off_unless_named(self):
+    @pytest.mark.parametrize('flags, process, plot', [
+        ([], True, True),
+        (['--process'], True, False),
+        (['--plot'], False, True),
+    ])
+    def test_mode_flags(self, flags, process, plot):
         from scripts.response_behavior import parse_args
-        assert not parse_args(['choice']).reprocess
-        assert parse_args(['choice', '--reprocess']).reprocess
+        args = parse_args(['choice', *flags])
+        assert (args.process, args.plot) == (process, plot)
+
+    @pytest.mark.parametrize('flags', [['--process', '--plot'],
+                                       ['--reprocess']])
+    def test_invalid_mode_flags_are_rejected(self, flags):
+        from scripts.response_behavior import parse_args
+        with pytest.raises(SystemExit):
+            parse_args(['choice', *flags])
+
+
+def _process_and_plot_blocks():
+    """Split __main__ into the (``--process`` block, ``--plot`` block) text."""
+    from pathlib import Path
+    import scripts.response_behavior
+    src = Path(scripts.response_behavior.__file__).read_text()
+    main_block = src.split("if __name__ == '__main__':", 1)[1]
+    process_onward = main_block.split('\n    if args.process:', 1)[1]
+    process, plot = process_onward.split('\n    if args.plot:', 1)
+    return process, plot
+
+
+class TestMainModes:
+
+    def test_process_fits_and_writes_tables_without_drawing(self):
+        process, _ = _process_and_plot_blocks()
+        for call in ('group.process(', 'target_table(', '.to_parquet(',
+                     '.to_csv('):
+            assert call in process
+        assert 'plot_' not in process
+
+    def test_plot_reads_saved_tables_and_draws(self):
+        _, plot = _process_and_plot_blocks()
+        for call in ('--process', 'raise SystemExit(1)',
+                     'plot_target_figures('):
+            assert call in plot
+        for call in ('group.process(', 'target_table(', '.to_csv('):
+            assert call not in plot

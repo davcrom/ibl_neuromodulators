@@ -1107,11 +1107,13 @@ machinery unchanged where they can: the drop-one tables, the per-recording fit
 pooling, interval and correction of "Significance grains".
 
 ```bash
-python -m scripts.response_behavior choice --reprocess  # fit, save, plot
-python -m scripts.response_behavior choice              # re-plot from saved fits
+python -m scripts.response_behavior choice --process  # fit and write both tables, draw nothing
+python -m scripts.response_behavior choice --plot     # draw from what --process wrote
+python -m scripts.response_behavior choice            # process, then plot
 ```
 
-Each run fits one outcome, a `config.CAUSAL_OUTCOMES` key, so the three can
+The flags follow the analysis-script rule stated under
+`scripts/response_encoding.py`. Each run fits one outcome, a `config.CAUSAL_OUTCOMES` key, so the three can
 run as separate processes. The group is built and filtered as in
 `scripts/response_encoding.py`: biased and ephys sessions, deduplicated.
 

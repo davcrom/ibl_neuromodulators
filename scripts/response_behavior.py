@@ -17,8 +17,9 @@ as separate processes in parallel without contending for one file. Its rows
 carry an ``outcome`` column, so the four files concatenate into one table.
 
 Usage:
-    python -m scripts.response_behavior choice              # read saved fits
-    python -m scripts.response_behavior choice --reprocess  # refit, then save
+    python -m scripts.response_behavior choice            # process, then plot
+    python -m scripts.response_behavior choice --process  # fit, save tables
+    python -m scripts.response_behavior choice --plot     # draw saved tables
 """
 import argparse
 from pathlib import Path
@@ -358,10 +359,18 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument('outcome', choices=list(CAUSAL_OUTCOMES),
                         help='the behavioral outcome to model, a '
                              'config.CAUSAL_OUTCOMES key')
-    parser.add_argument('--reprocess', action='store_true',
-                        help='refit every recording and overwrite the saved '
-                             'parquet; default reads the saved parquet')
-    return parser.parse_args(argv)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--process', action='store_true',
+                      help='fit every recording and write the per-recording '
+                           'fits and the target table; draw nothing')
+    mode.add_argument('--plot', action='store_true',
+                      help='read the saved fits and target table and draw '
+                           'every figure; fit and compute nothing. With '
+                           'neither flag, process and then plot')
+    args = parser.parse_args(argv)
+    if not (args.process or args.plot):
+        args.process = args.plot = True
+    return args
 
 
 BEHAVIOR_RESULTS_DIR = RESULTS_DIR / 'response_behavior'
@@ -369,7 +378,7 @@ BEHAVIOR_FIGURES_DIR = PROJECT_ROOT / 'figures/response_behavior'
 
 
 def fits_path(outcome: str) -> Path:
-    """One outcome's per-recording table, written by its own --reprocess."""
+    """One outcome's per-recording table, written by its own --process."""
     return BEHAVIOR_RESULTS_DIR / f'causal_models_{outcome}.parquet'
 
 
@@ -388,7 +397,7 @@ if __name__ == '__main__':
     print(f"Recordings: {len(group.recordings)}, "
           f"mice: {group.recordings['subject'].nunique()}")
 
-    if args.reprocess:
+    if args.process:
         # Pass 1: each model's donor pool, one frame per recording, held in
         # memory. Both passes run at `workers=1`: `process` pickles its kwargs
         # once per session, so a parallel pass would serialize the whole pool
@@ -406,19 +415,23 @@ if __name__ == '__main__':
         BEHAVIOR_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         fits.to_parquet(fits_path(args.outcome), index=False)
         print(f"Saved per-recording fits to {fits_path(args.outcome)}")
-    elif not fits_path(args.outcome).exists():
-        print(f"Error: {fits_path(args.outcome)} not found. Run `python -m "
-              f"scripts.response_behavior {args.outcome} --reprocess` "
-              "first.")
-        raise SystemExit(1)
+        table = target_table(fits)
+        table.to_csv(target_path(args.outcome), index=False)
+        print(table.to_string(index=False))
 
-    fits = group.filter_to_recordings(pd.read_parquet(fits_path(args.outcome)))
-    table = target_table(fits)
-    table.to_csv(target_path(args.outcome), index=False)
-    print(table.to_string(index=False))
+    if args.plot:
+        for fpath in (fits_path(args.outcome), target_path(args.outcome)):
+            if not fpath.exists():
+                print(f"Error: {fpath} not found. Run `python -m "
+                      f"scripts.response_behavior {args.outcome} --process` "
+                      "first.")
+                raise SystemExit(1)
+        fits = group.filter_to_recordings(
+            pd.read_parquet(fits_path(args.outcome)))
+        table = pd.read_csv(target_path(args.outcome))
 
-    # One folder per outcome, as response_encoding.py keeps one per window.
-    outcome_dir = BEHAVIOR_FIGURES_DIR / args.outcome
-    outcome_dir.mkdir(parents=True, exist_ok=True)
-    plot_target_figures(fits, table, args.outcome, outcome_dir)
-    print(f"Figures saved to {outcome_dir}")
+        # One folder per outcome, as response_encoding.py keeps one per window.
+        outcome_dir = BEHAVIOR_FIGURES_DIR / args.outcome
+        outcome_dir.mkdir(parents=True, exist_ok=True)
+        plot_target_figures(fits, table, args.outcome, outcome_dir)
+        print(f"Figures saved to {outcome_dir}")
