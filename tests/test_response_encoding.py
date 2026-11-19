@@ -242,6 +242,27 @@ class TestConditionTraces:
         cells = reduce_.call_args.args[0]
         assert len(cells) == 20
 
+    def test_trace_cells_aggregate_to_the_condition_traces(self):
+        """The per-recording cells are what ``condition_traces`` pools: one
+        row per recording x condition, keyed by the fiber and the condition
+        factors, and aggregating them reproduces its output exactly."""
+        from iblnm.analysis import aggregate_conditions, aggregation_keys
+        from scripts.response_encoding import (
+            FIBER_COLS, TRACE_CELL_FACTORS, TRACE_CONDITIONS,
+            TRACE_GROUP_COLS, condition_traces, trace_cells)
+        recordings, trials = self._uneven_cohort()
+
+        cells = trace_cells(recordings, trials, ['feedback_times'])
+
+        assert cells.columns.tolist() == [
+            *aggregation_keys([*TRACE_GROUP_COLS, *TRACE_CELL_FACTORS],
+                              FIBER_COLS), 'value', 'n_trials']
+        pd.testing.assert_frame_equal(
+            aggregate_conditions(cells, 'value', TRACE_GROUP_COLS,
+                                 unit_cols=FIBER_COLS, count_col='n_trials',
+                                 center_across=TRACE_CONDITIONS),
+            condition_traces(recordings, trials, ['feedback_times']))
+
     def test_averages_the_trials_the_models_are_fitted_on(self):
         """The frame handed in is the trial set, with no selection re-derived:
         the stored magnitudes already carry the trials the models fitted, so

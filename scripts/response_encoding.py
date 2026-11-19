@@ -164,25 +164,15 @@ def _recording_cells(rec: pd.Series, ps, trials: pd.DataFrame,
             .reset_index())
 
 
-def condition_traces(recordings, trials: pd.DataFrame,
-                     masking_events: list[str],
-                     correct: bool = True,
-                     group_cols=TRACE_GROUP_COLS,
-                     center_across=TRACE_CONDITIONS) -> pd.DataFrame:
-    """Correct, select and condition-average per-trial traces over fibers.
+def trace_cells(recordings, trials: pd.DataFrame, masking_events: list[str],
+                correct: bool = True,
+                group_cols=TRACE_GROUP_COLS) -> pd.DataFrame:
+    """Correct, select and condition-average each recording's per-trial traces.
 
-    The plotting pass's whole computation. Each recording is averaged within
-    trial conditions as it is read (:func:`_recording_cells`) and only those
-    averages are kept, so what the pass holds scales with conditions x
-    recordings rather than with the cohort's trials.
-
-    The cells are then weighted by their trial counts into one mean per fiber
-    (``FIBER_COLS``: a fiber's sessions are pooled over their trials), and the
-    fibers are averaged with equal weight. Each fiber's mean over the
-    ``center_across`` conditions is removed and the grand mean added back,
-    for both the lines and the SEM (Cousineau-Morey), so a fiber with many
-    sessions weighs no more than one with few and its offset does not widen
-    the band.
+    Each recording is averaged within trial conditions as it is read
+    (:func:`_recording_cells`) and only those averages are kept, so what the
+    pass holds scales with conditions x recordings rather than with the
+    cohort's trials.
 
     Parameters
     ----------
@@ -203,6 +193,40 @@ def condition_traces(recordings, trials: pd.DataFrame,
     group_cols : sequence of str
         Condition keys the means are taken within; ``time`` is one of them, so
         each condition comes back as a trace.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per recording x cell: the
+        ``aggregation_keys([*group_cols, *TRACE_CELL_FACTORS], FIBER_COLS)``
+        keys plus ``value`` (the float32 trial mean) and ``n_trials``.
+    """
+    cell_keys = aggregation_keys([*group_cols, *TRACE_CELL_FACTORS],
+                                 FIBER_COLS)
+    return pd.concat([_recording_cells(rec, ps, trials, masking_events,
+                                       cell_keys, correct)
+                      for rec, ps in recordings], ignore_index=True)
+
+
+def condition_traces(recordings, trials: pd.DataFrame,
+                     masking_events: list[str],
+                     correct: bool = True,
+                     group_cols=TRACE_GROUP_COLS,
+                     center_across=TRACE_CONDITIONS) -> pd.DataFrame:
+    """Condition-average the :func:`trace_cells` of a cohort over fibers.
+
+    The plotting pass's whole computation. The cells are weighted by their
+    trial counts into one mean per fiber (``FIBER_COLS``: a fiber's sessions
+    are pooled over their trials), and the fibers are averaged with equal
+    weight. Each fiber's mean over the ``center_across`` conditions is removed
+    and the grand mean added back, for both the lines and the SEM
+    (Cousineau-Morey), so a fiber with many sessions weighs no more than one
+    with few and its offset does not widen the band.
+
+    Parameters
+    ----------
+    recordings, trials, masking_events, correct, group_cols
+        As :func:`trace_cells`.
     center_across : sequence of str
         The ``group_cols`` compared within fiber, which each fiber's mean is
         taken over.
@@ -213,14 +237,10 @@ def condition_traces(recordings, trials: pd.DataFrame,
         ``group_cols`` plus ``mean``, ``sem`` and ``n`` (fibers), the
         :func:`iblnm.analysis.aggregate_conditions` output shape.
     """
-    cell_keys = aggregation_keys([*group_cols, *TRACE_CELL_FACTORS],
-                                 FIBER_COLS)
-    cells = pd.concat([_recording_cells(rec, ps, trials, masking_events,
-                                        cell_keys, correct)
-                       for rec, ps in recordings], ignore_index=True)
-    return aggregate_conditions(cells, 'value', group_cols,
-                                unit_cols=FIBER_COLS, count_col='n_trials',
-                                center_across=center_across)
+    return aggregate_conditions(
+        trace_cells(recordings, trials, masking_events, correct, group_cols),
+        'value', group_cols, unit_cols=FIBER_COLS, count_col='n_trials',
+        center_across=center_across)
 
 
 def _cohort_recordings(group, cohort: pd.DataFrame):
