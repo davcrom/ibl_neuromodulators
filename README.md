@@ -608,10 +608,17 @@ types are present, rather than re-validating.
 `baseline`, `stimulus` or `feedback` — and analyses that window alone:
 
 ```bash
-python -m scripts.response_encoding stimulus --reprocess  # re-extract + re-fit, then plot
-python -m scripts.response_encoding stimulus              # re-plot from what that wrote
-python -m scripts.response_encoding stimulus --normalize-eta  # traces scaled per cohort
+python -m scripts.response_encoding stimulus --process  # fit and write every table, draw nothing
+python -m scripts.response_encoding stimulus --plot     # draw from what --process wrote
+python -m scripts.response_encoding stimulus            # process, then plot
+python -m scripts.response_encoding stimulus --plot --normalize-eta  # traces scaled per cohort
 ```
+
+The analysis scripts follow one rule: a script draws only figures of its own
+results. `--process` computes and saves every result table and draws nothing;
+`--plot` reads the saved tables and draws, computing no table and opening no
+session file; no flag does both. The two flags together are an error. Figures
+that combine several analyses are outside the rule.
 
 `--normalize-eta` divides each target-NM cohort's event-triggered averages by
 that cohort's peak absolute mean, so the cohorts' figures share a y-range and
@@ -624,7 +631,8 @@ baseline is subtracted, the events past which samples are masked, the
 ANOVA design (one factor, unsigned contrast at 0, 6.25, 12.5, 25 and 100%) and
 the trials it runs on (`ANOVA_trials`, correct trials only — a row filter, not
 a factor). Its tables, its `anova_subject_means.csv`, the per-target
-drop-one test `ols_models_target.csv` and a `config.json`
+drop-one test `ols_models_target.csv`, the event-triggered averages'
+per-recording condition means `trace_cells.parquet` and a `config.json`
 holding the entry itself go to `results/response_encoding/{window}/`; its
 figures to `figures/response_encoding/{window}/`. Nothing compares windows, so a run leaves every
 other window's outputs untouched.

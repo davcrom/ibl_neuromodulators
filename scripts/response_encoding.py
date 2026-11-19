@@ -17,9 +17,11 @@ second fits each session's drop-one OLS models against that pool and returns
 its trial-level magnitudes with them, twice over — once as the models saw
 them and once with no trial filter applied, which is what the masking
 diagnostic counts. The group collects both passes' returns into the population
-tables — adding the FDR q-values and the per-mouse pooling — and caches every
-frame. The plotting pass reads those frames, condition-averages the store's
-peri-event cuts, and draws the figures.
+tables — adding the FDR q-values and the per-mouse pooling — and the third
+pass condition-averages the store's peri-event cuts per recording. The
+repeated-measures ANOVA and the per-target swap test are computed from those
+tables, and every table is written. The plotting step reads the written
+tables back and draws the figures; it opens no session file.
 
 Output:
     results/response_encoding/{window}/  — one parquet per result frame, the
@@ -31,10 +33,11 @@ Output:
                                            diagnostics/, models/
 
 Usage:
-    python -m scripts.response_encoding stimulus              # plot from existing parquet files
-    python -m scripts.response_encoding stimulus --reprocess  # re-extract + re-fit, then plot
-    python -m scripts.response_encoding baseline --reprocess  # the pre-stimulus window
-    python -m scripts.response_encoding stimulus --normalize-eta  # traces scaled per cohort
+    python -m scripts.response_encoding stimulus --process  # fit and write every table, draw nothing
+    python -m scripts.response_encoding stimulus --plot     # draw from the written tables
+    python -m scripts.response_encoding stimulus            # process, then plot
+    python -m scripts.response_encoding baseline            # the pre-stimulus window
+    python -m scripts.response_encoding stimulus --plot --normalize-eta  # traces scaled per cohort
 """
 import argparse
 import json
@@ -215,7 +218,7 @@ def condition_traces(recordings, trials: pd.DataFrame,
                      center_across=TRACE_CONDITIONS) -> pd.DataFrame:
     """Condition-average the :func:`trace_cells` of a cohort over fibers.
 
-    The plotting pass's whole computation. The cells are weighted by their
+    The cells are weighted by their
     trial counts into one mean per fiber (``FIBER_COLS``: a fiber's sessions
     are pooled over their trials), and the fibers are averaged with equal
     weight. Each fiber's mean over the ``center_across`` conditions is removed
@@ -265,30 +268,24 @@ def _cohort_recordings(group, cohort: pd.DataFrame):
         group._sessions.pop(eid, None)
 
 
-def plot_trace_figures(group, trials, masking_events, figures_dir,
-                       correct=True, normalize=False):
-    """Save one event-triggered average figure per cohort, from the store.
+def plot_trace_figures(cells: pd.DataFrame, recordings: pd.DataFrame,
+                       figures_dir: Path, normalize: bool = False) -> None:
+    """Save one event-triggered average figure per cohort, from saved cells.
 
-    The plotting pass: one cohort at a time, each recording's stored peri-event
-    cut is read, corrected, condition-averaged (:func:`condition_traces`) and
-    handed to the drawer. Nothing is written but the figures — the per-trial
-    traces are discarded with the cohort that produced them.
+    Each ``target_NM`` cohort's rows of the trace-cell table are averaged over
+    fibers as :func:`condition_traces` does and handed to the drawer. No
+    session file is opened: the per-recording cells were computed and saved
+    by the processing pass (:func:`trace_cells`).
 
     Parameters
     ----------
-    group : PhotometrySessionGroup
-        Filtered to the recordings in scope; it supplies the cohorts and opens
-        each session's stored cut.
-    trials : pandas.DataFrame
-        The stored magnitude frame, whose rows name the trials averaged
-        (:func:`condition_traces`).
-    masking_events : list of str
-        The run's ``config.RESPONSES`` entry's masking chronology.
+    cells : pandas.DataFrame
+        The saved trace-cell table, narrowed to the group's recordings.
+    recordings : pandas.DataFrame
+        ``group.recordings``; it names the cohorts and their session and
+        mouse counts.
     figures_dir : Path
         Output directory for the SVG figures.
-    correct : bool
-        Mask each trace past ``masking_events`` and subtract its baseline.
-        False plots the uncorrected average.
     normalize : bool
         Divide each cohort's means and SEMs by that cohort's peak absolute
         mean, taken across all its panels, so every cohort's figure spans the
@@ -302,24 +299,26 @@ def plot_trace_figures(group, trials, masking_events, figures_dir,
         carry no inset, since no cohort is small on this scale.
     """
     cohorts = []
-    for target_nm, cohort in group.recordings.groupby('target_NM'):
-        cells = condition_traces(_cohort_recordings(group, cohort), trials,
-                                 masking_events, correct=correct)
+    for target_nm, cohort in recordings.groupby('target_NM'):
+        traces = aggregate_conditions(
+            cells[cells['target_NM'] == target_nm], 'value', TRACE_GROUP_COLS,
+            unit_cols=FIBER_COLS, count_col='n_trials',
+            center_across=TRACE_CONDITIONS)
         if normalize:
-            peak = cells['mean'].abs().max()
-            cells = cells.assign(mean=cells['mean'] / peak,
-                                 sem=cells['sem'] / peak)
-        cohorts.append((target_nm, cohort, cells))
+            peak = traces['mean'].abs().max()
+            traces = traces.assign(mean=traces['mean'] / peak,
+                                   sem=traces['sem'] / peak)
+        cohorts.append((target_nm, cohort, traces))
 
     suffix, scale_kwargs = '', {}
     if normalize:
         suffix = '_normalized'
         scale_kwargs = {
-            'ylim': band_ylim(pd.concat([cells for *_, cells in cohorts])),
+            'ylim': band_ylim(pd.concat([traces for *_, traces in cohorts])),
             'ylabel': NORMALIZED_TRACE_YLABEL}
-    for target_nm, cohort, cells in cohorts:
+    for target_nm, cohort, traces in cohorts:
         fig = plot_mean_response_traces(
-            cells, target_nm,
+            traces, target_nm,
             inset=target_nm in TRACE_INSET_TARGETNMS and not normalize,
             count_label=f"{cohort['eid'].nunique()} sessions, "
                         f"{cohort['subject'].nunique()} mice",
@@ -671,9 +670,8 @@ PVALUE_CELL_KEYS = ['target_NM', 'window', 'event', 'predictor']
 def target_pvalue_table(ols: pd.DataFrame) -> pd.DataFrame:
     """Pool the per-recording fits into the per-target permutation test.
 
-    Derived from the stored per-recording null vectors, so it costs a bootstrap
-    rather than a refit and is computed on every run instead of being cached
-    beside the fits. Each mouse enters the pooled value with a random-effects
+    Derived from the per-recording null vectors, so it costs a bootstrap
+    rather than a refit. Each mouse enters the pooled value with a random-effects
     weight, so the test asks whether the target's mice encode the term.
 
     Parameters
@@ -790,17 +788,22 @@ def plot_model_figures(results: pd.DataFrame,
           "drop-one figures and the full-model R² figure saved")
 
 
-# The frames --reprocess writes and the no-flag branch reads back, each under
-# the name the plotting steps take it by. The names are relative: a run writes
-# them inside its own window's directory, which is chosen from the CLI at run
-# time.
+# The frames --process writes and --plot reads back, each under the name the
+# plotting steps take it by. The names are relative: a run writes them inside
+# its own window's directory, which is chosen from the CLI at run time.
 RESULT_FPATHS = {
     'magnitudes': 'response_magnitudes.parquet',
     'ols': 'ols_models.parquet',
     # Cached like the rest, because the frame it is reduced from is the
     # unfiltered one only the fitting pass holds.
     'masking_diagnostics': 'masking_diagnostics.parquet',
+    # The per-recording condition means behind the event-triggered averages,
+    # so drawing them opens no session file.
+    'trace_cells': 'trace_cells.parquet',
 }
+
+# The per-target swap test, written by --process and read by --plot.
+TARGET_PVALUES_FNAME = 'ols_models_target.csv'
 
 
 def output_dirs(window: str) -> tuple[Path, dict[str, Path]]:
@@ -857,7 +860,7 @@ def write_run_config(entry: dict, data_dir: Path) -> Path:
 def read_result_frames(group, paths: dict) -> dict[str, pd.DataFrame]:
     """Read the cached result frames, each narrowed to the group's recordings.
 
-    The no-flag branch's whole data step: an earlier ``--reprocess`` run wrote
+    The ``--plot`` step's whole data step: an earlier ``--process`` run wrote
     these files over whatever sessions it analysed, and this run's own filters
     decide which of those rows are in scope.
     :meth:`PhotometrySessionGroup.filter_to_recordings` does the narrowing at
@@ -869,7 +872,7 @@ def read_result_frames(group, paths: dict) -> dict[str, pd.DataFrame]:
         Already filtered and deduplicated; only its recordings are read.
     paths : dict[str, pathlib.Path]
         Frame name to parquet path. Defaults to ``RESULT_FPATHS``, every file
-        ``--reprocess`` writes.
+        ``--process`` writes.
 
     Returns
     -------
@@ -890,16 +893,24 @@ def parse_args(argv=None) -> argparse.Namespace:
                              'event, window, baseline correction, masking and '
                              'ANOVA design. Its outputs go under a directory '
                              'of the same name')
-    parser.add_argument('--reprocess', action='store_true',
-                        help='re-extract responses and re-fit per-session models; '
-                             'default plots from existing parquet files')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--process', action='store_true',
+                      help='fit the per-session models and write every '
+                           'result table; draw nothing')
+    mode.add_argument('--plot', action='store_true',
+                      help='read the saved result tables and draw every '
+                           'figure; fit and compute nothing. With neither '
+                           'flag, process and then plot')
     parser.add_argument('--normalize-eta', action='store_true',
                         help='divide each target-NM cohort\'s event-triggered '
                              'averages by that cohort\'s peak absolute mean, '
                              'so the cohorts share a y-range; figures only, '
                              'written beside the unscaled ones as '
                              '{target_NM}_traces_normalized.svg')
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if not (args.process or args.plot):
+        args.process = args.plot = True
+    return args
 
 
 if __name__ == '__main__':
@@ -907,13 +918,13 @@ if __name__ == '__main__':
 
     # The run's whole analysis definition, and the directories it writes to.
     # Nothing compares windows, so this run touches one window's outputs and
-    # no other's; the entry is written beside them.
+    # no other's.
     entry = RESPONSES[args.window]
     dropped_terms = RESPONSE_DROPPED_TERMS[args.window]
     data_dir, fig_dirs = output_dirs(args.window)
     paths = result_paths(data_dir)
+    target_pvalues_path = data_dir / TARGET_PVALUES_FNAME
     print(f"Response window {args.window!r}: {entry}")
-    print(f"  Run config saved to {write_run_config(entry, data_dir)}")
 
     # =====================================================================
     # Load sessions and create group
@@ -934,10 +945,13 @@ if __name__ == '__main__':
     print("  Recordings per target-NM:")
     print(recordings['target_NM'].value_counts().to_string())
 
-    if args.reprocess:
+    if args.process:
         # =================================================================
-        # Full pipeline: two sequential passes over the store's sessions
+        # --process: fit, measure and write every result table
         # =================================================================
+        # The entry describes the tables, so only the run writing them
+        # writes it beside them.
+        print(f"  Run config saved to {write_run_config(entry, data_dir)}")
 
         # --- Pass 1: the donor pool the swap null draws from ---
         # One prepared frame per session, held in memory and never written.
@@ -975,7 +989,7 @@ if __name__ == '__main__':
         # --- Masking diagnostics: how much window each trial type kept ---
         # From the third frame, the one no mask was applied to: the trials the
         # models never saw are the ones this counts, so it is computed here
-        # rather than from the stored table, and cached for the no-flag branch.
+        # rather than from the stored table, and cached for --plot.
         print("\nComputing masking diagnostics...")
         unfiltered = pd.concat([frames[2] for frames in returns],
                                ignore_index=True)
@@ -988,92 +1002,84 @@ if __name__ == '__main__':
         print("Saved masking diagnostics to "
               f"{paths['masking_diagnostics']}")
 
-    else:
+        # --- Trace cells: the event-triggered averages' per-recording means ---
+        # One read of the store's cuts, corrected as the magnitudes were
+        # measured and restricted to the fitted trials.
+        print("\nCondition-averaging the stored traces...")
+        cells = trace_cells(_cohort_recordings(group, group.recordings),
+                            magnitudes, entry['masking_events'])
+        cells.to_parquet(paths['trace_cells'], index=False)
+        print(f"Saved trace cells to {paths['trace_cells']}")
+
+        # --- Repeated-measures ANOVA on fiber means ---
+        print("\nRunning repeated-measures ANOVA on fiber means...")
+        print(f"  Factors (level filter, [] keeps all): {entry['ANOVA']}")
+        print(f"  Trials kept: {entry['ANOVA_trials']}")
+        anova_results = group.response_anovaRM_fit(
+            magnitudes, entry['ANOVA'], min_trials=entry['min_trials'],
+            min_subjects=entry['min_subjects'],
+            trial_filter=entry['ANOVA_trials'], unit_cols=FIBER_COLS)
+        if anova_results:
+            all_tables = []
+            for (tnm, ev), table in anova_results.items():
+                print(f"\n  {tnm} x {ev} "
+                      f"({table['n_subjects'].iloc[0]} fibers, "
+                      f"{table['n_subjects_dropped'].iloc[0]} incomplete "
+                      f"and dropped):")
+                for _, row in table.iterrows():
+                    sig = '*' if row['Pr(>F)'] < 0.05 else ''
+                    print(f"    {row['Source']:40s} F={row['F']:.3f}  "
+                          f"p={row['Pr(>F)']:.4f} {sig}")
+                tagged = table.copy()
+                tagged.insert(0, 'target_NM', tnm)
+                tagged.insert(1, 'event', ev)
+                all_tables.append(tagged)
+            anova_df = pd.concat(all_tables, ignore_index=True)
+            anova_path = data_dir / 'anova_subject_means.csv'
+            anova_df.to_csv(anova_path, index=False)
+            print(f"\n  ANOVA results saved to {anova_path}")
+        else:
+            print("  No groups with sufficient data for ANOVA.")
+
+        # --- Per-target drop-one swap test, a bootstrap over the nulls ---
+        print("\nRunning the per-target drop-one swap test...")
+        target_pvalues = target_pvalue_table(ols.assign(window=args.window))
+        target_pvalues.to_csv(target_pvalues_path, index=False)
+        print(f"  Per-target p-values saved to {target_pvalues_path}")
+
+    if args.plot:
         # =================================================================
-        # Default: load pre-existing parquet files
+        # --plot: read the saved tables and draw every figure
         # =================================================================
-        for fpath in paths.values():
+        for fpath in [*paths.values(), target_pvalues_path]:
             if not fpath.exists():
                 print(f"Error: {fpath} not found. Run "
                       f"`python -m scripts.response_encoding {args.window} "
-                      "--reprocess` first.")
+                      "--process` first.")
                 raise SystemExit(1)
-
         frames = read_result_frames(group, paths)
-        magnitudes = frames['magnitudes']
-        ols = frames['ols']
-        diagnostics = frames['masking_diagnostics']
+        target_pvalues = pd.read_csv(target_pvalues_path)
 
-    # =====================================================================
-    # Response magnitude plots
-    # =====================================================================
-    print_response_summary(magnitudes)
+        print_response_summary(frames['magnitudes'])
+        print("\nGenerating response magnitude plots...")
+        plot_response_figures(frames['magnitudes'],
+                              fig_dirs['contrast_curves'])
+        print("Response magnitude figures saved to "
+              f"{fig_dirs['contrast_curves']}")
 
-    print("\nGenerating response magnitude plots...")
-    plot_response_figures(magnitudes, fig_dirs['contrast_curves'])
-    print(f"Response magnitude figures saved to {fig_dirs['contrast_curves']}")
+        print("\nGenerating event-triggered averages...")
+        plot_trace_figures(frames['trace_cells'], group.recordings,
+                           fig_dirs['event_triggered_averages'],
+                           normalize=args.normalize_eta)
+        print("Event-triggered averages saved to "
+              f"{fig_dirs['event_triggered_averages']}")
 
-    # =====================================================================
-    # Event-triggered averages — one pass over the store's per-trial traces
-    # =====================================================================
-    print("\nGenerating event-triggered averages (reading the store)...")
-    plot_trace_figures(group, magnitudes, entry['masking_events'],
-                       fig_dirs['event_triggered_averages'],
-                       normalize=args.normalize_eta)
-    print("Event-triggered averages saved to "
-          f"{fig_dirs['event_triggered_averages']}")
+        print("\nGenerating masking diagnostic figures...")
+        plot_masking_figures(frames['masking_diagnostics'],
+                             fig_dirs['diagnostics'])
+        print(f"Masking diagnostic figures saved to {fig_dirs['diagnostics']}")
 
-    # =====================================================================
-    # Masking diagnostics — how much window each trial type kept
-    # =====================================================================
-    print("\nGenerating masking diagnostic figures...")
-    plot_masking_figures(diagnostics, fig_dirs['diagnostics'])
-    print(f"Masking diagnostic figures saved to {fig_dirs['diagnostics']}")
-
-    # =====================================================================
-    # Repeated-measures ANOVA on fiber means
-    # =====================================================================
-    print("\nRunning repeated-measures ANOVA on fiber means...")
-    print(f"  Factors (level filter, [] keeps all): {entry['ANOVA']}")
-    print(f"  Trials kept: {entry['ANOVA_trials']}")
-    anova_results = group.response_anovaRM_fit(
-        magnitudes, entry['ANOVA'], min_trials=entry['min_trials'],
-        min_subjects=entry['min_subjects'],
-        trial_filter=entry['ANOVA_trials'], unit_cols=FIBER_COLS)
-    if anova_results:
-        all_tables = []
-        for (tnm, ev), table in anova_results.items():
-            print(f"\n  {tnm} x {ev} "
-                  f"({table['n_subjects'].iloc[0]} fibers, "
-                  f"{table['n_subjects_dropped'].iloc[0]} incomplete "
-                  f"and dropped):")
-            for _, row in table.iterrows():
-                sig = '*' if row['Pr(>F)'] < 0.05 else ''
-                print(f"    {row['Source']:40s} F={row['F']:.3f}  "
-                      f"p={row['Pr(>F)']:.4f} {sig}")
-            tagged = table.copy()
-            tagged.insert(0, 'target_NM', tnm)
-            tagged.insert(1, 'event', ev)
-            all_tables.append(tagged)
-        anova_df = pd.concat(all_tables, ignore_index=True)
-        anova_path = data_dir / 'anova_subject_means.csv'
-        anova_df.to_csv(anova_path, index=False)
-        print(f"\n  ANOVA results saved to {anova_path}")
-    else:
-        print("  No groups with sufficient data for ANOVA.")
-
-    # =====================================================================
-    # Per-session OLS drop-one
-    # =====================================================================
-    # The per-target test is a bootstrap over the stored nulls rather than a
-    # refit, so it runs here on every run instead of being cached with the fits.
-    print("\nRunning the per-target drop-one swap test...")
-    target_pvalues = target_pvalue_table(ols.assign(window=args.window))
-    target_pvalues_path = data_dir / 'ols_models_target.csv'
-    target_pvalues.to_csv(target_pvalues_path, index=False)
-    print(f"  Per-target p-values saved to {target_pvalues_path}")
-
-    print("\nGenerating per-session OLS drop-one figure...")
-    plot_model_figures(ols, target_pvalues, fig_dirs['models'],
-                       dropped_terms)
-    print(f"Per-session OLS figures saved to {fig_dirs['models']}")
+        print("\nGenerating per-session OLS drop-one figure...")
+        plot_model_figures(frames['ols'], target_pvalues, fig_dirs['models'],
+                           dropped_terms)
+        print(f"Per-session OLS figures saved to {fig_dirs['models']}")

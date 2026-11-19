@@ -1,5 +1,4 @@
 """Tests for scripts/response_encoding.py."""
-from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -708,7 +707,10 @@ class TestComputeMaskingDiagnostics:
 
 
 class TestPlotTraceFigures:
-    """The event-triggered averages: one figure per cohort, from the store."""
+    """The event-triggered averages: one figure per cohort, from the saved
+    trace-cell table."""
+
+    _TIMES = (-0.1, 0.0, 0.1)
 
     def _group(self):
         """Group stub whose two recordings are one cohort each."""
@@ -719,11 +721,49 @@ class TestPlotTraceFigures:
             'target_NM': ['VTA-DA', 'DR-5HT']})
         return group
 
-    def _aggregate(self):
-        return pd.DataFrame([
-            {'target_NM': 'VTA-DA', 'event': STIM_ONSET_EVENT,
-             'contrast': 100.0, 'feedbackType': 1, 'time': t, 'mean': 0.5,
-             'sem': 0.1, 'n': 4} for t in (-0.1, 0.0, 0.1)])
+    def _cells(self, vta_values=(0.5, 0.5, 0.5), dr_values=(0.5, 0.5, 0.5)):
+        """A trace-cell table as ``trace_cells`` writes it: one recording per
+        cohort, one condition, one row per time point."""
+        rows = [{'target_NM': target_nm, 'event': STIM_ONSET_EVENT,
+                 'contrast': 100.0, 'feedbackType': 1, 'time': t,
+                 'side': 'contra', 'probabilityLeft': 0.5, 'eid': eid,
+                 'brain_region': region, 'subject': subject,
+                 'hemisphere': 'r', 'value': value, 'n_trials': 4}
+                for target_nm, eid, region, subject, values in (
+                    ('VTA-DA', 'e1', 'VTA', 'm1', vta_values),
+                    ('DR-5HT', 'e2', 'DR', 'm2', dr_values))
+                for t, value in zip(self._TIMES, values)]
+        return pd.DataFrame(rows)
+
+    def test_one_figure_per_cohort_without_opening_a_session(self, tmp_path):
+        from scripts import response_encoding as responses
+        with patch.object(PhotometrySession, 'load_h5') as load_h5:
+            responses.plot_trace_figures(self._cells(),
+                                         self._group().recordings, tmp_path)
+
+        assert {p.name for p in tmp_path.glob('*.svg')} == {
+            'VTA-DA_traces.svg', 'DR-5HT_traces.svg'}
+        load_h5.assert_not_called()
+
+    def test_draws_each_cohorts_aggregated_cells(self, tmp_path):
+        """The drawer receives ``aggregate_conditions`` over that cohort's rows
+        of the table: fibers pooled over sessions by ``n_trials``, then
+        averaged with equal weight."""
+        from iblnm.analysis import aggregate_conditions
+        from scripts import response_encoding as responses
+        cells = self._cells(vta_values=(1.0, 2.0, 3.0))
+        with patch.object(responses, 'plot_mean_response_traces') as drawer:
+            responses.plot_trace_figures(cells, self._group().recordings,
+                                         tmp_path)
+
+        drawn = {call.args[1]: call.args[0] for call in drawer.call_args_list}
+        for target_nm, cohort_cells in cells.groupby('target_NM'):
+            pd.testing.assert_frame_equal(
+                drawn[target_nm],
+                aggregate_conditions(
+                    cohort_cells, 'value', responses.TRACE_GROUP_COLS,
+                    unit_cols=responses.FIBER_COLS, count_col='n_trials',
+                    center_across=responses.TRACE_CONDITIONS))
 
     def test_reads_each_file_once_and_skips_regions_without_a_cut(self,
                                                                   tmp_path):
@@ -745,28 +785,14 @@ class TestPlotTraceFigures:
         assert [rec['brain_region'] for rec, _ in yielded] == ['VTA']
         assert session.load_h5.call_count == 1
 
-    def test_one_figure_per_cohort(self, tmp_path):
-        from scripts import response_encoding as responses
-        with patch.object(responses, 'condition_traces',
-                          return_value=self._aggregate()):
-            responses.plot_trace_figures(
-                self._group(), pd.DataFrame(), ['feedback_times'], tmp_path)
-
-        assert {p.name for p in tmp_path.glob('*.svg')} == {
-            'VTA-DA_traces.svg', 'DR-5HT_traces.svg'}
-
     def test_insets_only_where_configured(self, tmp_path):
         """The small-response cohorts named in ``TRACE_INSET_TARGETNMS`` get
         their panels redrawn on their own scale; the others do not."""
         from scripts import response_encoding as responses
         from iblnm.config import TRACE_INSET_TARGETNMS
-        with ExitStack() as stack:
-            stack.enter_context(patch.object(responses, 'condition_traces',
-                                             return_value=self._aggregate()))
-            drawer = stack.enter_context(
-                patch.object(responses, 'plot_mean_response_traces'))
+        with patch.object(responses, 'plot_mean_response_traces') as drawer:
             responses.plot_trace_figures(
-                self._group(), pd.DataFrame(), ['feedback_times'], tmp_path)
+                self._cells(), self._group().recordings, tmp_path)
 
         insets = {call.args[1]: call.kwargs['inset']
                   for call in drawer.call_args_list}
@@ -777,31 +803,25 @@ class TestPlotTraceFigures:
             self, tmp_path):
         """One factor per cohort, the largest absolute mean across its panels,
         divides the means and the SEMs alike: the trough that sets the peak
-        lands on -1 and the error bars keep their size relative to it. The
-        y-limits are one range for every cohort, spanning the lowest and
-        highest SEM band among them plus a margin, so no trace is clipped and
-        the figures still read side by side. The drawer is told the scale
-        changed, and no inset is drawn on it."""
+        lands on -1. The y-limits are one range for every cohort, spanning
+        the lowest and highest band among them plus a margin, so no trace is
+        clipped and the figures still read side by side. The drawer is told
+        the scale changed, and no inset is drawn on it."""
         from scripts import response_encoding as responses
-        # Cohorts come up in sorted order: DR-5HT, then VTA-DA.
-        aggregates = [self._aggregate().assign(mean=[0.5, -2.0, 1.0]),
-                      self._aggregate().assign(mean=[-0.5, 1.0, 2.0])]
-        with ExitStack() as stack:
-            stack.enter_context(patch.object(responses, 'condition_traces',
-                                             side_effect=aggregates))
-            drawer = stack.enter_context(
-                patch.object(responses, 'plot_mean_response_traces'))
+        cells = self._cells(vta_values=(-0.5, 1.0, 2.0),
+                            dr_values=(0.5, -2.0, 1.0))
+        with patch.object(responses, 'plot_mean_response_traces') as drawer:
             responses.plot_trace_figures(
-                self._group(), pd.DataFrame(), ['feedback_times'], tmp_path,
-                normalize=True)
+                cells, self._group().recordings, tmp_path, normalize=True)
 
         drawn = {call.args[1]: call.args[0] for call in drawer.call_args_list}
         assert drawn['DR-5HT']['mean'].tolist() == [0.25, -1.0, 0.5]
         assert drawn['VTA-DA']['mean'].tolist() == [-0.25, 0.5, 1.0]
         for call in drawer.call_args_list:
-            assert call.args[0]['sem'].tolist() == [0.05, 0.05, 0.05]
-            # Bands run from -1.05 to 1.05; the margin is 5% of that span.
-            assert call.kwargs['ylim'] == pytest.approx((-1.155, 1.155))
+            # One fiber per cohort: no SEM, so the bands are the means alone,
+            # -1 to 1, and the margin is 5% of that span.
+            assert call.args[0]['sem'].isna().all()
+            assert call.kwargs['ylim'] == pytest.approx((-1.1, 1.1))
             assert call.kwargs['ylabel'] == responses.NORMALIZED_TRACE_YLABEL
             assert call.kwargs['inset'] is False
         saved = {call.args[0].name
@@ -1124,11 +1144,24 @@ class TestParseArgs:
         with pytest.raises(SystemExit):
             parse_args([])
 
-    def test_reprocess_is_off_unless_named(self):
+    @pytest.mark.parametrize('flags, process, plot', [
+        ([], True, True),
+        (['--process'], True, False),
+        (['--plot'], False, True)])
+    def test_flags_name_the_steps_that_run(self, flags, process, plot):
+        """``--process`` alone fits, ``--plot`` alone draws, neither does
+        both."""
         from scripts.response_encoding import parse_args
+        args = parse_args(['feedback', *flags])
 
-        assert parse_args(['feedback']).reprocess is False
-        assert parse_args(['feedback', '--reprocess']).reprocess is True
+        assert (args.process, args.plot) == (process, plot)
+
+    @pytest.mark.parametrize('flags', [['--process', '--plot'],
+                                       ['--reprocess']])
+    def test_both_flags_or_the_old_flag_are_rejected(self, flags):
+        from scripts.response_encoding import parse_args
+        with pytest.raises(SystemExit):
+            parse_args(['feedback', *flags])
 
     def test_normalize_eta_is_off_unless_named(self):
         from scripts.response_encoding import parse_args
@@ -1138,7 +1171,7 @@ class TestParseArgs:
 
 
 class TestReadResultFrames:
-    """The no-flag branch's read: written parquet in, narrowed frames out,
+    """The ``--plot`` read: written parquet in, narrowed frames out,
     with neither fitting pass touched."""
 
     _ROWS = [('eid-0', 'subj-0', 'VTA-r', 'r', 'VTA-DA'),
@@ -1171,6 +1204,24 @@ class TestReadResultFrames:
                                     self._write(tmp_path))
 
         assert list(frames['ols']['eid']) == ['eid-0']
+
+    def test_trace_cells_are_read_and_narrowed(self, tmp_path):
+        """The trace-cell table is one of the frames ``--process`` writes,
+        and its rows, keyed by recording, are narrowed like the others."""
+        from scripts.response_encoding import (RESULT_FPATHS,
+                                               read_result_frames,
+                                               result_paths)
+        paths = result_paths(tmp_path)
+        pd.DataFrame({'eid': ['eid-0', 'eid-1'],
+                      'brain_region': ['VTA-r', 'DR-l'],
+                      'value': [1.0, 2.0], 'n_trials': [3, 4]}).to_parquet(
+            paths['trace_cells'], index=False)
+
+        frames = read_result_frames(self._group(tmp_path),
+                                    {'trace_cells': paths['trace_cells']})
+
+        assert 'trace_cells' in RESULT_FPATHS
+        assert list(frames['trace_cells']['eid']) == ['eid-0']
 
     def test_neither_pass_runs(self, tmp_path):
         """Both passes go through ``process``; reading the cached files runs
@@ -1295,15 +1346,42 @@ class TestTwoPassRun:
         assert len(row['null']) == row['n_donors']
 
 
-class TestReprocessWiring:
-    """Source-level wiring of the two passes into the ``--reprocess`` branch."""
+class TestProcessPlotWiring:
+    """Source-level wiring of ``__main__``'s ``--process`` and ``--plot``
+    blocks."""
 
-    def test_both_passes_run_through_process(self):
-        reprocess, _ = _reprocess_and_default_branches()
-        assert 'group.process(prepare_donor)' in reprocess
-        assert 'group.process(fit_session,' in reprocess
-        assert 'collect_donor_frames(' in reprocess
-        assert 'collect_fits(' in reprocess
+    def test_process_block_computes_and_writes_every_table(self):
+        process, _ = _process_and_plot_blocks()
+        for call in ('group.process(prepare_donor)',
+                     'group.process(fit_session,', 'collect_donor_frames(',
+                     'collect_fits(', 'trace_cells(', 'response_anovaRM_fit(',
+                     'target_pvalue_table(', 'write_run_config('):
+            assert call in process
+        for table in ('magnitudes', 'ols', 'diagnostics', 'cells'):
+            assert f'{table}.to_parquet(' in process
+        for table in ('anova_df', 'target_pvalues'):
+            assert f'{table}.to_csv(' in process
+
+    def test_process_block_draws_nothing(self):
+        process, _ = _process_and_plot_blocks()
+        assert 'plot_' not in process
+        assert 'savefig' not in process
+
+    def test_plot_block_reads_the_saved_tables_and_draws(self):
+        _, plot = _process_and_plot_blocks()
+        assert 'read_result_frames(' in plot
+        assert '--process' in plot
+        assert 'raise SystemExit(1)' in plot
+        for drawer in ('plot_response_figures(', 'plot_trace_figures(',
+                       'plot_masking_figures(', 'plot_model_figures('):
+            assert drawer in plot
+
+    def test_plot_block_computes_nothing(self):
+        _, plot = _process_and_plot_blocks()
+        for call in ('group.process(', 'target_pvalue_table(',
+                     'response_anovaRM_fit(', '.to_parquet(', '.to_csv(',
+                     'load_h5'):
+            assert call not in plot
 
     def test_neither_pass_is_parallelized(self):
         """Both passes stay sequential: `_process_parallel` pickles kwargs once
@@ -1317,35 +1395,24 @@ class TestReprocessWiring:
         """The window picks its label table, which the fitting pass and the
         figures both take."""
         _, main_block = _responses_source()
-        reprocess, default = _reprocess_and_default_branches()
+        process, plot = _process_and_plot_blocks()
         assert ("dropped_terms = RESPONSE_DROPPED_TERMS[args.window]"
                 in main_block)
-        assert 'dropped_terms=dropped_terms' in reprocess
-        assert ("plot_model_figures(ols, target_pvalues, fig_dirs['models'],"
-                "\n                       dropped_terms)") in default
+        assert 'dropped_terms=dropped_terms' in process
+        assert ("plot_model_figures(frames['ols'], target_pvalues, "
+                "fig_dirs['models'],") in plot
 
-    def test_the_files_are_written_from_the_collected_frames(self):
-        reprocess, _ = _reprocess_and_default_branches()
-        for name in ('magnitudes.to_parquet(', 'ols.to_parquet('):
-            assert name in reprocess
-
-    def test_target_table_written_as_csv_on_every_run(self):
-        """The per-target test runs after the branches rejoin, unconditionally,
-        and its table is written beside the ANOVA CSV, the fits tagged with
-        the run's window."""
-        _, default = _reprocess_and_default_branches()
-        common = default.split('# Per-session OLS drop-one', 1)[1]
-        assert ('\n    target_pvalues = target_pvalue_table('
-                'ols.assign(window=args.window))\n') in common
-        assert "data_dir / 'ols_models_target.csv'" in common
-        assert 'target_pvalues.to_csv(' in common
+    def test_target_table_tagged_with_the_window(self):
+        process, _ = _process_and_plot_blocks()
+        assert ('target_pvalue_table(ols.assign(window=args.window))'
+                in process)
 
     def test_empty_magnitudes_exits_nonzero(self):
         """The guard the collection pass inherited: nothing extracted means the
         store is not there to read."""
-        reprocess, _ = _reprocess_and_default_branches()
-        assert 'No response magnitudes' in reprocess
-        assert 'raise SystemExit(1)' in reprocess
+        process, _ = _process_and_plot_blocks()
+        assert 'No response magnitudes' in process
+        assert 'raise SystemExit(1)' in process
 
 
 def _responses_source():
@@ -1357,8 +1424,9 @@ def _responses_source():
     return src, main_block
 
 
-def _reprocess_and_default_branches():
-    """Split __main__ into the (reprocess body, default-onward) text."""
+def _process_and_plot_blocks():
+    """Split __main__ into the (``--process`` block, ``--plot`` block) text."""
     _, main_block = _responses_source()
-    reprocess, default = main_block.split('\n    else:', 1)
-    return reprocess, default
+    process_onward = main_block.split('\n    if args.process:', 1)[1]
+    process, plot = process_onward.split('\n    if args.plot:', 1)
+    return process, plot
