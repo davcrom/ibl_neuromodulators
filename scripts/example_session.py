@@ -312,7 +312,7 @@ def plot_example_session(traces, trials, t_start, t_end):
     -------
     matplotlib.figure.Figure
     """
-    fig, ax = plt.subplots(figsize=(14, 8))
+    fig, ax = plt.subplots(figsize=(13, 4))
 
     label_trans = blended_transform_factory(ax.transAxes, ax.transData)
     n = len(traces)
