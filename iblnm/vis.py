@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
-from matplotlib import colors
+from matplotlib import colors, transforms
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
@@ -3862,40 +3862,38 @@ def plot_target_comparison(group, params, labels, axes=None):
         ax.set_xticks(positions)
         ax.set_xticklabels([t.split('-')[0] for t in target_names],
                            rotation=45, ha='right', fontsize=TICKFONTSIZE)
-        ax.set_title(label)
-
+        # Brackets and the omnibus line stack above the axes in points, so
+        # their spacing follows the text height, not the y-range, and holds
+        # when the axes is resized after drawing.
         if p_kw >= 0.05:
-            y_top = ax.get_ylim()[1]
-            y_rng = y_top - ax.get_ylim()[0]
-            ax.set_ylim(ax.get_ylim()[0], y_top + y_rng * 0.15)
-            ax.text(0.5, y_top + y_rng * 0.05,
-                    f'H={H:.1f}, p={p_kw:.3f} n.s.',
-                    ha='center', va='bottom', fontsize=TICKFONTSIZE)
-            continue
+            sig_pairs = []
+            omnibus = f'H={H:.1f}, p={p_kw:.3f} n.s.'
+        else:
+            pairwise = pairwise_mannwhitney(
+                {t: groups_data[t] for t in target_names})
+            sig_pairs = [(target_names.index(a), target_names.index(b), p_corr)
+                         for a, b, _, p_corr in pairwise if p_corr < 0.05]
+            omnibus = f'H={H:.1f}, p={p_kw:.1e}'
 
-        # Post-hoc pairwise tests
-        pairwise = pairwise_mannwhitney(
-            {t: groups_data[t] for t in target_names})
-        sig_pairs = [(target_names.index(a), target_names.index(b), p_corr)
-                     for a, b, _, p_corr in pairwise if p_corr < 0.05]
-
-        y_max = ax.get_ylim()[1]
-        y_range = ax.get_ylim()[1] - ax.get_ylim()[0]
-        step = y_range * 0.06
+        # x in data, y in points above the axes' top edge
+        points = (transforms.Affine2D().scale(1 / 72)
+                  + ax.figure.dpi_scale_trans
+                  + transforms.ScaledTranslation(0, 1, ax.transAxes))
+        above = transforms.blended_transform_factory(ax.transData, points)
+        step = TICKFONTSIZE * 1.3  # one bracket row: its stars and a gap
+        tick = TICKFONTSIZE * 0.25  # the bracket's feet
         for k, (a, b, p_corr) in enumerate(sig_pairs):
-            y = y_max + step * (k + 0.5)
+            y = step * (k + 0.5)
             stars = '***' if p_corr < 0.001 else '**' if p_corr < 0.01 else '*'
-            ax.plot([a, a, b, b], [y - step * 0.15, y, y, y - step * 0.15],
-                    color='black', linewidth=0.8)
+            ax.plot([a, a, b, b], [y - tick, y, y, y - tick], color='black',
+                    linewidth=0.8, transform=above, clip_on=False)
             ax.text((a + b) / 2, y, stars, ha='center', va='bottom',
-                    fontsize=TICKFONTSIZE)
-
-        label_y = (y_max + step * (len(sig_pairs) + 0.5)
-                   if sig_pairs else y_max)
-        ax.set_ylim(ax.get_ylim()[0], label_y + step * 2.5)
-        ax.text(0.5, label_y + step * 0.5,
-                f'H={H:.1f}, p={p_kw:.1e}',
-                ha='center', va='bottom', fontsize=TICKFONTSIZE)
+                    fontsize=TICKFONTSIZE, transform=above, clip_on=False)
+        omnibus_y = step * (len(sig_pairs) + 0.5)
+        ax.text((len(target_names) - 1) / 2, omnibus_y, omnibus,
+                ha='center', va='bottom', fontsize=TICKFONTSIZE,
+                transform=above, clip_on=False)
+        ax.set_title(label, pad=omnibus_y + TICKFONTSIZE * 1.6)
 
     fig.tight_layout()
     return fig
