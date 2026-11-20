@@ -49,7 +49,7 @@ matplotlib.use('Agg')  # batch figure generation; never open interactive windows
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
-    CONTRAST_CURVE_UNITS, SESSIONS_FPATH, SESSIONS_H5_DIR,
+    SESSIONS_FPATH, SESSIONS_H5_DIR,
     RESPONSES_DIR, RESPONSE_FIGURES_DIR, RESPONSE_MAGNITUDE_COLUMNS,
     MASKING_DIAGNOSTIC_GROUP_COLS,
     MASKING_DIAGNOSTIC_STATISTICS,
@@ -84,6 +84,10 @@ TRACE_GROUP_COLS = ['target_NM', 'event', 'contrast', 'feedbackType', 'time']
 # Condition keys of the contrast curves, which do split by stimulus side: the
 # two panels are the contra and ipsi halves of the curve.
 CONTRAST_GROUP_COLS = ['target_NM', 'event', 'side', 'contrast', 'feedbackType']
+
+# The contrast-curve keys compared within fiber, as TRACE_CONDITIONS are for
+# the traces; target and event are strata.
+CONTRAST_CONDITIONS = ['side', 'contrast', 'feedbackType']
 
 # The trace keys compared within fiber, for the fiber-centered lines and SEM;
 # the rest (target, event, time) are strata.
@@ -321,13 +325,17 @@ def print_response_summary(df_responses):
     print(summary.to_string())
 
 
-def plot_response_figures(magnitudes, figures_dir, response_col='response',
-                          units=CONTRAST_CURVE_UNITS):
+def plot_response_figures(magnitudes: pd.DataFrame, figures_dir: Path,
+                          response_col: str = 'response') -> None:
     """Plot response magnitude by contrast x feedback x stimulus side.
 
-    Produces one figure per (target_NM, event) and averaging unit, named
-    ``{target_NM}_{event}_{response_col}_{unit}.svg``. The aggregation happens
-    here — ``vis`` receives means and SEMs and draws them as given.
+    Produces one figure per (target_NM, event), named
+    ``{target_NM}_{event}_{response_col}.svg``. The aggregation is the
+    event-triggered averages' (:func:`condition_traces`): a fiber's trials are
+    pooled across its sessions, the fibers weigh equally, and each fiber is
+    centered across ``CONTRAST_CONDITIONS`` (Cousineau-Morey), so its offset
+    leaves the error bars. It happens here — ``vis`` receives means and SEMs
+    and draws them as given.
 
     Parameters
     ----------
@@ -339,34 +347,30 @@ def plot_response_figures(magnitudes, figures_dir, response_col='response',
         Output directory for SVG files.
     response_col : str
         Column name for the response magnitude, also the window label.
-    units : dict
-        Unit name -> ``aggregate_conditions`` ``unit_cols``, one figure each
-        (``config.CONTRAST_CURVE_UNITS``).
     """
-    for unit, unit_cols in units.items():
-        cells = aggregate_conditions(magnitudes, response_col,
-                                     CONTRAST_GROUP_COLS, unit_cols=unit_cols)
-        # One y-range per event, shared by every target's figure.
-        ylims = {event: band_ylim(event_cells)
-                 for event, event_cells in cells.groupby('event')}
-        for (target_nm, event), df_group in magnitudes.groupby(['target_NM',
-                                                                'event']):
-            if df_group['subject'].nunique() < 2:
-                continue
-            agg_df = cells[(cells['target_NM'] == target_nm)
-                           & (cells['event'] == event)]
-            event_label = event.replace('_times', '')
-            fig = plot_relative_contrast(
-                agg_df, target_nm,
-                f'{target_nm} response at {event_label}\n'
-                f"{df_group['eid'].nunique()} sessions, "
-                f"{df_group['subject'].nunique()} mice; "
-                f'mean ± SEM over {unit}',
-                ylim=ylims[event])
-            fname = f'{target_nm}_{event_label}_{response_col}_{unit}.svg'
-            fig.savefig(figures_dir / fname, dpi=FIGURE_DPI,
-                        bbox_inches='tight')
-            plt.close(fig)
+    cells = aggregate_conditions(magnitudes, response_col,
+                                 CONTRAST_GROUP_COLS, unit_cols=FIBER_COLS,
+                                 center_across=CONTRAST_CONDITIONS)
+    # One y-range per event, shared by every target's figure.
+    ylims = {event: band_ylim(event_cells)
+             for event, event_cells in cells.groupby('event')}
+    for (target_nm, event), df_group in magnitudes.groupby(['target_NM',
+                                                            'event']):
+        if df_group['subject'].nunique() < 2:
+            continue
+        agg_df = cells[(cells['target_NM'] == target_nm)
+                       & (cells['event'] == event)]
+        event_label = event.replace('_times', '')
+        fig = plot_relative_contrast(
+            agg_df, target_nm,
+            f'{target_nm} response at {event_label}\n'
+            f"{df_group['eid'].nunique()} sessions, "
+            f"{df_group['subject'].nunique()} mice; "
+            'mean ± SEM over fibers',
+            ylim=ylims[event])
+        fname = f'{target_nm}_{event_label}_{response_col}.svg'
+        fig.savefig(figures_dir / fname, dpi=FIGURE_DPI, bbox_inches='tight')
+        plt.close(fig)
 
 
 # =========================================================================

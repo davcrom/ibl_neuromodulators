@@ -802,26 +802,24 @@ class TestPlotTraceFigures:
 class TestPlotResponseFigures:
     """The contrast curves: aggregated in the script, drawn by ``vis``."""
 
-    def test_one_file_per_target_event_and_unit(self, tmp_path):
+    def test_one_file_per_target_and_event(self, tmp_path):
         from scripts.response_encoding import plot_response_figures
         plot_response_figures(_make_movement_group(n_per_cell=5)[1], tmp_path)
 
         names = {p.name for p in tmp_path.glob('*.svg')}
         assert names == {
-            f'{target_nm}_{event}_response{suffix}.svg'
+            f'{target_nm}_{event}_response.svg'
             for target_nm in ('VTA-DA', 'DR-5HT')
-            for event in ('stimOnTrigger', 'firstMovement', 'feedback')
-            for suffix in ('_trials', '_mice')}
+            for event in ('stimOnTrigger', 'firstMovement', 'feedback')}
 
-    def test_targets_share_ylim_within_event_and_unit(self, tmp_path):
-        """Every target's figure of one event and unit spans the same y-range,
-        one covering every target's error bars."""
+    def test_targets_share_ylim_within_event(self, tmp_path):
+        """Every target's figure of one event spans the same y-range, one
+        covering every target's error bars."""
         from scripts import response_encoding as responses
         _, magnitudes = _make_movement_group(n_per_cell=5)
 
         with patch.object(responses, 'plot_relative_contrast') as drawer:
-            responses.plot_response_figures(magnitudes, tmp_path,
-                                            units={'trials': None})
+            responses.plot_response_figures(magnitudes, tmp_path)
 
         by_title = {}
         for call in drawer.call_args_list:
@@ -836,24 +834,41 @@ class TestPlotResponseFigures:
                 assert low <= (agg_df['mean'] - agg_df['sem']).min()
                 assert high >= (agg_df['mean'] + agg_df['sem']).max()
 
-    def test_hands_the_drawer_pooled_condition_means(self, tmp_path):
-        """The frame ``plot_relative_contrast`` receives is the pooled mean of
-        that cohort-event's trials, one row per (side, contrast, outcome)."""
+    def test_fiber_means_with_fiber_offsets_removed_from_the_sem(
+            self, tmp_path):
+        """As the event-triggered averages: each fiber's trials are pooled,
+        across its sessions, into one mean per condition; the fibers weigh
+        equally; and a fiber's offset over every condition leaves the error
+        bars. Fiber m2-r is fiber m1-r shifted by 2 across both of its
+        sessions, and has twice the trials, so the means are the plain average
+        of the two fibers and the SEM is zero."""
         from scripts import response_encoding as responses
-        _, magnitudes = _make_movement_group(n_per_cell=5)
-        magnitudes = magnitudes[magnitudes['event'] == 'stimOnTrigger_times']
+        rows = []
+        for subject, offset, eids in (('m1', 0.0, ['e1']),
+                                      ('m2', 2.0, ['e2', 'e3'])):
+            for eid in eids:
+                for side, contrast, value in (('contra', 0.0, 1.0),
+                                              ('contra', 100.0, 3.0),
+                                              ('ipsi', 0.0, 0.5),
+                                              ('ipsi', 100.0, 1.5)):
+                    rows.append({'target_NM': 'VTA-DA', 'eid': eid,
+                                 'subject': subject, 'hemisphere': 'r',
+                                 'event': 'stimOnTrigger_times',
+                                 'side': side, 'contrast': contrast,
+                                 'feedbackType': 1,
+                                 'response': value + offset})
+        magnitudes = pd.DataFrame(rows)
 
         with patch.object(responses, 'plot_relative_contrast') as drawer:
-            responses.plot_response_figures(magnitudes, tmp_path,
-                                            units={'trials': None})
+            responses.plot_response_figures(magnitudes, tmp_path)
 
-        agg_df, target_nm, _ = drawer.call_args_list[0].args
-        cell = magnitudes[magnitudes['target_NM'] == target_nm]
-        expected = (cell.groupby(['side', 'contrast', 'feedbackType'])
-                    ['response'].mean().sort_index())
-        drawn = (agg_df.set_index(['side', 'contrast', 'feedbackType'])
-                 ['mean'].sort_index())
-        pd.testing.assert_series_equal(drawn, expected, check_names=False)
+        drawn = (drawer.call_args.args[0]
+                 .set_index(['side', 'contrast'])
+                 .sort_index())
+        # (contra, 0), (contra, 100), (ipsi, 0), (ipsi, 100)
+        assert drawn['mean'].tolist() == pytest.approx([2.0, 4.0, 1.5, 2.5])
+        assert drawn['sem'].tolist() == pytest.approx([0.0] * 4)
+        assert drawn['n'].tolist() == [2] * 4
 
 
 class TestPlotMaskingFigures:

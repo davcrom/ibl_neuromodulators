@@ -555,11 +555,6 @@ BASELINE_WINDOW = (-0.1, 0)        # pre-event baseline, subtracted per trial
 RESPONSE_MAGNITUDE_WINDOW = (0.1, 0.35)  # averaged for a scalar magnitude
 STIMULUS_RESPONSE_WINDOW = (0.0, 0.35)  # from stimulus onset, masked at feedback
 
-# The units the contrast curves' means and SEMs are taken over, one figure
-# each: the name (in the file name and title) -> `aggregate_conditions`
-# `unit_cols`, None weighting every trial.
-CONTRAST_CURVE_UNITS = {'trials': None, 'mice': ['subject']}
-
 # One entry per analysis window, keyed by the analysis unit downstream. `event`
 # is the trials-table column the cut is aligned to, `window` the interval
 # measured off it, `masking_events` the following events past which samples are
