@@ -2523,12 +2523,11 @@ def _make_mock_group_with_performance_multi():
     return group
 
 
-def _make_rt_magnitudes():
-    """Magnitude frame matching the performance fixture's six eids.
+def _make_rt_trials():
+    """Response-time trials matching the performance fixture's six eids.
 
     VTA-DA for eids 0-2, LC-NE for 3-5, so the combined grid can draw both
-    columns. The frame is the merged one the pipeline writes, so the RT column
-    reads its trial-level values without a join.
+    columns.
     """
     rng = np.random.default_rng(7)
     rows = []
@@ -2569,7 +2568,7 @@ class TestPlotPopulationPerformance:
         from iblnm.vis import plot_population_performance
         group = _make_mock_group_with_performance()
         axes = np.array([plt.subplots()[1], plt.subplots()[1]])
-        plot_population_performance(group, _make_rt_magnitudes(), axes=axes)
+        plot_population_performance(group, _make_rt_trials(), axes=axes)
         curves = [line for line in axes[0].lines if len(line.get_xdata()) > 2]
         assert ({colors.to_hex(line.get_color()) for line in curves}
                 == {colors.to_hex(TARGETNM_COLORS[t])
@@ -2581,7 +2580,7 @@ class TestPlotPopulationPerformance:
         from iblnm.vis import plot_population_performance
         group = _make_mock_group_with_performance()
         axes = np.array([plt.subplots()[1], plt.subplots()[1]])
-        plot_population_performance(group, _make_rt_magnitudes(), axes=axes)
+        plot_population_performance(group, _make_rt_trials(), axes=axes)
         faces = {colors.to_hex(c.get_facecolor()[0])
                  for c in axes[1].collections if len(c.get_facecolor())}
         assert {colors.to_hex(TARGETNM_COLORS[t])
@@ -2594,7 +2593,7 @@ class TestPlotPerformanceGrid:
     def test_returns_figure(self):
         from iblnm.vis import plot_performance_grid
         group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group, _make_rt_magnitudes())
+        fig = plot_performance_grid(group, _make_rt_trials())
         assert isinstance(fig, plt.Figure)
         plt.close('all')
 
@@ -2602,7 +2601,7 @@ class TestPlotPerformanceGrid:
         """Two target-NMs → a 2x2 axes grid, psychometric titled per row."""
         from iblnm.vis import plot_performance_grid
         group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group, _make_rt_magnitudes())
+        fig = plot_performance_grid(group, _make_rt_trials())
         assert len(fig.axes) == 4
         titles = [ax.get_title() for ax in fig.axes if ax.get_title()]
         assert 'VTA-DA' in titles
@@ -2614,15 +2613,15 @@ class TestPlotPerformanceGrid:
         from matplotlib.collections import PolyCollection
         from iblnm.vis import plot_performance_grid
         group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group, _make_rt_magnitudes())
+        fig = plot_performance_grid(group, _make_rt_trials())
         rt_axes = [fig.axes[row * 2 + 1] for row in range(2)]
         for ax in rt_axes:
             assert any(isinstance(c, PolyCollection) for c in ax.collections)
         plt.close('all')
 
     def test_missing_rt_data_still_returns_figure(self):
-        """The caller passes the magnitudes only when their parquet exists, so
-        the grid draws the psychometric column alone rather than raising."""
+        """Without response-time trials the grid draws the psychometric
+        column alone rather than raising."""
         from iblnm.vis import plot_performance_grid
         group = _make_mock_group_with_performance()
         fig = plot_performance_grid(group)
@@ -2632,7 +2631,7 @@ class TestPlotPerformanceGrid:
     def test_rt_trials_include_all_pleft_blocks(self):
         """RT trials are not restricted to the 50-50 block."""
         from iblnm.vis import _assemble_rt_trials
-        df = _assemble_rt_trials(_make_rt_magnitudes())
+        df = _assemble_rt_trials(_make_rt_trials())
         assert set(df['probabilityLeft'].unique()) == {0.2, 0.5, 0.8}
         plt.close('all')
 
@@ -2641,7 +2640,7 @@ class TestPlotPerformanceGrid:
         from iblnm.vis import plot_performance_grid
         group = _make_mock_group_with_performance()
         rng = np.random.default_rng(1)
-        trials = _make_rt_magnitudes()
+        trials = _make_rt_trials()
         eid_num = trials['eid'].str.split('-').str[1].astype(int)
         # VTA-DA (eid 0-2): fast (~0.1-0.3 s); LC-NE (eid 3-5): slow (~3-9 s)
         trials['response_time'] = np.where(

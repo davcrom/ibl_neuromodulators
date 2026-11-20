@@ -21,10 +21,10 @@ from matplotlib import pyplot as plt
 
 from iblnm.config import (
     PROJECT_ROOT, SESSIONS_FPATH, SESSIONS_H5_DIR, FIGURE_DPI,
-    RESPONSE_MAGNITUDES_FPATH, AXES_SIZES,
+    AXES_SIZES,
     ANALYSIS_QC_BLOCKERS, TARGETNMS_TO_ANALYZE,
 )
-from iblnm.data import PhotometrySessionGroup
+from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
     plot_performance_grid, plot_population_performance,
@@ -44,7 +44,41 @@ def _one_axes_grid(nrows: int, ncols: int) -> np.ndarray:
     return axes
 
 
-def performance_panels(group, magnitudes=None) -> dict[str, plt.Figure]:
+def session_response_times(ps: PhotometrySession) -> pd.DataFrame:
+    """
+    One session's trials with their response times, in seconds from stimulus
+    onset to choice.
+
+    The timings are extracted on the full trial sequence, before any trial is
+    dropped, as ``extract_trial_timings`` requires.
+
+    Returns
+    -------
+    pd.DataFrame
+        Columns ``trial``, ``contrast``, ``choice``, ``response_time``,
+        ``eid``; one row per trial.
+    """
+    ps.load_trials()
+    ps.extract_trial_timings()
+    return (ps.trials[['trial', 'contrast', 'choice', 'response_time']]
+            .assign(eid=ps.eid))
+
+
+def response_time_trials(group: PhotometrySessionGroup) -> pd.DataFrame:
+    """
+    The response-time trials of every session in ``group``, one row per
+    (recording, trial), each carrying its recording's ``target_NM``.
+
+    A session that fails to load returns ``None`` from ``group.process`` and
+    contributes no rows.
+    """
+    trials = pd.concat(
+        [rt for rt in group.process(session_response_times) if rt is not None],
+        ignore_index=True)
+    return trials.merge(group.recordings[['eid', 'target_NM']], on='eid')
+
+
+def performance_panels(group, trials=None) -> dict[str, plt.Figure]:
     """
     The performance grid drawn one panel per figure.
 
@@ -58,7 +92,7 @@ def performance_panels(group, magnitudes=None) -> dict[str, plt.Figure]:
         ``psychometric_{target}`` and ``rt_by_contrast_{target}`` -> figure.
     """
     axes = _one_axes_grid(len(TARGETNMS_TO_ANALYZE), 2)
-    plot_performance_grid(group, magnitudes, axes=axes)
+    plot_performance_grid(group, trials, axes=axes)
     panels = {}
     for ax_psych, ax_rt in axes:
         target_nm = ax_psych.get_title()
@@ -73,7 +107,7 @@ def performance_panels(group, magnitudes=None) -> dict[str, plt.Figure]:
     return panels
 
 
-def population_panels(group, magnitudes=None) -> dict[str, plt.Figure]:
+def population_panels(group, trials=None) -> dict[str, plt.Figure]:
     """
     Every population's psychometric curve and response-time violins, each
     overlaid on one axes sized to ``AXES_SIZES['medium']``.
@@ -84,7 +118,7 @@ def population_panels(group, magnitudes=None) -> dict[str, plt.Figure]:
         ``psychometric`` and ``rt_by_contrast`` -> figure.
     """
     axes = _one_axes_grid(1, 2)[0]
-    plot_population_performance(group, magnitudes, axes=axes)
+    plot_population_performance(group, trials, axes=axes)
     for ax in axes:
         set_plotsize(*AXES_SIZES['medium'], ax=ax)
     return dict(zip(('psychometric', 'rt_by_contrast'),
@@ -137,14 +171,9 @@ if __name__ == '__main__':
     print(f"  Recordings (session x region): {len(group)}")
 
     # =====================================================================
-    # Load the response magnitudes
+    # Response times, from each session's trials table
     # =====================================================================
-    # The RT column of the performance grid is drawn from the magnitudes;
-    # without the file it draws the psychometric column alone.
-    magnitudes = None
-    if RESPONSE_MAGNITUDES_FPATH.exists():
-        magnitudes = group.filter_to_recordings(
-            pd.read_parquet(RESPONSE_MAGNITUDES_FPATH))
+    trials = response_time_trials(group)
 
     # =====================================================================
     # Figures
@@ -156,8 +185,8 @@ if __name__ == '__main__':
     summary_labels = ['fraction correct', 'bias', 'threshold',
                       'lapse left', 'lapse right']
     panels = {
-        **performance_panels(group, magnitudes),
-        **population_panels(group, magnitudes),
+        **performance_panels(group, trials),
+        **population_panels(group, trials),
         **comparison_panels(group, summary_params, summary_labels),
     }
     for key, fig in panels.items():

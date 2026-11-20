@@ -3687,29 +3687,28 @@ def _draw_rt_violins(df, ax=None, rt_range=None):
 # Group-based task performance figures
 # =============================================================================
 
-def _assemble_rt_trials(magnitudes: pd.DataFrame | None) -> pd.DataFrame:
-    """Build the trial table for RT violins from the magnitude frame.
+def _assemble_rt_trials(trials: pd.DataFrame | None) -> pd.DataFrame:
+    """Build the trial table for RT violins from the response-time trials.
 
-    Takes one row per (eid, trial, target_NM) — the frame carries the
-    trial-level columns beside the magnitude, so there is nothing to join —
-    keeps trials with a recorded choice across all pLeft blocks, and restricts
-    to the analysed target-NMs. Returns an empty frame (with the columns
-    ``_draw_rt_violins`` expects) when the magnitudes are missing.
+    Takes one row per (eid, trial, target_NM), keeps trials with a recorded
+    choice across all pLeft blocks, and restricts to the analysed target-NMs.
+    Returns an empty frame (with the columns ``_draw_rt_violins`` expects)
+    when no trials are given.
 
     Parameters
     ----------
-    magnitudes : pd.DataFrame or None
-        ``config.RESPONSE_MAGNITUDE_COLUMNS``, one row per recording x event x
-        trial. ``None`` when the caller found no magnitudes parquet to read.
+    trials : pd.DataFrame or None
+        Columns ``eid``, ``trial``, ``target_NM``, ``contrast``, ``choice``,
+        ``response_time`` (seconds); one row per recording x trial.
 
     Returns
     -------
     pd.DataFrame
         Columns include ``response_time``, ``contrast``, ``target_NM``.
     """
-    if magnitudes is None:
+    if trials is None:
         return pd.DataFrame(columns=['response_time', 'contrast', 'target_NM'])
-    df_trial = magnitudes.drop_duplicates(
+    df_trial = trials.drop_duplicates(
         subset=['eid', 'trial', 'target_NM']).query('choice != 0').copy()
     return df_trial[df_trial['target_NM'].isin(TARGETNMS_TO_ANALYZE)]
 
@@ -3722,7 +3721,7 @@ def _target_performance(group) -> pd.DataFrame:
     return group.performance.merge(rec_meta, on='eid', how='inner')
 
 
-def plot_performance_grid(group, magnitudes=None, axes=None):
+def plot_performance_grid(group, trials=None, axes=None):
     """Grid of task-performance panels, one row per target-NM.
 
     Column 0 holds the 50-50 block psychometric curves (thin line per session,
@@ -3734,9 +3733,9 @@ def plot_performance_grid(group, magnitudes=None, axes=None):
     ----------
     group : PhotometrySessionGroup
         Must have ``group.performance`` loaded.
-    magnitudes : pd.DataFrame, optional
-        The response magnitudes the RT column is drawn from. ``None`` draws the
-        psychometric column alone.
+    trials : pd.DataFrame, optional
+        The response-time trials the RT column is drawn from, one row per
+        recording x trial. ``None`` draws the psychometric column alone.
     axes : np.ndarray of Axes, optional
         Shape (n_targets, 2). Created if None.
 
@@ -3745,7 +3744,7 @@ def plot_performance_grid(group, magnitudes=None, axes=None):
     plt.Figure
     """
     df_psych = _target_performance(group)
-    df_rt = _assemble_rt_trials(magnitudes)
+    df_rt = _assemble_rt_trials(trials)
 
     # Shared RT x-axis range so all rows align (None when no RT data)
     rt_positive = df_rt.loc[df_rt['response_time'] > 0, 'response_time']
@@ -3777,7 +3776,7 @@ def plot_performance_grid(group, magnitudes=None, axes=None):
     return fig
 
 
-def plot_population_performance(group, magnitudes=None, axes=None):
+def plot_population_performance(group, trials=None, axes=None):
     """Every target-NM's task performance overlaid on two axes.
 
     Axes 0 holds each target-NM's mean 50-50 block psychometric curve in its
@@ -3787,8 +3786,8 @@ def plot_population_performance(group, magnitudes=None, axes=None):
     ----------
     group : PhotometrySessionGroup
         Must have ``group.performance`` loaded.
-    magnitudes : pd.DataFrame, optional
-        The response magnitudes the response times are drawn from. ``None``
+    trials : pd.DataFrame, optional
+        The response-time trials, one row per recording x trial. ``None``
         leaves axes 1 empty.
     axes : np.ndarray of Axes, optional
         Shape (2,). Created if None.
@@ -3807,7 +3806,7 @@ def plot_population_performance(group, magnitudes=None, axes=None):
             plot_psychometric_curves_50(df_target, target_nm=target_nm,
                                         ax=axes[0], sessions=False)
     axes[0].set_title('')
-    _draw_rt_violins(_assemble_rt_trials(magnitudes), ax=axes[1])
+    _draw_rt_violins(_assemble_rt_trials(trials), ax=axes[1])
     return axes[0].figure
 
 

@@ -8,10 +8,11 @@ import matplotlib
 matplotlib.use('Agg')
 from matplotlib import pyplot as plt
 
-from iblnm.config import AXES_SIZES
-from iblnm.data import PhotometrySessionGroup
+from iblnm.config import AXES_SIZES, STIM_ONSET_EVENT
+from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from scripts.task_performance import (
     comparison_panels, performance_panels, population_panels,
+    response_time_trials, session_response_times,
 )
 
 TARGETS = ['VTA-DA', 'LC-NE']
@@ -55,7 +56,7 @@ def group():
 
 
 @pytest.fixture
-def magnitudes():
+def trials():
     """Twenty trials per session, matching the group's six eids."""
     rng = np.random.default_rng(7)
     return pd.DataFrame([{
@@ -82,24 +83,84 @@ def _axes_size_cm(ax) -> np.ndarray:
 
 
 # =========================================================================
+# session_response_times
+# =========================================================================
+
+class TestSessionResponseTimes:
+
+    def test_response_time_from_stimulus_onset_to_choice(self, group):
+        ps = PhotometrySession(group.sessions.iloc[0], one=MagicMock(),
+                               load_data=False)
+        ps.trials = pd.DataFrame({
+            'trial': [0, 1],
+            'contrast': [25.0, 100.0],
+            'choice': [-1, 1],
+            STIM_ONSET_EVENT: [1.0, 5.0],
+            'response_times': [1.4, 5.9],
+            'feedback_times': [1.5, 6.0],
+            'feedbackType': [1, -1],
+        })
+        rt = session_response_times(ps)
+        np.testing.assert_allclose(rt['response_time'], [0.4, 0.9])
+        assert (rt['eid'] == ps.eid).all()
+        assert list(rt['trial']) == [0, 1]
+
+
+# =========================================================================
+# response_time_trials
+# =========================================================================
+
+class TestResponseTimeTrials:
+
+    def test_one_row_per_recording_trial_of_successful_sessions(self):
+        rows = [{
+            'eid': eid, 'subject': 'subj', 'brain_region': regions,
+            'hemisphere': ['l'] * len(regions), 'target_NM': targets,
+            'NM': 'DA', 'session_type': 'biased',
+            'start_time': '2024-01-01T10:00:00', 'day_n': day, 'number': 1,
+            'task_protocol': 'biased_protocol',
+        } for eid, regions, targets, day in [
+            ('eid-ok', ['VTA', 'SNc'], ['VTA-DA', 'SNc-DA'], 0),
+            ('eid-failed', ['VTA'], ['VTA-DA'], 1),
+        ]]
+        group = PhotometrySessionGroup(pd.DataFrame(rows), one=MagicMock())
+        group.filter_sessions(
+            session_types=False, qc_blockers=set(), targetnms=False,
+            min_performance=False, required_contrasts=False,
+            photometry_qc=False,
+        )
+        trials = pd.DataFrame({
+            'trial': [0, 1, 2], 'contrast': [6.25, 25.0, 100.0],
+            'choice': [-1, 1, 1], 'response_time': [0.3, 0.5, 0.7],
+            'eid': 'eid-ok',
+        })
+        group.process = MagicMock(return_value=[trials, None])
+        rt = response_time_trials(group)
+        assert len(rt) == 2 * len(trials)
+        assert set(rt['eid']) == {'eid-ok'}
+        assert (rt.groupby('target_NM')['trial'].apply(sorted).to_dict()
+                == {'VTA-DA': [0, 1, 2], 'SNc-DA': [0, 1, 2]})
+
+
+# =========================================================================
 # performance_panels
 # =========================================================================
 
 class TestPerformancePanels:
 
-    def test_one_psychometric_and_rt_panel_per_target(self, group, magnitudes):
-        panels = performance_panels(group, magnitudes)
+    def test_one_psychometric_and_rt_panel_per_target(self, group, trials):
+        panels = performance_panels(group, trials)
         assert set(panels) == {f'{kind}_{t}' for t in TARGETS
                                for kind in ('psychometric', 'rt_by_contrast')}
         assert all(len(fig.axes) == 1 for fig in panels.values())
 
-    def test_psychometric_panel_is_its_targets(self, group, magnitudes):
-        panels = performance_panels(group, magnitudes)
+    def test_psychometric_panel_is_its_targets(self, group, trials):
+        panels = performance_panels(group, trials)
         for t in TARGETS:
             assert panels[f'psychometric_{t}'].axes[0].get_title() == t
 
-    def test_axes_sized_medium(self, group, magnitudes):
-        panels = performance_panels(group, magnitudes)
+    def test_axes_sized_medium(self, group, trials):
+        panels = performance_panels(group, trials)
         for fig in panels.values():
             np.testing.assert_allclose(
                 _axes_size_cm(fig.axes[0]), AXES_SIZES['medium'], rtol=0.01)
@@ -111,15 +172,15 @@ class TestPerformancePanels:
 
 class TestPopulationPanels:
 
-    def test_one_overlaid_psychometric_and_rt_panel(self, group, magnitudes):
-        panels = population_panels(group, magnitudes)
+    def test_one_overlaid_psychometric_and_rt_panel(self, group, trials):
+        panels = population_panels(group, trials)
         assert set(panels) == {'psychometric', 'rt_by_contrast'}
         curves = [line for line in panels['psychometric'].axes[0].lines
                   if len(line.get_xdata()) > 2]
         assert len(curves) == len(TARGETS)
 
-    def test_axes_sized_medium(self, group, magnitudes):
-        panels = population_panels(group, magnitudes)
+    def test_axes_sized_medium(self, group, trials):
+        panels = population_panels(group, trials)
         for fig in panels.values():
             (ax,) = fig.axes
             np.testing.assert_allclose(

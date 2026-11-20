@@ -21,9 +21,7 @@ RESPONSES_DIR = RESULTS_DIR / 'response_encoding'
 RESPONSE_FIGURES_DIR = PROJECT_ROOT / 'figures/response_encoding'
 # `scripts/response_encoding.py` runs one RESPONSES window per invocation and writes
 # its tables and figures under a subdirectory of each of those two, named for
-# the window. This path is the pre-window layout, kept for the scripts that
-# read the magnitude table without choosing a window.
-RESPONSE_MAGNITUDES_FPATH = RESPONSES_DIR / 'response_magnitudes.parquet'
+# the window.
 # One row per recording x event x trial. `trial` is the trials table's own
 # trial number, so a session's trial-level values are identifiable across its
 # recordings and events.
