@@ -10,7 +10,9 @@ from matplotlib import pyplot as plt
 
 from iblnm.config import AXES_SIZES
 from iblnm.data import PhotometrySessionGroup
-from scripts.task_performance import comparison_panels, performance_panels
+from scripts.task_performance import (
+    comparison_panels, performance_panels, population_panels,
+)
 
 TARGETS = ['VTA-DA', 'LC-NE']
 
@@ -101,6 +103,27 @@ class TestPerformancePanels:
         for fig in panels.values():
             np.testing.assert_allclose(
                 _axes_size_cm(fig.axes[0]), AXES_SIZES['medium'], rtol=0.01)
+
+
+# =========================================================================
+# population_panels
+# =========================================================================
+
+class TestPopulationPanels:
+
+    def test_one_overlaid_psychometric_and_rt_panel(self, group, magnitudes):
+        panels = population_panels(group, magnitudes)
+        assert set(panels) == {'psychometric', 'rt_by_contrast'}
+        curves = [line for line in panels['psychometric'].axes[0].lines
+                  if len(line.get_xdata()) > 2]
+        assert len(curves) == len(TARGETS)
+
+    def test_axes_sized_medium(self, group, magnitudes):
+        panels = population_panels(group, magnitudes)
+        for fig in panels.values():
+            (ax,) = fig.axes
+            np.testing.assert_allclose(
+                _axes_size_cm(ax), AXES_SIZES['medium'], rtol=0.01)
 
 
 # =========================================================================

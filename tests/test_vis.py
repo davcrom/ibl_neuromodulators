@@ -2549,6 +2549,46 @@ def _make_rt_magnitudes():
     return pd.DataFrame(rows)
 
 
+class TestPlotPsychometricCurves50:
+
+    def test_without_sessions_draws_the_mean_alone(self):
+        from iblnm.vis import plot_psychometric_curves_50
+        group = _make_mock_group_with_performance()
+        fig, ax = plt.subplots()
+        plot_psychometric_curves_50(group.performance, ax=ax, sessions=False)
+        curves = [line for line in ax.lines if len(line.get_xdata()) > 2]
+        assert len(curves) == 1
+        assert curves[0].get_label() == 'Mean'
+        plt.close('all')
+
+
+class TestPlotPopulationPerformance:
+
+    def test_one_mean_curve_per_target_in_its_color(self):
+        from iblnm.config import TARGETNM_COLORS
+        from iblnm.vis import plot_population_performance
+        group = _make_mock_group_with_performance()
+        axes = np.array([plt.subplots()[1], plt.subplots()[1]])
+        plot_population_performance(group, _make_rt_magnitudes(), axes=axes)
+        curves = [line for line in axes[0].lines if len(line.get_xdata()) > 2]
+        assert ({colors.to_hex(line.get_color()) for line in curves}
+                == {colors.to_hex(TARGETNM_COLORS[t])
+                    for t in ('VTA-DA', 'LC-NE')})
+        plt.close('all')
+
+    def test_rt_violins_for_every_target(self):
+        from iblnm.config import TARGETNM_COLORS
+        from iblnm.vis import plot_population_performance
+        group = _make_mock_group_with_performance()
+        axes = np.array([plt.subplots()[1], plt.subplots()[1]])
+        plot_population_performance(group, _make_rt_magnitudes(), axes=axes)
+        faces = {colors.to_hex(c.get_facecolor()[0])
+                 for c in axes[1].collections if len(c.get_facecolor())}
+        assert {colors.to_hex(TARGETNM_COLORS[t])
+                for t in ('VTA-DA', 'LC-NE')} <= faces
+        plt.close('all')
+
+
 class TestPlotPerformanceGrid:
 
     def test_returns_figure(self):

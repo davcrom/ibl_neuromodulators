@@ -1081,7 +1081,8 @@ def plot_psychometric_curves_50(
     df_fits: pd.DataFrame,
     target_nm: str = None,
     ax: plt.Axes = None,
-    contrast_range: tuple = (-100, 100)
+    contrast_range: tuple = (-100, 100),
+    sessions: bool = True,
 ) -> plt.Axes:
     """
     Plot psychometric curves for 50-50 block.
@@ -1098,6 +1099,9 @@ def plot_psychometric_curves_50(
         Axes to plot on.
     contrast_range : tuple
         Range of contrasts to plot.
+    sessions : bool
+        Draw each session's curve under the mean. False draws the mean alone,
+        for overlaying several target-NMs on one axes.
 
     Returns
     -------
@@ -1140,7 +1144,8 @@ def plot_psychometric_curves_50(
                   row['psych_50_lapse_right'], row['psych_50_lapse_left']]  # Note: lapse order
         curve = psy.erf_psycho_2gammas(params, contrasts)
         all_curves.append(curve)
-        ax.plot(contrasts, curve, color=color, alpha=0.2, linewidth=0.5)
+        if sessions:
+            ax.plot(contrasts, curve, color=color, alpha=0.2, linewidth=0.5)
 
     # Plot grand mean (thick line)
     mean_curve = np.mean(all_curves, axis=0)
@@ -3709,6 +3714,14 @@ def _assemble_rt_trials(magnitudes: pd.DataFrame | None) -> pd.DataFrame:
     return df_trial[df_trial['target_NM'].isin(TARGETNMS_TO_ANALYZE)]
 
 
+def _target_performance(group) -> pd.DataFrame:
+    """``group.performance`` with each session's ``subject`` and ``target_NM``,
+    one row per (session, target-NM) recorded."""
+    rec_meta = (group.recordings[['eid', 'subject', 'target_NM']]
+                .drop_duplicates())
+    return group.performance.merge(rec_meta, on='eid', how='inner')
+
+
 def plot_performance_grid(group, magnitudes=None, axes=None):
     """Grid of task-performance panels, one row per target-NM.
 
@@ -3731,11 +3744,7 @@ def plot_performance_grid(group, magnitudes=None, axes=None):
     -------
     plt.Figure
     """
-    rec_meta = (
-        group.recordings[['eid', 'subject', 'target_NM']]
-        .drop_duplicates()
-    )
-    df_psych = group.performance.merge(rec_meta, on='eid', how='inner')
+    df_psych = _target_performance(group)
     df_rt = _assemble_rt_trials(magnitudes)
 
     # Shared RT x-axis range so all rows align (None when no RT data)
@@ -3768,6 +3777,40 @@ def plot_performance_grid(group, magnitudes=None, axes=None):
     return fig
 
 
+def plot_population_performance(group, magnitudes=None, axes=None):
+    """Every target-NM's task performance overlaid on two axes.
+
+    Axes 0 holds each target-NM's mean 50-50 block psychometric curve in its
+    color; axes 1 its response-time violins by contrast, offset per target-NM.
+
+    Parameters
+    ----------
+    group : PhotometrySessionGroup
+        Must have ``group.performance`` loaded.
+    magnitudes : pd.DataFrame, optional
+        The response magnitudes the response times are drawn from. ``None``
+        leaves axes 1 empty.
+    axes : np.ndarray of Axes, optional
+        Shape (2,). Created if None.
+
+    Returns
+    -------
+    plt.Figure
+        The figure of axes 0.
+    """
+    if axes is None:
+        _, axes = plt.subplots(1, 2, figsize=(10, 4))
+    df_psych = _target_performance(group)
+    for target_nm in TARGETNMS_TO_ANALYZE:
+        df_target = df_psych[df_psych['target_NM'] == target_nm]
+        if len(df_target):
+            plot_psychometric_curves_50(df_target, target_nm=target_nm,
+                                        ax=axes[0], sessions=False)
+    axes[0].set_title('')
+    _draw_rt_violins(_assemble_rt_trials(magnitudes), ax=axes[1])
+    return axes[0].figure
+
+
 def plot_target_comparison(group, params, labels, axes=None):
     """Boxplots comparing target-NMs on performance parameters.
 
@@ -3791,11 +3834,7 @@ def plot_target_comparison(group, params, labels, axes=None):
     """
     from iblnm.analysis import kruskal_wallis_groups, pairwise_mannwhitney
 
-    rec_meta = (
-        group.recordings[['eid', 'subject', 'target_NM']]
-        .drop_duplicates()
-    )
-    df = group.performance.merge(rec_meta, on='eid', how='inner')
+    df = _target_performance(group)
     targets = [t for t in TARGETNMS_TO_ANALYZE if t in df['target_NM'].values]
 
     if axes is None:
