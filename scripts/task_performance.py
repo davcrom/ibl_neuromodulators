@@ -9,8 +9,6 @@ with the full contrast set).
 
 Input:  metadata/sessions.pqt, data/performance.pqt
 Output: figures/task_performance/{psychometric,rt_by_contrast}_{target}.svg,
-        figures/task_performance/{psychometric,rt_by_contrast}.svg (every
-        population overlaid),
         figures/task_performance/{parameter}_comparison.svg, one axes each
 """
 import argparse
@@ -27,7 +25,7 @@ from iblnm.config import (
 from iblnm.data import PhotometrySession, PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    plot_performance_grid, plot_population_performance,
+    plot_performance_grid,
     plot_target_comparison, set_plotsize,
 )
 
@@ -107,24 +105,6 @@ def performance_panels(group, trials=None) -> dict[str, plt.Figure]:
     return panels
 
 
-def population_panels(group, trials=None) -> dict[str, plt.Figure]:
-    """
-    Every population's psychometric curve and response-time violins, each
-    overlaid on one axes sized to ``AXES_SIZES['medium']``.
-
-    Returns
-    -------
-    dict
-        ``psychometric`` and ``rt_by_contrast`` -> figure.
-    """
-    axes = _one_axes_grid(1, 2)[0]
-    plot_population_performance(group, trials, axes=axes)
-    for ax in axes:
-        set_plotsize(*AXES_SIZES['medium'], ax=ax)
-    return dict(zip(('psychometric', 'rt_by_contrast'),
-                    (ax.figure for ax in axes)))
-
-
 def comparison_panels(group, params: list[str],
                       labels: list[str]) -> dict[str, plt.Figure]:
     """
@@ -186,7 +166,6 @@ if __name__ == '__main__':
                       'lapse left', 'lapse right']
     panels = {
         **performance_panels(group, trials),
-        **population_panels(group, trials),
         **comparison_panels(group, summary_params, summary_labels),
     }
     for key, fig in panels.items():
