@@ -739,6 +739,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_util.py` | Session utilities, error log merging, schema enforcement |
 | `test_io.py` | Query functions (mocked ONE) |
 | `test_vis.py` | Plotting functions |
+| `test_task_performance.py` | Task-performance figures: one panel per figure, keyed by target-NM or parameter, sized to `AXES_SIZES['medium']` |
 | `test_dataset_overview.py` | Attrition flow counts, valid-session packing, error-log assembly |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
 | `test_response_encoding.py` | Encoding models: condition traces, donor frames, masking diagnostics, per-target table, figure loops, per-window output paths, result-frame reads, the two-pass run, CLI |

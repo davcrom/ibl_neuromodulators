@@ -8,27 +8,86 @@ Includes biased, ephys, and qualifying training sessions (>70% performance
 with the full contrast set).
 
 Input:  metadata/sessions.pqt, data/performance.pqt
-Output: figures/task_performance/performance_grid.svg
+Output: figures/task_performance/{psychometric,rt_by_contrast}_{target}.svg,
+        figures/task_performance/{parameter}_comparison.svg, one axes each
 """
 import argparse
 
+import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
 
 from iblnm.config import (
     PROJECT_ROOT, SESSIONS_FPATH, SESSIONS_H5_DIR, FIGURE_DPI,
-    RESPONSE_MAGNITUDES_FPATH,
+    RESPONSE_MAGNITUDES_FPATH, AXES_SIZES,
     ANALYSIS_QC_BLOCKERS, TARGETNMS_TO_ANALYZE,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    plot_performance_grid, plot_target_comparison,
+    plot_performance_grid, plot_target_comparison, set_plotsize,
 )
 
 plt.ion()
 
 PSYCH_PARAMS = ['bias', 'threshold', 'lapse_left', 'lapse_right']
+
+
+def _one_axes_grid(nrows: int, ncols: int) -> np.ndarray:
+    """An (nrows, ncols) object array of axes, each in a figure of its own."""
+    axes = np.empty((nrows, ncols), dtype=object)
+    for idx in np.ndindex(axes.shape):
+        axes[idx] = plt.subplots()[1]
+    return axes
+
+
+def performance_panels(group, magnitudes=None) -> dict[str, plt.Figure]:
+    """
+    The performance grid drawn one panel per figure.
+
+    ``plot_performance_grid`` fills one row per target-NM it finds in the
+    data, so a row is offered for every analysed target and the rows it left
+    untitled are closed. Every kept axes is sized to ``AXES_SIZES['medium']``.
+
+    Returns
+    -------
+    dict
+        ``psychometric_{target}`` and ``rt_by_contrast_{target}`` -> figure.
+    """
+    axes = _one_axes_grid(len(TARGETNMS_TO_ANALYZE), 2)
+    plot_performance_grid(group, magnitudes, axes=axes)
+    panels = {}
+    for ax_psych, ax_rt in axes:
+        target_nm = ax_psych.get_title()
+        if not target_nm:
+            plt.close(ax_psych.figure)
+            plt.close(ax_rt.figure)
+            continue
+        panels[f'psychometric_{target_nm}'] = ax_psych.figure
+        panels[f'rt_by_contrast_{target_nm}'] = ax_rt.figure
+    for fig in panels.values():
+        set_plotsize(*AXES_SIZES['medium'], ax=fig.axes[0])
+    return panels
+
+
+def comparison_panels(group, params: list[str],
+                      labels: list[str]) -> dict[str, plt.Figure]:
+    """
+    The cohort comparison drawn one parameter per figure.
+
+    Every axes is sized to ``AXES_SIZES['medium']``.
+
+    Returns
+    -------
+    dict
+        ``{param}_comparison`` -> figure.
+    """
+    axes = _one_axes_grid(1, len(params))
+    plot_target_comparison(group, params, labels, axes=axes)
+    for ax in axes.flat:
+        set_plotsize(*AXES_SIZES['medium'], ax=ax)
+    return {f'{param}_comparison': ax.figure
+            for param, ax in zip(params, axes.flat)}
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -72,21 +131,18 @@ if __name__ == '__main__':
     output_dir = PROJECT_ROOT / 'figures/task_performance'
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # --- Performance grid: psychometric curves + RT by contrast per target-NM ---
-    print("\nGenerating performance grid (psychometric + RT by contrast)...")
-    fig1 = plot_performance_grid(group, magnitudes)
-    fig1.savefig(output_dir / 'performance_grid.svg',
-                 dpi=FIGURE_DPI, bbox_inches='tight')
-    print(f"Saved: {output_dir / 'performance_grid.svg'}")
-
-    # --- Target-NM comparison boxplots ---
     summary_params = ['fraction_correct'] + [f'psych_50_{p}' for p in PSYCH_PARAMS]
     summary_labels = ['fraction correct', 'bias', 'threshold',
                       'lapse left', 'lapse right']
-    fig2 = plot_target_comparison(group, summary_params, summary_labels)
-    fig2.savefig(output_dir / 'target_comparison.svg',
-                 dpi=FIGURE_DPI, bbox_inches='tight')
-    print(f"Saved: {output_dir / 'target_comparison.svg'}")
+    panels = {
+        **performance_panels(group, magnitudes),
+        **comparison_panels(group, summary_params, summary_labels),
+    }
+    for key, fig in panels.items():
+        fig.savefig(output_dir / f'{key}.svg',
+                    dpi=FIGURE_DPI, bbox_inches='tight')
+        plt.close(fig)
+        print(f"Saved: {output_dir / f'{key}.svg'}")
 
     # =====================================================================
     # Variance stabilization analysis — at what training performance level
