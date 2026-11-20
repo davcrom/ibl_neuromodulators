@@ -2548,6 +2548,29 @@ def _make_rt_trials():
     return pd.DataFrame(rows)
 
 
+class TestDrawChronometric:
+
+    def test_mean_of_session_medians_per_contrast_in_target_color(self):
+        from iblnm.config import TARGETNM_COLORS
+        from iblnm.vis import _draw_chronometric
+        # Two sessions, two contrasts; session medians 0.5/0.7 at 0 % and
+        # 0.3/0.5 at 100 %, so the means are 0.6 and 0.4
+        df = pd.DataFrame({
+            'eid': ['a'] * 6 + ['b'] * 6,
+            'target_NM': 'VTA-DA',
+            'contrast': [0.0] * 3 + [100.0] * 3 + [0.0] * 3 + [100.0] * 3,
+            'response_time': [0.4, 0.5, 0.9, 0.2, 0.3, 0.8,
+                              0.6, 0.7, 0.8, 0.5, 0.5, 0.1],
+        })
+        fig, ax = plt.subplots()
+        _draw_chronometric(df, ax)
+        (line,) = ax.lines
+        np.testing.assert_allclose(line.get_ydata(), [0.6, 0.4])
+        assert colors.to_hex(line.get_color()) == colors.to_hex(
+            TARGETNM_COLORS['VTA-DA'])
+        plt.close(fig)
+
+
 class TestPlotPsychometricCurves50:
 
     def test_without_sessions_draws_the_mean_alone(self):
@@ -2575,16 +2598,15 @@ class TestPlotPopulationPerformance:
                     for t in ('VTA-DA', 'LC-NE')})
         plt.close('all')
 
-    def test_rt_violins_for_every_target(self):
+    def test_one_chronometric_line_per_target(self):
         from iblnm.config import TARGETNM_COLORS
         from iblnm.vis import plot_population_performance
         group = _make_mock_group_with_performance()
         axes = np.array([plt.subplots()[1], plt.subplots()[1]])
         plot_population_performance(group, _make_rt_trials(), axes=axes)
-        faces = {colors.to_hex(c.get_facecolor()[0])
-                 for c in axes[1].collections if len(c.get_facecolor())}
-        assert {colors.to_hex(TARGETNM_COLORS[t])
-                for t in ('VTA-DA', 'LC-NE')} <= faces
+        assert ({colors.to_hex(line.get_color()) for line in axes[1].lines}
+                == {colors.to_hex(TARGETNM_COLORS[t])
+                    for t in ('VTA-DA', 'LC-NE')})
         plt.close('all')
 
 

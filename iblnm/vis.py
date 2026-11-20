@@ -3713,6 +3713,39 @@ def _assemble_rt_trials(trials: pd.DataFrame | None) -> pd.DataFrame:
     return df_trial[df_trial['target_NM'].isin(TARGETNMS_TO_ANALYZE)]
 
 
+def _draw_chronometric(df: pd.DataFrame, ax: plt.Axes) -> plt.Axes:
+    """Response time against contrast, one line per target-NM in its color.
+
+    Each session's median response time per contrast, then the mean ± SEM
+    across sessions, so the session is the unit and no session's trial count
+    weights it. Contrasts are evenly spaced, as they are not.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+        One row per trial with ``eid``, ``target_NM``, ``contrast`` (absolute,
+        %) and ``response_time`` (s).
+    ax : plt.Axes
+    """
+    contrasts = np.sort(df['contrast'].unique())
+    session_medians = (df.groupby(['target_NM', 'eid', 'contrast'])
+                       ['response_time'].median())
+    for target_nm in TARGETNMS_TO_ANALYZE:
+        if target_nm not in session_medians.index.get_level_values(0):
+            continue
+        summary = (session_medians[target_nm].groupby('contrast')
+                   .agg(['mean', 'sem']))
+        ax.errorbar(np.searchsorted(contrasts, summary.index),
+                    summary['mean'].to_numpy(), yerr=summary['sem'].to_numpy(),
+                    marker='o', markersize=3,
+                    color=TARGETNM_COLORS[target_nm])
+    ax.set_xticks(range(len(contrasts)))
+    ax.set_xticklabels([f'{c:g}' for c in contrasts], rotation=45, ha='right')
+    ax.set_xlabel('Contrast (%)')
+    ax.set_ylabel('Response time (s)')
+    return ax
+
+
 def _target_performance(group) -> pd.DataFrame:
     """``group.performance`` with each session's ``subject`` and ``target_NM``,
     one row per (session, target-NM) recorded."""
@@ -3780,7 +3813,8 @@ def plot_population_performance(group, trials=None, axes=None):
     """Every target-NM's task performance overlaid on two axes.
 
     Axes 0 holds each target-NM's mean 50-50 block psychometric curve in its
-    color; axes 1 its response-time violins by contrast, offset per target-NM.
+    color; axes 1 its chronometric curve, response time against contrast.
+    Neither has a legend: the colors are the target-NMs'.
 
     Parameters
     ----------
@@ -3806,7 +3840,7 @@ def plot_population_performance(group, trials=None, axes=None):
             plot_psychometric_curves_50(df_target, target_nm=target_nm,
                                         ax=axes[0], sessions=False)
     axes[0].set_title('')
-    _draw_rt_violins(_assemble_rt_trials(trials), ax=axes[1])
+    _draw_chronometric(_assemble_rt_trials(trials), ax=axes[1])
     return axes[0].figure
 
 
