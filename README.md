@@ -611,7 +611,6 @@ types are present, rather than re-validating.
 python -m scripts.response_encoding stimulus --process  # fit and write every table, draw nothing
 python -m scripts.response_encoding stimulus --plot     # draw from what --process wrote
 python -m scripts.response_encoding stimulus            # process, then plot
-python -m scripts.response_encoding stimulus --plot --normalize-eta  # traces scaled per cohort
 ```
 
 The analysis scripts follow one rule: a script draws only figures of its own
@@ -619,12 +618,6 @@ results. `--process` computes and saves every result table and draws nothing;
 `--plot` reads the saved tables and draws, computing no table and opening no
 session file; no flag does both. The two flags together are an error. Figures
 that combine several analyses are outside the rule.
-
-`--normalize-eta` divides each target-NM cohort's event-triggered averages by
-that cohort's peak absolute mean, so the cohorts' figures share a y-range and
-their time courses compare side by side. It changes figures only, written as
-`{target_NM}_traces_normalized.svg` beside the unscaled ones; amplitude is not
-comparable between cohorts on that scale.
 
 The entry supplies the event, the measured window, whether the pre-event
 baseline is subtracted, the events past which samples are masked, the

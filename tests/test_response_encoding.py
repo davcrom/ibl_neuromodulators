@@ -721,7 +721,7 @@ class TestPlotTraceFigures:
             'target_NM': ['VTA-DA', 'DR-5HT']})
         return group
 
-    def _cells(self, vta_values=(0.5, 0.5, 0.5), dr_values=(0.5, 0.5, 0.5)):
+    def _cells(self, vta_values=(0.5, 0.5, 0.5)):
         """A trace-cell table as ``trace_cells`` writes it: one recording per
         cohort, one condition, one row per time point."""
         rows = [{'target_NM': target_nm, 'event': STIM_ONSET_EVENT,
@@ -731,7 +731,7 @@ class TestPlotTraceFigures:
                  'hemisphere': 'r', 'value': value, 'n_trials': 4}
                 for target_nm, eid, region, subject, values in (
                     ('VTA-DA', 'e1', 'VTA', 'm1', vta_values),
-                    ('DR-5HT', 'e2', 'DR', 'm2', dr_values))
+                    ('DR-5HT', 'e2', 'DR', 'm2', (0.5, 0.5, 0.5)))
                 for t, value in zip(self._TIMES, values)]
         return pd.DataFrame(rows)
 
@@ -798,37 +798,6 @@ class TestPlotTraceFigures:
                   for call in drawer.call_args_list}
         assert insets == {'VTA-DA': False,
                           'DR-5HT': 'DR-5HT' in TRACE_INSET_TARGETNMS}
-
-    def test_normalize_scales_each_cohort_by_its_peak_absolute_mean(
-            self, tmp_path):
-        """One factor per cohort, the largest absolute mean across its panels,
-        divides the means and the SEMs alike: the trough that sets the peak
-        lands on -1. The y-limits are one range for every cohort, spanning
-        the lowest and highest band among them plus a margin, so no trace is
-        clipped and the figures still read side by side. The drawer is told
-        the scale changed, and no inset is drawn on it."""
-        from scripts import response_encoding as responses
-        cells = self._cells(vta_values=(-0.5, 1.0, 2.0),
-                            dr_values=(0.5, -2.0, 1.0))
-        with patch.object(responses, 'plot_mean_response_traces') as drawer:
-            responses.plot_trace_figures(
-                cells, self._group().recordings, tmp_path, normalize=True)
-
-        drawn = {call.args[1]: call.args[0] for call in drawer.call_args_list}
-        assert drawn['DR-5HT']['mean'].tolist() == [0.25, -1.0, 0.5]
-        assert drawn['VTA-DA']['mean'].tolist() == [-0.25, 0.5, 1.0]
-        for call in drawer.call_args_list:
-            # One fiber per cohort: no SEM, so the bands are the means alone,
-            # -1 to 1, and the margin is 5% of that span.
-            assert call.args[0]['sem'].isna().all()
-            assert call.kwargs['ylim'] == pytest.approx((-1.1, 1.1))
-            assert call.kwargs['ylabel'] == responses.NORMALIZED_TRACE_YLABEL
-            assert call.kwargs['inset'] is False
-        saved = {call.args[0].name
-                 for call in drawer.return_value.savefig.call_args_list}
-        assert saved == {'VTA-DA_traces_normalized.svg',
-                         'DR-5HT_traces_normalized.svg'}
-
 
 class TestPlotResponseFigures:
     """The contrast curves: aggregated in the script, drawn by ``vis``."""
@@ -1162,12 +1131,6 @@ class TestParseArgs:
         from scripts.response_encoding import parse_args
         with pytest.raises(SystemExit):
             parse_args(['feedback', *flags])
-
-    def test_normalize_eta_is_off_unless_named(self):
-        from scripts.response_encoding import parse_args
-
-        assert parse_args(['feedback']).normalize_eta is False
-        assert parse_args(['feedback', '--normalize-eta']).normalize_eta is True
 
 
 class TestReadResultFrames:
