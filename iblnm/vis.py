@@ -1753,7 +1753,7 @@ def plot_decoding_coefficients(coefficients, fig=None):
     Parameters
     ----------
     coefficients : pd.DataFrame
-        Shape (n_classes, n_features) from ``decode_target_nm``.
+        Shape (n_classes, n_features) from ``decode_labels``.
     fig : plt.Figure, optional
 
     Returns

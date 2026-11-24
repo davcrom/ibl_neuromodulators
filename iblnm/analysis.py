@@ -646,33 +646,59 @@ def mean_similarity_by_target(sim_matrix, labels, subjects=None):
     return result
 
 
-def decode_target_nm(response_matrix, labels, subjects, normalize=True,
-                     C=None, Cs=None):
-    """Decode target-NM from response vectors using L1 logistic regression.
+# saga fits both the l1 and the l2 penalty; balanced weights stop the
+# majority class from setting the score.
+_DECODER_SOLVER_KWARGS = {'solver': 'saga', 'max_iter': 5000, 'class_weight': 'balanced'}
+
+
+def _inner_group_splits(groups: np.ndarray, y_enc: np.ndarray) -> list:
+    """Inner CV splits that hold out whole groups, for tuning C.
+
+    Two or three ``GroupKFold`` splits, as the distinct groups allow. A split
+    whose training rows lack a class is dropped, since it cannot be fitted.
+    """
+    from sklearn.model_selection import GroupKFold
+
+    n_splits = max(2, min(3, len(np.unique(groups))))
+    n_classes = len(np.unique(y_enc))
+    return [(train, test)
+            for train, test in GroupKFold(n_splits).split(y_enc, y_enc, groups)
+            if len(np.unique(y_enc[train])) == n_classes]
+
+
+def decode_labels(features: pd.DataFrame, labels: pd.Series,
+                  groups: pd.Series, penalty: str,
+                  Cs: Sequence[float] | None = None,
+                  normalize: bool = True, C: float | None = None) -> dict:
+    """Decode labels from features by leave-one-group-out logistic regression.
 
     Parameters
     ----------
-    response_matrix : pd.DataFrame
-        Rows = recordings, columns = features. NaN rows are dropped.
+    features : pd.DataFrame
+        Rows = samples, columns = features. Rows with any NaN are dropped.
     labels : pd.Series
-        Target-NM label per recording.
-    subjects : pd.Series
-        Subject identifier per recording, used as group for
-        leave-one-subject-out CV.
+        Class label per row.
+    groups : pd.Series
+        Group per row (e.g. mouse). The outer split holds out one group at a
+        time, and the inner splits tuning C hold out whole groups too, so a
+        group's identity cannot leak into the score.
+    penalty : {'l1', 'l2'}
+        Regularization passed to the ``saga`` solver.
+    Cs : list of float, optional
+        Grid of C values searched by inner CV. Defaults to
+        ``np.logspace(-3, 3, 10)``.
     normalize : bool
         If True (default), z-score features within each CV fold (fit on
         train, transform both train and test).
     C : float, optional
         Fixed regularization strength. Skips tuning when provided.
-    Cs : list of float, optional
-        Grid of C values to search via inner CV. Defaults to
-        ``np.logspace(-3, 3, 10)``.
 
     Returns
     -------
     dict
-        Keys: 'accuracy', 'confusion', 'coefficients', 'predictions',
-        'best_C', 'n_valid'.
+        Keys: 'accuracy', 'balanced_accuracy', 'per_class_accuracy',
+        'confusion', 'coefficients' (full-data refit at ``best_C``),
+        'predictions', 'best_C' (median fold C), 'n_valid'.
     """
     from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
     from sklearn.model_selection import LeaveOneGroupOut
@@ -682,13 +708,12 @@ def decode_target_nm(response_matrix, labels, subjects, normalize=True,
     if Cs is None:
         Cs = np.logspace(-3, 3, 10).tolist()
 
-    clean = response_matrix.dropna()
+    clean = features.dropna()
     y = labels.loc[clean.index]
-    subj = subjects.loc[clean.index]
-    groups = subj
+    groups = groups.loc[clean.index].to_numpy()
 
     if y.nunique() < 2:
-        raise ValueError("Need at least 2 target-NM classes for decoding")
+        raise ValueError("Need at least 2 classes for decoding")
 
     X = clean.values
     le = LabelEncoder()
@@ -713,17 +738,11 @@ def decode_target_nm(response_matrix, labels, subjects, normalize=True,
             X_test = scaler.transform(X_test)
 
         if fixed_C:
-            clf = LogisticRegression(
-                penalty='l1', solver='saga', max_iter=5000,
-                class_weight='balanced', C=C,
-            )
+            clf = LogisticRegression(penalty=penalty, C=C, **_DECODER_SOLVER_KWARGS)
         else:
-            # Inner CV folds limited by smallest class in training set
-            min_class_n = min(np.bincount(y_enc[train_idx]))
-            inner_cv = max(2, min(3, min_class_n))
+            inner_splits = _inner_group_splits(groups[train_idx], y_enc[train_idx])
             clf = LogisticRegressionCV(
-                penalty='l1', solver='saga', max_iter=5000,
-                class_weight='balanced', Cs=Cs, cv=inner_cv,
+                penalty=penalty, Cs=Cs, cv=inner_splits, **_DECODER_SOLVER_KWARGS,
             )
         clf.fit(X_train, y_enc[train_idx])
         all_preds[test_idx] = clf.predict(X_test)
@@ -758,10 +777,7 @@ def decode_target_nm(response_matrix, labels, subjects, normalize=True,
         X_full = scaler.fit_transform(X)
     else:
         X_full = X
-    clf_full = LogisticRegression(
-        penalty='l1', solver='saga', max_iter=5000,
-        class_weight='balanced', C=best_C,
-    )
+    clf_full = LogisticRegression(penalty=penalty, C=best_C, **_DECODER_SOLVER_KWARGS)
     clf_full.fit(X_full, y_enc)
 
     # Binary classification: sklearn returns (1, n_features); expand to (2, n_features)
@@ -825,8 +841,8 @@ class TargetNMDecoder:
         Stores results as attributes: accuracy, balanced_accuracy,
         per_class_accuracy, confusion, coefficients, predictions, best_C_.
         """
-        result = decode_target_nm(
-            self.response_matrix, self.labels, self.subjects,
+        result = decode_labels(
+            self.response_matrix, self.labels, self.subjects, penalty='l1',
             normalize=self.normalize,
         )
         self.accuracy = result['accuracy']
@@ -849,14 +865,14 @@ class TargetNMDecoder:
             Columns: feature, full_accuracy, reduced_accuracy, delta.
         """
         self.contributions = feature_unique_contribution(
-            self.response_matrix, self.labels, self.subjects,
+            self.response_matrix, self.labels, self.subjects, penalty='l1',
             normalize=self.normalize, C=self.best_C_,
         )
         return self.contributions
 
 
-def _fit_full_data(X, y_enc, C, normalize):
-    """Fit L1 logistic regression on all data and return training accuracy."""
+def _fit_full_data(X, y_enc, penalty, C, normalize):
+    """Fit penalized logistic regression on all data; return training balanced accuracy."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.preprocessing import StandardScaler
     from sklearn.metrics import balanced_accuracy_score
@@ -865,10 +881,7 @@ def _fit_full_data(X, y_enc, C, normalize):
         scaler = StandardScaler()
         X = scaler.fit_transform(X)
 
-    clf = LogisticRegression(
-        penalty='l1', solver='saga', max_iter=5000,
-        class_weight='balanced', C=C,
-    )
+    clf = LogisticRegression(penalty=penalty, C=C, **_DECODER_SOLVER_KWARGS)
     clf.fit(X, y_enc)
     preds = clf.predict(X)
     return balanced_accuracy_score(y_enc, preds)
@@ -2759,7 +2772,7 @@ def _marginal_design(lmm_result, factors) -> tuple[pd.DataFrame, np.ndarray]:
     return grid, np.asarray(patsy.dmatrix(design_info, design_rows))
 
 
-def feature_unique_contribution(response_matrix, labels, subjects,
+def feature_unique_contribution(response_matrix, labels, subjects, penalty,
                                 normalize=True, C=None):
     """Measure each feature's unique contribution to decoding accuracy.
 
@@ -2771,7 +2784,9 @@ def feature_unique_contribution(response_matrix, labels, subjects,
     response_matrix : pd.DataFrame
     labels : pd.Series
     subjects : pd.Series
-        Not used directly, kept for API consistency with ``decode_target_nm``.
+        Not used directly, kept for API consistency with ``decode_labels``.
+    penalty : {'l1', 'l2'}
+        Regularization of every fit, as in ``decode_labels``.
     normalize : bool
         Z-score features before fitting.
     C : float, optional
@@ -2786,8 +2801,8 @@ def feature_unique_contribution(response_matrix, labels, subjects,
 
     if C is None:
         # Fall back to CV to determine C
-        result = decode_target_nm(response_matrix, labels, subjects,
-                                   normalize=normalize)
+        result = decode_labels(response_matrix, labels, subjects,
+                               penalty=penalty, normalize=normalize)
         C = result['best_C']
 
     clean = response_matrix.dropna()
@@ -2795,12 +2810,12 @@ def feature_unique_contribution(response_matrix, labels, subjects,
     le = LabelEncoder()
     y_enc = le.fit_transform(y)
 
-    full_acc = _fit_full_data(clean.values, y_enc, C, normalize)
+    full_acc = _fit_full_data(clean.values, y_enc, penalty, C, normalize)
 
     rows = []
     for col in clean.columns:
         reduced_X = clean.drop(columns=[col]).values
-        reduced_acc = _fit_full_data(reduced_X, y_enc, C, normalize)
+        reduced_acc = _fit_full_data(reduced_X, y_enc, penalty, C, normalize)
         delta = full_acc - reduced_acc
         rows.append({
             'feature': col,

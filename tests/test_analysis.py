@@ -849,10 +849,25 @@ class TestWithinBetweenSimilarity:
         assert len(between) == 2  # A-B pairs
 
 
-class TestDecodeTargetNM:
+def _planted_means_data(n_groups=6, n_per_group=10, n_feat=5, seed=0):
+    """Two classes with shifted means on f0; every group holds both classes."""
+    rng = np.random.default_rng(seed)
+    n = n_groups * n_per_group
+    data = rng.standard_normal((n, n_feat))
+    is_a = np.arange(n) % 2 == 0
+    data[is_a, 0] += 2.0
+    data[~is_a, 0] -= 2.0
+    index = pd.RangeIndex(n, name='row')
+    mat = pd.DataFrame(data, index=index, columns=[f'f{i}' for i in range(n_feat)])
+    labels = pd.Series(np.where(is_a, 'A', 'B'), index=index)
+    groups = pd.Series([f's{i // n_per_group}' for i in range(n)], index=index)
+    return mat, labels, groups
+
+
+class TestDecodeLabels:
 
     def test_perfectly_separable(self):
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         # 6 recordings: class A has feat_0=5, class B has feat_1=5
         # 3 subjects per class for leave-one-subject-out
         n_feat = 5
@@ -868,15 +883,15 @@ class TestDecodeTargetNM:
         labels = pd.Series(['A'] * 3 + ['B'] * 3, index=index)
         subjects = pd.Series(['s0', 's1', 's2', 's0', 's1', 's2'], index=index)
 
-        result = decode_target_nm(mat, labels, subjects)
+        result = decode_labels(mat, labels, subjects, penalty='l1')
         assert result['accuracy'] == 1.0
 
     def test_returns_expected_keys(self):
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         mat = _make_response_matrix(n_recordings=6, n_features=3)
         labels = pd.Series(['A', 'A', 'A', 'B', 'B', 'B'], index=mat.index)
         subjects = pd.Series(['s0', 's1', 's2', 's0', 's1', 's2'], index=mat.index)
-        result = decode_target_nm(mat, labels, subjects)
+        result = decode_labels(mat, labels, subjects, penalty='l1')
         assert set(result.keys()) == {
             'accuracy', 'balanced_accuracy', 'per_class_accuracy',
             'confusion', 'coefficients', 'predictions', 'best_C', 'n_valid',
@@ -885,7 +900,7 @@ class TestDecodeTargetNM:
     def test_normalizes_features(self):
         """With normalize=True, features should be z-scored per fold so
         scale differences don't affect decoding."""
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         n, n_feat = 6, 3
         # Class A: feat_0 = 1000 (large scale), Class B: feat_0 = -1000
         data = np.zeros((n, n_feat))
@@ -899,19 +914,60 @@ class TestDecodeTargetNM:
         labels = pd.Series(['A'] * 3 + ['B'] * 3, index=index)
         subjects = pd.Series(['s0', 's1', 's2', 's0', 's1', 's2'], index=index)
 
-        result = decode_target_nm(mat, labels, subjects, normalize=True)
+        result = decode_labels(mat, labels, subjects, penalty='l1', normalize=True)
         assert result['accuracy'] == 1.0
 
+    def test_l2_penalty_keeps_every_coefficient(self):
+        """L2 shrinks noise coefficients without zeroing them; L1 zeroes some."""
+        from iblnm.analysis import decode_labels
+        mat, labels, groups = _planted_means_data()
+        l1 = decode_labels(mat, labels, groups, penalty='l1', C=0.05)
+        l2 = decode_labels(mat, labels, groups, penalty='l2', C=0.05)
+        assert (l1['coefficients'].values == 0).any()
+        assert (l2['coefficients'].values != 0).all()
+
+    def test_planted_means_decodable_with_l2(self):
+        from iblnm.analysis import decode_labels
+        mat, labels, groups = _planted_means_data()
+        result = decode_labels(mat, labels, groups, penalty='l2')
+        assert result['balanced_accuracy'] > 0.8
+
+    def test_group_identity_alone_is_not_decodable(self):
+        """Each group sits at its own offset and holds one label, so only
+        group identity predicts the label. Held-out groups score near chance."""
+        from iblnm.analysis import decode_labels
+        rng = np.random.default_rng(1)
+        n_groups, n_per_group, n_feat = 12, 10, 4
+        group_ids = np.repeat(np.arange(n_groups), n_per_group)
+        offsets = rng.normal(0, 3, (n_groups, n_feat))
+        data = offsets[group_ids] + rng.normal(0, 0.3, (len(group_ids), n_feat))
+        index = pd.RangeIndex(len(group_ids), name='row')
+        mat = pd.DataFrame(data, index=index, columns=[f'f{i}' for i in range(n_feat)])
+        labels = pd.Series(np.where(group_ids % 2 == 0, 'A', 'B'), index=index)
+        groups = pd.Series([f's{g}' for g in group_ids], index=index)
+        result = decode_labels(mat, labels, groups, penalty='l2')
+        assert abs(result['balanced_accuracy'] - 0.5) < 0.2
+
     def test_requires_two_classes(self):
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         mat = _make_response_matrix(n_recordings=3, n_features=3)
         labels = pd.Series(['A', 'A', 'A'], index=mat.index)
         subjects = pd.Series(['s0', 's1', 's2'], index=mat.index)
         with pytest.raises(ValueError, match='2'):
-            decode_target_nm(mat, labels, subjects)
+            decode_labels(mat, labels, subjects, penalty='l1')
 
 
 class TestFeatureUniqueContribution:
+
+    def test_penalty_reaches_full_data_fit(self):
+        """At a tiny C, L1 zeroes every coefficient (chance) while L2 still
+        separates the planted means."""
+        from iblnm.analysis import feature_unique_contribution
+        mat, labels, groups = _planted_means_data()
+        l1 = feature_unique_contribution(mat, labels, groups, penalty='l1', C=1e-3)
+        l2 = feature_unique_contribution(mat, labels, groups, penalty='l2', C=1e-3)
+        assert l1['full_accuracy'].iloc[0] == 0.5
+        assert l2['full_accuracy'].iloc[0] > 0.8
 
     def test_shape_and_columns(self):
         from iblnm.analysis import feature_unique_contribution
@@ -919,7 +975,7 @@ class TestFeatureUniqueContribution:
         mat = _make_response_matrix(n_recordings=6, n_features=n_feat)
         labels = pd.Series(['A', 'A', 'A', 'B', 'B', 'B'], index=mat.index)
         subjects = pd.Series(['s0', 's1', 's2', 's0', 's1', 's2'], index=mat.index)
-        result = feature_unique_contribution(mat, labels, subjects)
+        result = feature_unique_contribution(mat, labels, subjects, penalty='l1')
         assert len(result) == n_feat
         assert set(result.columns) == {'feature', 'full_accuracy', 'reduced_accuracy', 'delta'}
 
@@ -941,7 +997,7 @@ class TestFeatureUniqueContribution:
         mat = pd.DataFrame(data, index=index, columns=[f'f{i}' for i in range(n_feat)])
         labels = pd.Series(['A'] * n_per_class + ['B'] * n_per_class, index=index)
         subjects = pd.Series([f's{i % 5}' for i in range(n)], index=index)
-        result = feature_unique_contribution(mat, labels, subjects, C=1.0)
+        result = feature_unique_contribution(mat, labels, subjects, penalty='l1', C=1.0)
         f0_delta = result[result['feature'] == 'f0']['delta'].iloc[0]
         assert f0_delta > 0, f"Informative feature f0 should have positive delta, got {f0_delta}"
 
@@ -1015,15 +1071,15 @@ class TestFullDataCoefficients:
     def test_coefficients_from_full_data_not_fold_average(self):
         """Coefficients should differ from fold-averaged coefficients.
 
-        We verify this indirectly: coefficients from decode_target_nm should
+        We verify this indirectly: coefficients from decode_labels should
         match a manual full-data refit with the same C, not the fold average.
         """
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         from sklearn.linear_model import LogisticRegression
         from sklearn.preprocessing import LabelEncoder, StandardScaler
 
         mat, labels, subjects = _make_separable_data()
-        result = decode_target_nm(mat, labels, subjects)
+        result = decode_labels(mat, labels, subjects, penalty='l1')
 
         # Manually refit on all data with best_C
         X = mat.values
@@ -1051,7 +1107,7 @@ class TestFullDataCoefficients:
         not CV accuracy."""
         from iblnm.analysis import feature_unique_contribution
         mat, labels, subjects = _make_separable_data()
-        contrib = feature_unique_contribution(mat, labels, subjects, C=1.0)
+        contrib = feature_unique_contribution(mat, labels, subjects, penalty='l1', C=1.0)
         # full_accuracy should be from a full-data fit (generally >= CV accuracy)
         assert contrib['full_accuracy'].iloc[0] >= 0.0
         # All rows should have the same full_accuracy
@@ -1059,13 +1115,13 @@ class TestFullDataCoefficients:
 
 
 class TestCTuning:
-    """Tests for C (regularization) tuning in decode_target_nm."""
+    """Tests for C (regularization) tuning in decode_labels."""
 
     def test_decode_returns_best_C(self):
-        """decode_target_nm should return a 'best_C' key."""
-        from iblnm.analysis import decode_target_nm
+        """decode_labels should return a 'best_C' key."""
+        from iblnm.analysis import decode_labels
         mat, labels, subjects = _make_separable_data()
-        result = decode_target_nm(mat, labels, subjects)
+        result = decode_labels(mat, labels, subjects, penalty='l1')
         assert 'best_C' in result
         assert isinstance(result['best_C'], float)
         assert result['best_C'] > 0
@@ -1091,17 +1147,17 @@ class TestCTuning:
         assert decoder.contributions['full_accuracy'].iloc[0] == decoder.accuracy
 
     def test_fixed_C_skips_tuning(self):
-        """When C is passed explicitly, decode_target_nm should use it."""
-        from iblnm.analysis import decode_target_nm
+        """When C is passed explicitly, decode_labels should use it."""
+        from iblnm.analysis import decode_labels
         mat, labels, subjects = _make_separable_data()
-        result = decode_target_nm(mat, labels, subjects, C=1.0)
+        result = decode_labels(mat, labels, subjects, penalty='l1', C=1.0)
         assert result['best_C'] == 1.0
 
     def test_custom_Cs_grid(self):
         """Custom Cs grid should be searched."""
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         mat, labels, subjects = _make_separable_data()
-        result = decode_target_nm(mat, labels, subjects, Cs=[0.01, 100.0])
+        result = decode_labels(mat, labels, subjects, penalty='l1', Cs=[0.01, 100.0])
         assert result['best_C'] in [0.01, 100.0]
 
 
@@ -1115,7 +1171,7 @@ class TestLeaveOneSubjectOutGrouping:
         holding out s0 removes all class B from training → fold skipped,
         n_valid = 2 (only s1 and s2 get predictions).
         """
-        from iblnm.analysis import decode_target_nm
+        from iblnm.analysis import decode_labels
         # 4 recordings: class A = [s0, s1, s2], class B = [s0]
         n_feat = 3
         data = np.zeros((4, n_feat))
@@ -1129,7 +1185,7 @@ class TestLeaveOneSubjectOutGrouping:
         labels = pd.Series(['A', 'A', 'A', 'B'], index=index)
         subjects = pd.Series(['s0', 's1', 's2', 's0'], index=index)
 
-        result = decode_target_nm(mat, labels, subjects)
+        result = decode_labels(mat, labels, subjects, penalty='l1')
 
         # With leave-one-subject-out: s0 fold removes both s0-A and s0-B →
         # no class B in training → fold skipped. n_valid = 2 (s1, s2).
