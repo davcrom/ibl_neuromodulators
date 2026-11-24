@@ -4352,6 +4352,35 @@ def _process_one(ps, fn, kwargs):
         return None
 
 
+def _filtered_trials(ps: 'PhotometrySession', criteria: dict,
+                     timings: bool = False) -> None:
+    """Load `ps.trials`, add the trial timings if asked, then filter."""
+    ps.load_trials()
+    if timings:
+        ps.extract_trial_timings()
+    ps.filter_trials(**criteria)
+
+
+def _session_psychometric(ps: 'PhotometrySession', criteria: dict,
+                          lapse_prior: tuple[float, float]) -> dict:
+    """`process` function of `PhotometrySessionGroup.fit_psychometrics`."""
+    _filtered_trials(ps, criteria)
+    return {'eid': ps.eid, 'subject': ps.subject} | ps.fit_psychometric(
+        lapse_prior)
+
+
+def _session_chronometrics(ps: 'PhotometrySession',
+                           criteria: dict) -> tuple[dict, pd.DataFrame]:
+    """`process` function of `PhotometrySessionGroup.compute_chronometrics`:
+    the response-time features and the chronometric curve, each keyed by
+    `eid` and `subject`."""
+    _filtered_trials(ps, criteria, timings=True)
+    keys = {'eid': ps.eid, 'subject': ps.subject}
+    curve = ps.chronometric_curve()
+    return (keys | ps.response_time_features(),
+            pd.concat([pd.DataFrame(keys, index=curve.index), curve], axis=1))
+
+
 def _process_worker(eid, row_dict, h5_dir, fn, kwargs):
     """Worker function for parallel process(). Runs in a subprocess.
 
@@ -5225,6 +5254,49 @@ class PhotometrySessionGroup:
             rows.append({'eid': ps.eid} | ps.load_performance())
         self.performance = pd.DataFrame(rows)
         return self.performance
+
+    def fit_psychometrics(self, criteria: dict,
+                          lapse_prior: tuple[float, float]) -> pd.DataFrame:
+        """Fit each session's psychometric curve; store `self.psychometric`.
+
+        Each session's trials are filtered by `criteria` (column → test, as
+        :meth:`PhotometrySession.filter_trials` takes them) and fitted by
+        :meth:`PhotometrySession.fit_psychometric` under the Beta
+        `lapse_prior`. A session whose fit raises is logged by `process` and
+        has no row.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per fitted session: `eid`, `subject`, then the fit's keys.
+        """
+        fits = self.process(_session_psychometric, criteria=criteria,
+                            lapse_prior=lapse_prior)
+        self.psychometric = pd.DataFrame([fit for fit in fits if fit])
+        return self.psychometric
+
+    def compute_chronometrics(self, criteria: dict) -> pd.DataFrame:
+        """Each session's response-time features and chronometric curve.
+
+        The trial timings are added before `criteria` filter the trials, so
+        each trial's history is read from the full sequence. Stores
+        `self.chronometric` (one row per session, `eid`, `subject` and the
+        :meth:`PhotometrySession.response_time_features` keys) and
+        `self.chronometric_curves` (one row per session and signed contrast).
+        A session whose computation raises is logged by `process` and has no
+        row in either.
+
+        Returns
+        -------
+        pandas.DataFrame
+            `self.chronometric`.
+        """
+        results = [result for result in self.process(
+            _session_chronometrics, criteria=criteria) if result]
+        self.chronometric = pd.DataFrame([features for features, _ in results])
+        self.chronometric_curves = pd.concat(
+            [curve for _, curve in results], ignore_index=True)
+        return self.chronometric
 
     # -----------------------------------------------------------------
     # Trace loading and extraction

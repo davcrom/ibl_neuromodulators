@@ -6445,6 +6445,71 @@ class TestDecodeTarget:
         assert isinstance(group.decoder.contributions, pd.DataFrame)
 
 
+class TestGroupSessionFits:
+    """Per-session psychometric and chronometric fits over the group."""
+
+    CRITERIA = {'choice': ('!=', 0)}
+
+    @pytest.fixture
+    def group(self, tmp_path):
+        """Three sessions; the all-no-go one leaves the fit no trials."""
+        from iblnm.data import PhotometrySessionGroup
+        recs = _make_decode_recordings(n_per_class=2).iloc[:3]
+        for seed, eid in enumerate(recs['eid']):
+            _write_h5(tmp_path / f'{eid}.h5', n_trials=200, seed=seed,
+                      all_nogo=eid == 'eid-A1')
+        return PhotometrySessionGroup(recs, one=MagicMock(), h5_dir=tmp_path)
+
+    def _session(self, group, eid):
+        """The session as `process` builds it, its trials filtered."""
+        from iblnm.data import PhotometrySession
+        sessions = group.sessions
+        ps = PhotometrySession(sessions[sessions['eid'] == eid].iloc[0],
+                               one=MagicMock(), load_data=False)
+        ps.filepath = Path(group.h5_dir) / f'{eid}.h5'
+        ps.load_trials()
+        return ps
+
+    def test_psychometric_rows_match_the_session_fit(self, group):
+        table = group.fit_psychometrics(self.CRITERIA, (1, 10))
+
+        assert table is group.psychometric
+        assert table.columns.tolist() == [
+            'eid', 'subject', 'alpha', 'beta', 'gamma_left', 'gamma_right',
+            'b', 'mu', 'threshold', 'lapse_left', 'lapse_right',
+            'log_likelihood_ratio', 'n_trials']
+        expected = []
+        for eid in group.sessions['eid'][group.sessions['eid'] != 'eid-A1']:
+            ps = self._session(group, eid)
+            ps.filter_trials(**self.CRITERIA)
+            expected.append({'eid': eid, 'subject': ps.subject}
+                            | ps.fit_psychometric((1, 10)))
+        pd.testing.assert_frame_equal(table, pd.DataFrame(expected))
+
+    def test_chronometric_rows_match_the_session_methods(self, group):
+        table = group.compute_chronometrics(self.CRITERIA)
+
+        assert table is group.chronometric
+        features, curves = [], []
+        for eid in group.sessions['eid']:
+            ps = self._session(group, eid)
+            ps.extract_trial_timings()
+            ps.filter_trials(**self.CRITERIA)
+            keys = {'eid': eid, 'subject': ps.subject}
+            features.append(keys | ps.response_time_features())
+            curves.append(ps.chronometric_curve().assign(**keys))
+        pd.testing.assert_frame_equal(table, pd.DataFrame(features))
+        assert table.columns.tolist() == [
+            'eid', 'subject', 'speed', 'rt_bias', 'zero_contrast_effect']
+        expected_curves = pd.concat(curves, ignore_index=True)[
+            ['eid', 'subject', 'signed_contrast', 'median_response_time',
+             'n_trials']]
+        pd.testing.assert_frame_equal(group.chronometric_curves,
+                                      expected_curves)
+        assert group.chronometric_curves['eid'].value_counts().to_dict() == {
+            'eid-A0': 9, 'eid-B0': 9}
+
+
 # =============================================================================
 # filter_sessions Tests
 # =============================================================================
