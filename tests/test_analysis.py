@@ -4381,3 +4381,33 @@ class TestRepeatedMeasuresSpearman:
 
         assert np.isnan(rho)
         assert np.isnan(p)
+
+
+class TestFitPenalizedLikelihood:
+    @staticmethod
+    def double_well(x):
+        # Local minimum at x = -1 (value 1), global minimum at x = 2 (value 0).
+        return min((x[0] + 1) ** 2 + 1, (x[0] - 2) ** 2)
+
+    def test_returns_best_minimum_over_starts(self):
+        from iblnm.analysis import fit_penalized_likelihood
+
+        x = fit_penalized_likelihood(self.double_well, starts=[[-1.5], [1.5]],
+                                     bounds=[(None, None)])
+
+        assert x[0] == pytest.approx(2.0, abs=1e-4)
+
+    def test_solution_stays_within_bounds(self):
+        from iblnm.analysis import fit_penalized_likelihood
+
+        x = fit_penalized_likelihood(lambda x: (x[0] - 3) ** 2, starts=[[0.0]],
+                                     bounds=[(0.0, 1.0)])
+
+        assert x[0] == pytest.approx(1.0)
+
+    def test_raises_when_no_start_converges(self):
+        from iblnm.analysis import fit_penalized_likelihood
+
+        with pytest.raises(RuntimeError):
+            fit_penalized_likelihood(lambda x: np.nan, starts=[[0.0], [1.0]],
+                                     bounds=[(None, None)])

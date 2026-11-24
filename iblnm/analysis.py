@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 import patsy
-from scipy.optimize import brentq
+from scipy.optimize import brentq, minimize
 from scipy.stats import spearmanr
 from scipy.stats import t as student_t
 from scipy.stats import sem as scipy_sem
@@ -2324,6 +2324,45 @@ def likelihood_ratio(llf_reference: float, llf_reduced: float) -> float:
     ``n · log(RSS reduced / RSS reference)``.
     """
     return 2 * (llf_reference - llf_reduced)
+
+
+def fit_penalized_likelihood(
+        neg_log_posterior: Callable[[np.ndarray], float],
+        starts: Sequence[Sequence[float]],
+        bounds: Sequence[tuple[float | None, float | None]],
+) -> np.ndarray:
+    """Minimize a negative log-posterior from several fixed starts.
+
+    Variable-agnostic: runs a bounded L-BFGS-B minimization from each start and
+    keeps the converged solution with the lowest objective. Fixed starts guard
+    against local minima without randomness, so a rerun gives the same answer.
+
+    Parameters
+    ----------
+    neg_log_posterior : callable
+        Maps a parameter vector to the value to minimize.
+    starts : sequence of sequence of float
+        Initial parameter vectors, each within ``bounds``.
+    bounds : sequence of (float or None, float or None)
+        Per-parameter ``(low, high)``; None leaves that side unbounded.
+
+    Returns
+    -------
+    numpy.ndarray
+        The best parameter vector.
+
+    Raises
+    ------
+    RuntimeError
+        If no start converges.
+    """
+    fits = [minimize(neg_log_posterior, np.asarray(start, dtype=float),
+                     method='L-BFGS-B', bounds=bounds) for start in starts]
+    converged = [fit for fit in fits if fit.success]
+    if not converged:
+        raise RuntimeError(
+            f'No start converged: {[fit.message for fit in fits]}')
+    return min(converged, key=lambda fit: fit.fun).x
 
 
 def dropone_formulas(
