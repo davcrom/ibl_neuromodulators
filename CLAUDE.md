@@ -91,7 +91,7 @@ data.py ← PhotometrySession class (composes io, analysis, task, validation)
      ↑
 vis.py / gui.py ← plotting
      ↑
-scripts/ ← orchestration (filtering, iteration, figure layout)
+scripts/ ← the analysis sequence (group method calls, figure layout)
 ```
 
 ## Repository Layout
@@ -117,27 +117,75 @@ histology/           # Histology images (.tif) and fiber track CSVs
 paper/               # Publication figure scripts and outputs (untracked)
 ```
 
-**Layering rules** (the dependency diagram is the spine; these constrain it):
+**Layering rules.** Each layer owns one kind of knowledge, and no other layer
+holds it. Every placement rule below follows from this table; when unsure where
+code goes, ask which kind of knowledge it needs.
 
-- `analysis.py` — pure, **variable-agnostic** functions: take arrays/DataFrames
-  plus arguments, return results. No model formulas, no predictor coding for
-  specific variable sets, no hardcoded column-name logic.
-- `data.py` — `PhotometrySessionGroup` methods orchestrate: unpack `self`, code
-  and shape this object's data, route it through `analysis.py`, package results
-  back onto `self`. Reusable computation belongs in `analysis.py`; the analysis
-  to run is the caller's, not chosen here.
-- `scripts/` — answer a specific scientific question; every analysis choice is
-  made here, read from `config.py` and passed downward as arguments. Never put
-  generic functions here.
-- Decisions about what to compute flow downward as arguments — which models,
-  predictors, and comparisons, in what sequence; no layer reaches up to
+| Layer | Owns | Never holds |
+|---|---|---|
+| `config.py` | values: constants, thresholds, paths, formulas, counts, seeds | logic |
+| `analysis.py` | how to compute: methods with no meaning attached to the data | column names; sessions, mice, cohorts; analysis choices |
+| `task.py` | how to compute behavior from a trials table | photometry; analysis choices |
+| `data.py` | what the data is: sessions, recordings, trials, cohorts, the store, scope | reusable computation; analysis choices |
+| `vis.py` | how to draw one result | computation of results; figure layout |
+| `scripts/` | which question: the choices, their order, where results go | reusable computation; data handling |
+
+- **`analysis.py` holds every computation, variable-agnostic.** Arrays or
+  DataFrames plus arguments go in; results come out. No model formulas, no
+  predictor coding for a specific variable set, no hard-coded column names.
+  Computation takes two forms:
+  - A **function** does one step: one fit, one statistic, one permutation
+    draw, one p-value.
+  - A **class** does a multi-step analysis, such as fit → null → p-value. It
+    calls those functions and holds the parameters, the inputs, every
+    intermediate step and the results as attributes, so a run can be
+    inspected end to end. Every scheme choice (model, penalty, permutation
+    scheme) enters as an argument, a value or a callable, so one class serves
+    every analysis of its kind. A class never builds a scheme in.
+- **New model, variable set or scheme?** Generalize the existing function or
+  class and have the caller pass the specifics. Never add a case-specific
+  variant.
+- **`data.py` is the only layer that knows both the data and the methods, so
+  it is the only layer that joins them.**
+  - A `PhotometrySession` method does one session's step on that session's own
+    data, routing the computation through `task.py` or `analysis.py`.
+  - A `PhotometrySessionGroup` method does one step of an analysis over the
+    group. It gathers inputs the group owns — each session's result, by
+    `process`; labels and groupings from
+    `recordings`; tables an earlier step stored — routes them through an
+    `analysis.py` function or class, and stores the result on `self`. A later
+    step reads that result from `self`: a script never carries frames between
+    steps.
+  - Neither chooses its own analysis. Every choice arrives as an argument.
+- **A script answers one scientific question and reads like the methods
+  section of a paper**: a sequence of group method calls, one per step, every
+  choice read from `config.py` and passed as an argument. Beyond those calls a
+  script holds its CLI, its output paths, the reading and writing of its
+  result tables, its figure layout, and three kinds of function:
+  - a **per-session function** handed to `process`, which applies it to
+    every session in the group. That is what `process` is for. The function
+    composes `PhotometrySession` methods and `analysis.py` calls for this
+    analysis;
+  - a **single-use helper**: work that applies only to this analysis and would
+    clutter the main body;
+  - a **section orchestrator**: a function that runs one section of the main
+    body as group method calls, so that section can be reused by a later
+    analysis or run on its own with new parameters without editing the
+    script.
+
+  None of them holds reusable computation, which belongs in `analysis.py`, and
+  none loops over sessions or recordings itself, which is `process`'s job.
+- **Decisions flow downward as arguments**: which models, predictors,
+  comparisons and schemes, in what sequence. No layer reaches up to
   `config.py` to choose its own analysis.
-- New model or variable set? Generalize the existing `analysis.py` function and
-  have the caller pass the specifics — never add a case-specific variant.
-- An analysis script draws only figures of its own results. `--process`
-  computes and saves every result table and draws nothing; `--plot` reads the
-  saved tables and draws, computing no table and opening no session file; no
-  flag does both. Figures combining several analyses are outside the rule.
+- **An analysis script draws only figures of its own results.** `--process`
+  runs the group method sequence and saves every result table, drawing
+  nothing. `--plot` loads the saved tables onto the group and draws them
+  through `vis.py`, computing no table and opening no session file. No flag
+  does both. Figures combining several analyses are outside the rule.
+- Scripts written before these rules that hold reusable computation — a
+  permutation loop, a generic helper — are known exceptions to bring into
+  line, not patterns to follow.
 
 **Group object rule**: All data loading and session filtering in scripts MUST
 flow through `PhotometrySessionGroup`. Never load parquet/HDF5 files and
