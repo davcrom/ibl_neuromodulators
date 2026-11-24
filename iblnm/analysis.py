@@ -2573,6 +2573,64 @@ def permutation_null_likelihood_ratio(
              for predictor, values in null_delta_r2.items()})
 
 
+def parametric_bootstrap_likelihood_ratio(
+        formulas: tuple[str, str],
+        df: pd.DataFrame,
+        groups: str,
+        n_sim: int,
+        rng: np.random.Generator,
+) -> np.ndarray:
+    """Parametric-bootstrap null of a mixed-model likelihood ratio.
+
+    Variable-agnostic: simulates responses from the reduced random-intercept
+    model fitted by ML (:func:`fit_lmm`), refits both models on each, and
+    records their :func:`likelihood_ratio`. Each simulated response is the
+    reduced fixed-effect prediction plus one N(0, fitted group variance) draw
+    per group and one N(0, fitted residual variance) draw per row. The χ²
+    reference is conservative when a variance sits near its boundary; this
+    null is not.
+
+    Parameters
+    ----------
+    formulas : tuple[str, str]
+        ``(full, reduced)`` fixed-effect formulas, the reduced nested in the
+        full, sharing one response column.
+    df : pd.DataFrame
+        Rows of the fit. Rows missing a column of the full formula are
+        dropped, so both models see the same rows.
+    groups : str
+        Column of ``df`` holding the random-intercept grouping.
+    n_sim : int
+        Simulations drawn.
+    rng : np.random.Generator
+        Source of every draw; a seeded generator makes the null reproducible.
+
+    Returns
+    -------
+    np.ndarray
+        One ratio per simulation whose refits both converged (a fit returning
+        ``None`` drops that simulation), in draw order.
+    """
+    full, reduced = formulas
+    response = full.split('~')[0].strip()
+    df = df[df[formula_columns(full, df.columns)].notna().all(axis=1)]
+    fit = fit_lmm(reduced, df, df[groups], reml=False).result
+    mean = fit.model.exog @ fit.fe_params.to_numpy()
+    group_idx, group_names = pd.factorize(df[groups])
+    group_sd = np.sqrt(fit.cov_re.iloc[0, 0])
+    null = []
+    for _ in range(n_sim):
+        simulated = df.assign(**{response: (
+            mean
+            + rng.normal(0, group_sd, len(group_names))[group_idx]
+            + rng.normal(0, np.sqrt(fit.scale), len(df)))})
+        refits = [fit_lmm(formula, simulated, simulated[groups], reml=False)
+                  for formula in formulas]
+        if None not in refits:
+            null.append(likelihood_ratio(*(r.result.llf for r in refits)))
+    return np.asarray(null, dtype=float)
+
+
 def compute_marginal_means(lmm_result, factors):
     """Estimated marginal means for a set of factors from an LMM fit.
 

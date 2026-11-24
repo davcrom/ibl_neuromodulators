@@ -2491,6 +2491,46 @@ class TestPermutationPvalue:
                 permutation_pvalue(0.5, clean, alt)
 
 
+class TestParametricBootstrapLikelihoodRatio:
+    FORMULAS = ('y ~ C(cohort)', 'y ~ 1')
+
+    @pytest.fixture
+    def null_frame(self):
+        """Three cohorts of twenty subjects, four rows each, no cohort effect.
+
+        Sixty subjects, because the cohort effect is between subjects: with
+        few of them the ML ratio's mean sits well above its χ² df.
+        """
+        rng = np.random.default_rng(0)
+        subjects = np.repeat(np.arange(60), 4)
+        df = pd.DataFrame({'subject': subjects, 'cohort': subjects % 3})
+        df['y'] = (rng.normal(0, 1, 60)[subjects]
+                   + rng.normal(0, 1, len(df)))
+        return df
+
+    def _null(self, df, seed, n_sim=100):
+        from iblnm.analysis import parametric_bootstrap_likelihood_ratio
+        return parametric_bootstrap_likelihood_ratio(
+            self.FORMULAS, df, 'subject', n_sim, np.random.default_rng(seed))
+
+    def test_null_matches_chi2_and_does_not_reject(self, null_frame):
+        """With no cohort effect the null centres on its χ² df (2) and the
+        observed ratio is not significant against it."""
+        from iblnm.analysis import fit_lmm, likelihood_ratio, permutation_pvalue
+        full, reduced = (
+            fit_lmm(formula, null_frame, null_frame['subject'], reml=False)
+            for formula in self.FORMULAS)
+        observed = likelihood_ratio(full.result.llf, reduced.result.llf)
+        null = self._null(null_frame, seed=1)
+        assert len(null) > 90
+        assert abs(null.mean() - 2) < 0.6
+        assert permutation_pvalue(observed, null, 'greater') >= 0.05
+
+    def test_same_seed_same_null(self, null_frame):
+        np.testing.assert_array_equal(self._null(null_frame, 3, n_sim=5),
+                                      self._null(null_frame, 3, n_sim=5))
+
+
 class TestBootstrapPooledPvalue:
     def test_observed_value_is_the_reduction_over_values_and_groups(self):
         """Two mice, 50 and 3 recordings, effect only in the 50-recording
