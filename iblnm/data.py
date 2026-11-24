@@ -4381,6 +4381,45 @@ def _session_chronometrics(ps: 'PhotometrySession',
             pd.concat([pd.DataFrame(keys, index=curve.index), curve], axis=1))
 
 
+_COHORT_PAIR_COLUMNS = ['feature', 'cohort_a', 'cohort_b', 'difference',
+                        'p_value']
+
+
+def _cohort_comparison(frame: pd.DataFrame, feature: str, n_sim: int,
+                       rng: np.random.Generator):
+    """One feature's step of `PhotometrySessionGroup.compare_cohorts`.
+
+    Returns
+    -------
+    test : dict
+        The feature's `cohort_tests` row.
+    means, pairs : pandas.DataFrame or None
+        Its `cohort_means` and `cohort_pairs` rows; `None` when the fit failed,
+        and `pairs` also when the reported p is not below 0.05.
+    """
+    df = frame[['subject', 'target_NM', feature]].dropna()
+    formulas = (f'{feature} ~ C(target_NM)', f'{feature} ~ 1')
+    full, lr, p_chi2 = analysis.nested_lmm_test(formulas, df, 'subject')
+    test = {'feature': feature, 'lr': lr, 'p_chi2': p_chi2,
+            'p_bootstrap': np.nan, 'n_sessions': len(df),
+            'n_mice': df['subject'].nunique()}
+    if full is None:
+        return test, None, None
+    if n_sim > 0:
+        null = analysis.parametric_bootstrap_likelihood_ratio(
+            formulas, df, 'subject', n_sim, rng)
+        test['p_bootstrap'] = analysis.permutation_pvalue(lr, null, 'greater')
+    means = analysis.compute_marginal_means(full, ['target_NM']).rename(
+        columns={'predicted': 'mean', 'ci_lower': 'ci_low',
+                 'ci_upper': 'ci_high'}).assign(feature=feature)
+    reported = test['p_bootstrap'] if n_sim > 0 else p_chi2
+    if reported >= 0.05:
+        return test, means, None
+    pairs = analysis.pairwise_marginal_differences(full, 'target_NM').rename(
+        columns={'level_a': 'cohort_a', 'level_b': 'cohort_b'})
+    return test, means, pairs.assign(feature=feature)[_COHORT_PAIR_COLUMNS]
+
+
 def _process_worker(eid, row_dict, h5_dir, fn, kwargs):
     """Worker function for parallel process(). Runs in a subprocess.
 
@@ -5297,6 +5336,58 @@ class PhotometrySessionGroup:
         self.chronometric_curves = pd.concat(
             [curve for _, curve in results], ignore_index=True)
         return self.chronometric
+
+    def compare_cohorts(self, features: Sequence[str], n_sim: int,
+                        rng: np.random.Generator) -> pd.DataFrame:
+        """Test each session feature for a difference between cohorts.
+
+        Features are read from `self.psychometric` and `self.chronometric`,
+        so both earlier steps must have run. A session enters each cohort
+        (`target_NM`) it has a fiber in among `self.recordings`, once per
+        cohort. Per feature, sessions missing it are dropped and
+        `feature ~ C(target_NM)` is tested against `feature ~ 1`, both with a
+        random intercept per subject. Stores three tables:
+
+        - `self.cohort_tests`: per feature, `lr`, `p_chi2`, `p_bootstrap`
+          (NaN when `n_sim` is 0 or the fit failed), `n_sessions` (session ×
+          cohort rows) and `n_mice`.
+        - `self.cohort_means`: per feature and cohort, the full model's mean
+          and 95% Wald CI (`ci_low`, `ci_high`).
+        - `self.cohort_pairs`: for a feature whose reported p (`p_bootstrap`
+          when computed, else `p_chi2`) is below 0.05, every cohort pair's
+          difference and Wald p, with BH q-values within the feature.
+
+        Parameters
+        ----------
+        features : sequence of str
+            Columns of the psychometric or chronometric table.
+        n_sim : int
+            Parametric-bootstrap simulations per feature; 0 skips them.
+        rng : numpy.random.Generator
+            Source of the bootstrap draws.
+
+        Returns
+        -------
+        pandas.DataFrame
+            `self.cohort_tests`.
+        """
+        sessions = self.psychometric.merge(
+            self.chronometric, on=['eid', 'subject'], how='outer')
+        frame = (self.recordings[['eid', 'subject', 'target_NM']]
+                 .drop_duplicates(['eid', 'target_NM'])
+                 .merge(sessions.drop(columns='subject'), on='eid'))
+        tests, means, pairs = zip(*(
+            _cohort_comparison(frame, feature, n_sim, rng)
+            for feature in features))
+        self.cohort_tests = pd.DataFrame(tests)
+        self.cohort_means = pd.concat(means, ignore_index=True)[
+            ['feature', 'target_NM', 'mean', 'ci_low', 'ci_high']]
+        pairs = [table for table in pairs if table is not None]
+        self.cohort_pairs = analysis.add_fdr_qvalues(
+            pd.concat(pairs, ignore_index=True) if pairs
+            else pd.DataFrame(columns=_COHORT_PAIR_COLUMNS),
+            group_cols=['feature'])
+        return self.cohort_tests
 
     # -----------------------------------------------------------------
     # Trace loading and extraction

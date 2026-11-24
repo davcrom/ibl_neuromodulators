@@ -6445,6 +6445,75 @@ class TestDecodeTarget:
         assert isinstance(group.decoder.contributions, pd.DataFrame)
 
 
+class TestCompareCohorts:
+    """Cohort tests of session features: `speed` carries a planted cohort
+    effect, `b` none. Thirty mice in three cohorts, four sessions each; the
+    first session of mouse 0 (VTA-DA) also has a DR-5HT fiber."""
+
+    COHORTS = ['VTA-DA', 'DR-5HT', 'LC-NE']
+    SPEED = {'VTA-DA': 1.0, 'DR-5HT': 1.0, 'LC-NE': 4.0}
+
+    @pytest.fixture
+    def group(self):
+        from iblnm.data import PhotometrySessionGroup
+        rng = np.random.default_rng(0)
+        mice = np.repeat(np.arange(30), 4)
+        cohorts = [[self.COHORTS[m % 3]] for m in mice]
+        cohorts[0] = ['VTA-DA', 'DR-5HT']
+        catalog = pd.DataFrame({
+            'eid': [f'eid-{i}' for i in range(len(mice))],
+            'subject': [f'mouse-{m}' for m in mice],
+            'target_NM': cohorts,
+            'brain_region': [[t.split('-')[0] for t in c] for c in cohorts],
+            'hemisphere': [['r'] * len(c) for c in cohorts]})
+        mouse_offset = rng.normal(0, 0.3, 30)[mice]
+        speed = (np.array([self.SPEED[c[0]] for c in cohorts]) + mouse_offset
+                 + rng.normal(0, 0.3, len(mice)))
+        group = PhotometrySessionGroup(catalog)
+        keys = catalog[['eid', 'subject']]
+        group.psychometric = keys.assign(
+            b=mouse_offset + rng.normal(0, 0.3, len(mice)))
+        group.chronometric = keys.assign(speed=speed)
+        group.chronometric.loc[5, 'speed'] = np.nan
+        return group
+
+    def _compare(self, group, n_sim=0):
+        group.compare_cohorts(['speed', 'b'], n_sim, np.random.default_rng(1))
+        return group
+
+    def test_planted_effect_tested_and_paired_null_effect_not_paired(
+            self, group):
+        tests = self._compare(group).cohort_tests.set_index('feature')
+        assert tests.loc['speed', 'p_chi2'] < 0.05
+        assert np.isnan(tests.loc['speed', 'p_bootstrap'])
+        pairs = group.cohort_pairs
+        assert set(pairs['feature']) == {'speed'}
+        assert pairs.columns.tolist() == [
+            'feature', 'cohort_a', 'cohort_b', 'difference', 'p_value',
+            'q_value']
+        assert len(pairs) == 3
+
+    def test_means_recover_planted_cohort_means(self, group):
+        means = self._compare(group).cohort_means
+        assert means.columns.tolist() == [
+            'feature', 'target_NM', 'mean', 'ci_low', 'ci_high']
+        speed = means[means['feature'] == 'speed'].set_index('target_NM')
+        np.testing.assert_allclose(speed.loc[self.COHORTS, 'mean'],
+                                   list(self.SPEED.values()), atol=0.3)
+
+    def test_dual_fiber_session_enters_both_cohorts(self, group):
+        """120 sessions plus the second cohort of the dual-fiber one, less
+        the session whose speed is NaN."""
+        tests = self._compare(group).cohort_tests.set_index('feature')
+        assert tests.loc['b', 'n_sessions'] == 121
+        assert tests.loc['speed', 'n_sessions'] == 120
+        assert tests.loc['b', 'n_mice'] == 30
+
+    def test_bootstrap_p_computed_when_simulations_requested(self, group):
+        tests = self._compare(group, n_sim=3).cohort_tests.set_index('feature')
+        assert tests.loc['speed', 'p_bootstrap'] == pytest.approx(0.25)
+
+
 class TestGroupSessionFits:
     """Per-session psychometric and chronometric fits over the group."""
 

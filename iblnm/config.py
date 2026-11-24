@@ -393,6 +393,8 @@ MIN_BLOCK_LENGTH = 10  # minimum trials per bias block (flag sessions with short
 # Beta(a, b) prior on each psychometric lapse rate: psignifit 4's default
 # lapse and guess-rate prior.
 PSYCHOMETRIC_LAPSE_PRIOR = (1, 10)
+# Parametric-bootstrap simulations per cohort test of a session feature.
+N_BOOTSTRAP = 1000
 EVENT_TIMES = ['goCue_times', 'firstMovement_times', 'feedback_times']
 EVENT_COMPLETENESS_THRESHOLD = 0.9
 
