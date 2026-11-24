@@ -2402,6 +2402,65 @@ class TestComputeMarginalMeans:
         emm = compute_marginal_means(_fit_for_emm(), ['reward']).set_index('reward')
         assert emm.loc[0.5, 'predicted'] > emm.loc[-0.5, 'predicted']
 
+    def test_categorical_factor_recovers_level_means(self, cohort_fit):
+        """A string factor wrapped in ``C()``: one row per level, each at its
+        planted mean."""
+        from iblnm.analysis import compute_marginal_means
+        emm = compute_marginal_means(cohort_fit, ['cohort']).set_index('cohort')
+        np.testing.assert_allclose(emm.loc[['a', 'b', 'c'], 'predicted'],
+                                   COHORT_MEANS, atol=0.3)
+        assert (emm['ci_lower'] < emm['predicted']).all()
+
+
+class TestPairwiseMarginalDifferences:
+    def test_planted_pair_differs_and_null_pair_does_not(self, cohort_fit):
+        from iblnm.analysis import pairwise_marginal_differences
+        pairs = pairwise_marginal_differences(cohort_fit, 'cohort').set_index(
+            ['level_a', 'level_b'])
+        assert pairs.index.tolist() == [('a', 'b'), ('a', 'c'), ('b', 'c')]
+        np.testing.assert_allclose(pairs['difference'], [0, -3, -3], atol=0.3)
+        assert pairs.loc[('a', 'b'), 'p_value'] > 0.05
+        assert (pairs.loc[[('a', 'c'), ('b', 'c')], 'p_value'] < 1e-6).all()
+
+
+class TestNestedLmmTest:
+    FORMULAS = ('y ~ C(cohort)', 'y ~ 1')
+
+    def test_ratio_and_chi2_p_of_the_two_ml_fits(self, cohort_fit):
+        from scipy.stats import chi2
+        from iblnm.analysis import fit_lmm, likelihood_ratio, nested_lmm_test
+        df = cohort_fit.result.model.data.frame
+        full, lr, p = nested_lmm_test(self.FORMULAS, df, 'subject')
+        reduced = fit_lmm('y ~ 1', df, df['subject'], reml=False)
+        assert full.result.llf == pytest.approx(cohort_fit.result.llf)
+        assert lr == pytest.approx(
+            likelihood_ratio(full.result.llf, reduced.result.llf))
+        assert p == pytest.approx(chi2.sf(lr, 2))
+        assert p < 0.05
+
+    def test_failed_fit_gives_nan(self, cohort_fit):
+        from iblnm.analysis import nested_lmm_test
+        df = cohort_fit.result.model.data.frame.assign(y=1.0)
+        full, lr, p = nested_lmm_test(self.FORMULAS, df, 'subject')
+        assert full is None and np.isnan(lr) and np.isnan(p)
+
+
+COHORT_MEANS = [0.0, 0.0, 3.0]
+
+
+@pytest.fixture
+def cohort_fit():
+    """ML fit of ``y ~ C(cohort)``: thirty subjects in three string cohorts,
+    cohort ``c`` planted 3 above the other two."""
+    from iblnm.analysis import fit_lmm
+    rng = np.random.default_rng(0)
+    subjects = np.repeat(np.arange(30), 4)
+    df = pd.DataFrame({'subject': subjects,
+                       'cohort': np.array(['a', 'b', 'c'])[subjects % 3]})
+    df['y'] = (np.array(COHORT_MEANS)[subjects % 3]
+               + rng.normal(0, 0.3, 30)[subjects] + rng.normal(0, 0.3, len(df)))
+    return fit_lmm('y ~ C(cohort)', df, df['subject'], reml=False)
+
 
 def _make_task_lmm_df(n_per_cell=20, seed=0,
                       subjects=('s0', 's1', 's2', 's3')):

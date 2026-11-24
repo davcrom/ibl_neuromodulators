@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import patsy
 from scipy.optimize import brentq, minimize
-from scipy.stats import spearmanr
+from scipy.stats import chi2, norm, spearmanr
 from scipy.stats import t as student_t
 from scipy.stats import sem as scipy_sem
 from tqdm import tqdm
@@ -1945,6 +1945,41 @@ def fit_lmm(formula, df, groups, re_formula='1', reml=True,
     )
 
 
+def nested_lmm_test(formulas: tuple[str, str], df: pd.DataFrame,
+                    groups: str) -> tuple[LMMResult | None, float, float]:
+    """Likelihood-ratio test of two nested random-intercept models.
+
+    Both models are fitted by ML (:func:`fit_lmm`, ``reml=False``) on the rows
+    complete in the full formula, so their likelihoods compare. The χ² df is
+    the number of fixed effects the full model adds.
+
+    Parameters
+    ----------
+    formulas : tuple[str, str]
+        ``(full, reduced)`` fixed-effect formulas, the reduced nested in the
+        full.
+    df : pd.DataFrame
+        Rows of the fit.
+    groups : str
+        Column of ``df`` holding the random-intercept grouping.
+
+    Returns
+    -------
+    full : LMMResult or None
+        The full fit; ``None`` when either fit failed.
+    lr, p_chi2 : float
+        The likelihood ratio and its χ² p; NaN when either fit failed.
+    """
+    df = df[df[formula_columns(formulas[0], df.columns)].notna().all(axis=1)]
+    full, reduced = (fit_lmm(formula, df, df[groups], reml=False)
+                     for formula in formulas)
+    if full is None or reduced is None:
+        return None, np.nan, np.nan
+    lr = likelihood_ratio(full.result.llf, reduced.result.llf)
+    n_added = len(full.result.fe_params) - len(reduced.result.fe_params)
+    return full, lr, chi2.sf(lr, n_added)
+
+
 def fit_ols(formula: str, df: pd.DataFrame):
     """Fit one ordinary-least-squares model from a Wilkinson formula.
 
@@ -2656,34 +2691,72 @@ def compute_marginal_means(lmm_result, factors):
         One row per factor-level combination: a column per factor (its coded
         level value), plus ``predicted``, ``ci_lower``, ``ci_upper``.
     """
-    from itertools import product
-    from patsy import dmatrix
+    grid, X = _marginal_design(lmm_result, factors)
+    fe_params, fe_cov = _fixed_effects(lmm_result)
+    predicted = X @ fe_params
+    se = np.sqrt(np.clip(np.einsum('ij,jk,ik->i', X, fe_cov, X), 0, None))
+    return grid.assign(predicted=predicted, ci_lower=predicted - 1.96 * se,
+                       ci_upper=predicted + 1.96 * se)
 
+
+def pairwise_marginal_differences(lmm_result, factor: str) -> pd.DataFrame:
+    """Every pair of a factor's marginal means, differenced and Wald-tested.
+
+    Each difference is ``level_a − level_b`` of :func:`compute_marginal_means`
+    with its two-sided Wald p from the fixed-effect covariance. Levels are
+    sorted, and each pair appears once with ``level_a`` the earlier.
+
+    Returns
+    -------
+    pd.DataFrame
+        Columns ``level_a``, ``level_b``, ``difference``, ``p_value``.
+    """
+    grid, X = _marginal_design(lmm_result, [factor])
+    fe_params, fe_cov = _fixed_effects(lmm_result)
+    a, b = np.triu_indices(len(grid), k=1)
+    contrasts = X[a] - X[b]
+    difference = contrasts @ fe_params
+    se = np.sqrt(np.einsum('ij,jk,ik->i', contrasts, fe_cov, contrasts))
+    levels = grid[factor].to_numpy()
+    return pd.DataFrame({'level_a': levels[a], 'level_b': levels[b],
+                         'difference': difference,
+                         'p_value': 2 * norm.sf(np.abs(difference) / se)})
+
+
+def _fixed_effects(lmm_result) -> tuple[np.ndarray, np.ndarray]:
+    """A fit's fixed-effect estimates and their covariance."""
     result = lmm_result.result
     fe_names = list(result.fe_params.index)
-    fe_params = result.fe_params.values
-    fe_cov = result.cov_params().loc[fe_names, fe_names].values
-    design_info = result.model.data.orig_exog.design_info
+    return (result.fe_params.to_numpy(),
+            result.cov_params().loc[fe_names, fe_names].to_numpy())
+
+
+def _marginal_design(lmm_result, factors) -> tuple[pd.DataFrame, np.ndarray]:
+    """Fixed-effect design rows of every level combination of ``factors``.
+
+    Levels are the values present in the fitted frame. Every other predictor
+    is held at its sample mean, which only a numeric predictor has, so any
+    categorical predictor of the formula must be among ``factors``.
+
+    Returns
+    -------
+    grid : pd.DataFrame
+        One row per combination, a column per factor.
+    X : np.ndarray
+        ``(n_combinations, n_fixed_effects)`` design matrix of ``grid``.
+    """
+    result = lmm_result.result
     frame = result.model.data.frame
-
-    predictors = [fi.name() for fi in design_info.factor_infos]
-    means = {p: float(frame[p].mean()) for p in predictors}
-    grids = {f: sorted(frame[f].unique()) for f in factors}
-
-    rows = []
-    for combo in product(*(grids[f] for f in factors)):
-        row_vals = dict(means)
-        row_vals.update(dict(zip(factors, combo)))
-        X = np.asarray(dmatrix(design_info, pd.DataFrame([row_vals])))
-        pred = float((X @ fe_params)[0])
-        se = float(np.sqrt(max((X @ fe_cov @ X.T)[0, 0], 0.0)))
-        row = dict(zip(factors, combo))
-        row['predicted'] = pred
-        row['ci_lower'] = pred - 1.96 * se
-        row['ci_upper'] = pred + 1.96 * se
-        rows.append(row)
-
-    return pd.DataFrame(rows)
+    formula = result.model.formula
+    response = formula.split('~')[0].strip()
+    held = [column for column in formula_columns(formula, frame.columns)
+            if column != response and column not in factors]
+    grid = pd.MultiIndex.from_product(
+        [sorted(frame[f].unique()) for f in factors], names=factors
+    ).to_frame(index=False)
+    design_rows = grid.assign(**{column: frame[column].mean() for column in held})
+    design_info = result.model.data.orig_exog.design_info
+    return grid, np.asarray(patsy.dmatrix(design_info, design_rows))
 
 
 def feature_unique_contribution(response_matrix, labels, subjects,
