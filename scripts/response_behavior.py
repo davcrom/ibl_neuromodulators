@@ -69,11 +69,12 @@ def _model_criteria(min_reaction_time: float,
     control and the model's activity predictors.
     """
     return {
-        'exclude_nogo': True,
-        'complete': ['contrast', 'signed_contrast', 'stim_side', 'iti',
-                     'previous_outcome', *activity],
-        'bounds': {'reaction_time': ('>', min_reaction_time),
-                   'response_time': ('>', 0)},
+        'choice': ('!=', 0),
+        **{column: ('notna', None)
+           for column in ('contrast', 'signed_contrast', 'stim_side', 'iti',
+                          'previous_outcome', *activity)},
+        'reaction_time': ('>', min_reaction_time),
+        'response_time': ('>', 0),
     }
 
 
@@ -261,8 +262,7 @@ def fit_session(ps, outcome: str, donors: dict,
                              .rename(column))
         for model, table in dropped_terms.items():
             criteria = CAUSAL_TRIAL_CRITERIA[model]
-            ps.filter_trials(**{**criteria,
-                                'complete': [*criteria['complete'], column]})
+            ps.filter_trials(**{**criteria, column: ('notna', None)})
             if len(ps.trials) < MIN_TRIALS_PERSESSION:
                 continue
             fits.append(ps.fit_region_responses(

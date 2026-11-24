@@ -29,8 +29,7 @@ def test_response_fit_returns_the_three_labels_per_recording():
     ps.trials['quiescencePeriod'] = rng.uniform(0.4, 0.7, n_trials)
     ps = _measured_session(ps)
     criteria = {**cosyne.RESPONSE_TRIAL_CRITERIA,
-                'complete': [*cosyne.RESPONSE_TRIAL_CRITERIA['complete'],
-                             'mean_speed']}
+                'mean_speed': ('notna', None)}
 
     fits = ps.fit_responses(cosyne.RESPONSE_DROPPED_TERMS, {},
                             events=[STIM_ONSET_EVENT], **criteria)

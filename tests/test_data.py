@@ -3564,17 +3564,21 @@ class TestFilterTrials:
         from iblnm.config import MIN_RESPONSE_TIME
         session = self._session(mock_session_series, self._trials())
 
-        session.filter_trials(exclude_nogo=True)
+        session.filter_trials(choice=('!=', 0))
         assert list(session.trials['trial']) == [0, 1, 3, 4, 5]
 
-        session.filter_trials(min_response_time=MIN_RESPONSE_TIME)
+        session.filter_trials(response_time=('>', MIN_RESPONSE_TIME))
         assert list(session.trials['trial']) == [0, 1, 2, 4, 5]
 
-        session.filter_trials(probability_left=0.5)
+        session.filter_trials(probabilityLeft=('==', 0.5))
         assert list(session.trials['trial']) == [0, 1, 2, 3, 4]
 
-        session.filter_trials(complete=['mean_speed'])
+        session.filter_trials(mean_speed=('notna', None))
         assert list(session.trials['trial']) == [0, 1, 2, 3, 4]
+
+        session.filter_trials(choice=('!=', 0),
+                              response_time=('>', MIN_RESPONSE_TIME))
+        assert list(session.trials['trial']) == [0, 1, 4, 5]
 
     def test_filter_trials_without_arguments_clears_a_narrower_mask(
             self, mock_session_series):
@@ -3584,40 +3588,12 @@ class TestFilterTrials:
         applies the analysis defaults instead.
         """
         session = self._session(mock_session_series, self._trials())
-        session.filter_trials(exclude_nogo=True, probability_left=0.5)
+        session.filter_trials(choice=('!=', 0), probabilityLeft=('==', 0.5))
         assert len(session.trials) == 4
 
         session.filter_trials()
 
         assert list(session.trials['trial']) == [0, 1, 2, 3, 4, 5]
-
-    def test_filter_trials_bounds_drops_values_outside_the_named_range(
-            self, mock_session_series):
-        """`bounds` is the value criterion, `complete` only the blank one.
-
-        A column can be present and still unusable: `code_predictors` takes
-        `log10(reaction_time)`, so a zero or negative reaction time codes to
-        NaN downstream even though the trials table carries a value for it.
-        The comparison is the `(comparison, cutoff)` pair `filter_sessions`
-        already takes for the photometry QC, and a NaN fails every comparison,
-        so a bound implies the completeness the column would otherwise need.
-        """
-        trials = pd.DataFrame({
-            'trial': [0, 1, 2, 3, 4],
-            'reaction_time': [0.2, 0.0, -0.4, np.nan, 0.15],
-            'mean_speed': [1.0, 2.0, 3.0, 4.0, 9.0],
-        })
-        session = self._session(mock_session_series, trials)
-
-        session.filter_trials(bounds={'reaction_time': ('>', 0)})
-        assert list(session.trials['trial']) == [0, 4]
-
-        session.filter_trials(bounds={'reaction_time': ('>=', 0)})
-        assert list(session.trials['trial']) == [0, 1, 4]
-
-        session.filter_trials(bounds={'reaction_time': ('>', 0),
-                                      'mean_speed': ('<', 5)})
-        assert list(session.trials['trial']) == [0]
 
     def test_filter_trials_records_the_last_call_alone(
             self, mock_session_series):
@@ -3628,14 +3604,16 @@ class TestFilterTrials:
         `fit_region_responses` reads it to decide whether the response column
         it is about to model was required to be present.
         """
+        from iblnm.config import MIN_RESPONSE_TIME
         session = self._session(mock_session_series, self._trials())
 
-        session.filter_trials(exclude_nogo=True, complete=['mean_speed'])
+        session.filter_trials(choice=('!=', 0),
+                              response_time=('>', MIN_RESPONSE_TIME))
         assert session._trial_filters == {
-            'exclude_nogo': True, 'complete': ['mean_speed']}
+            'choice': ('!=', 0), 'response_time': ('>', MIN_RESPONSE_TIME)}
 
-        session.filter_trials(probability_left=0.5)
-        assert session._trial_filters == {'probability_left': 0.5}
+        session.filter_trials(probabilityLeft=('==', 0.5))
+        assert session._trial_filters == {'probabilityLeft': ('==', 0.5)}
 
         session.filter_trials()
         assert session._trial_filters == {}
@@ -3669,36 +3647,59 @@ class TestFilterTrials:
 
         session.trials['movement_time'] = 1.0
 
-        session.filter_trials(exclude_nogo=True)
+        session.filter_trials(choice=('!=', 0))
         assert 'movement_time' in session.trials
 
 
 class TestTrialMask:
     """Tests for the pure `trial_mask`, the mask `filter_trials` stores."""
 
-    def test_trial_mask_keeps_the_trials_clearing_each_criterion(self):
-        """Each criterion, alone, fails exactly the trial built to fail it."""
-        from iblnm.config import MIN_RESPONSE_TIME
+    def test_trial_mask_not_equal_fails_nan(self):
+        """`!=` drops the NaN row, which pandas alone would keep."""
+        from iblnm.data import trial_mask
+        trials = pd.DataFrame({'choice': [-1.0, 0.0, 1.0, np.nan]},
+                              index=[10, 11, 12, 13])
+
+        mask = trial_mask(trials, choice=('!=', 0))
+
+        assert list(mask.index) == list(trials.index)
+        assert list(trials.index[mask]) == [10, 12]
+
+    def test_trial_mask_notna_drops_exactly_the_nan_rows(self):
+        from iblnm.data import trial_mask
+        trials = pd.DataFrame({'x': [0.0, np.nan, -3.0, np.nan, 2.0]})
+
+        mask = trial_mask(trials, x=('notna', None))
+
+        assert list(mask) == [True, False, True, False, True]
+
+    @pytest.mark.parametrize('comparison, value', [
+        ('>=', 0.5), ('>', 0.0), ('<=', 0.5), ('<', 1.0), ('==', 0.5),
+        ('!=', 0.0)])
+    def test_trial_mask_every_comparison_fails_nan(self, comparison, value):
+        """Each test keeps the 0.5 row and drops the NaN row."""
+        from iblnm.data import trial_mask
+        trials = pd.DataFrame({'x': [0.5, np.nan]})
+
+        mask = trial_mask(trials, x=(comparison, value))
+
+        assert list(mask) == [True, False]
+
+    def test_trial_mask_ands_the_criteria_of_several_columns(self):
         from iblnm.data import trial_mask
         trials = pd.DataFrame({
-            'choice': [1, 0, 1, 1, -1, 1],
-            'response_time': [0.8, 0.9, 0.02, 1.1, 0.7, 0.6],
-            'reaction_time': [0.2, 0.25, 0.1, -0.4, 0.15, 0.3],
-            'probabilityLeft': [0.5, 0.5, 0.5, 0.5, 0.5, 0.8],
-            'contrast': [25.0, 25.0, 25.0, 25.0, np.nan, 25.0],
-        }, index=[10, 11, 12, 13, 14, 15])
+            'choice': [1.0, 0.0, 1.0, -1.0],
+            'probabilityLeft': [0.5, 0.5, 0.8, 0.5],
+        })
 
-        cases = [
-            ({'exclude_nogo': True}, 11),
-            ({'min_response_time': MIN_RESPONSE_TIME}, 12),
-            ({'bounds': {'reaction_time': ('>', 0)}}, 13),
-            ({'complete': ['contrast']}, 14),
-            ({'probability_left': 0.5}, 15),
-        ]
-        for criteria, failing in cases:
-            mask = trial_mask(trials, **criteria)
-            assert list(mask.index) == list(trials.index)
-            assert list(trials.index[~mask]) == [failing], criteria
+        mask = trial_mask(trials, choice=('!=', 0),
+                          probabilityLeft=('==', 0.5))
+
+        assert list(mask) == [True, False, False, True]
+
+    def test_trial_mask_bare_call_keeps_every_trial(self):
+        from iblnm.data import trial_mask
+        trials = pd.DataFrame({'x': [np.nan, 1.0]})
 
         assert trial_mask(trials).all()
 
@@ -7767,8 +7768,8 @@ def _session_for_cell_fit(region='VTA-r', event='stimOnTrigger_times',
 
     ps = _measured_session(_make_session_for_persession(**kwargs))
     ps.add_trial_columns(ps.cell_magnitudes(region, event))
-    ps.filter_trials(exclude_nogo=True, min_response_time=MIN_RESPONSE_TIME,
-                     complete=[response_column(region, event)])
+    ps.filter_trials(choice=('!=', 0), response_time=('>', MIN_RESPONSE_TIME),
+                     **{response_column(region, event): ('notna', None)})
     return ps
 
 
@@ -8120,7 +8121,7 @@ class TestFitRegionResponses:
             {'accuracy': (ps.trials['feedbackType'] == 1).astype(float).values,
              'baseline': rng.normal(size=n_trials)},
             index=ps.trials['trial'].values))
-        ps.filter_trials(complete=['accuracy'])
+        ps.filter_trials(accuracy=('notna', None))
         donors = {
             (eid, 'VTA-r'): DonorFrame(
                 eid, subject, ('VTA-DA',),
@@ -8150,7 +8151,7 @@ class TestFitResponses:
     @property
     def criteria(self):
         from iblnm.config import MIN_RESPONSE_TIME
-        return {'exclude_nogo': True, 'min_response_time': MIN_RESPONSE_TIME}
+        return {'choice': ('!=', 0), 'response_time': ('>', MIN_RESPONSE_TIME)}
 
     def test_every_fiber_event_combination_is_fitted_and_tagged(self):
         """Two fibers x two response events, each cell's rows carrying the
@@ -8880,7 +8881,7 @@ class TestExtractResponseMagnitudes:
         ps = _session_with_planted_trials()
         ps.extract_response_magnitudes(**_measurement())
 
-        ps.filter_trials(exclude_nogo=True)
+        ps.filter_trials(choice=('!=', 0))
 
         assert sorted(ps.response_magnitudes['trial'].unique()) == [0, 1, 3]
         assert sorted(ps.masking_diagnostics()['trial'].unique()) == [0, 1, 2, 3]

@@ -401,9 +401,7 @@ class TestLinkFunctions:
 
         # The focal session's trials must carry the wheel-speed control too;
         # the shared criteria, which the donors read, do not require it.
-        criteria = {**MODEL_TRIAL_CRITERIA,
-                    'complete': [*MODEL_TRIAL_CRITERIA['complete'],
-                                 'mean_speed']}
+        criteria = {**MODEL_TRIAL_CRITERIA, 'mean_speed': ('notna', None)}
         assert ps.fitted == (dropped_terms, donors, criteria)
         assert fits is ps.fits
         # The fitting loop leaves the mask on one fiber x event; the same
@@ -425,13 +423,12 @@ class TestLinkFunctions:
         ps = _LinkSession()
         dropped_terms = {'contrast': (formula, ['contrast'])}
         custom = {**MODEL_TRIAL_CRITERIA,
-                  'complete': [*MODEL_TRIAL_CRITERIA['complete'],
-                               'quiescencePeriod']}
+                  'quiescencePeriod': ('notna', None)}
 
         fit_session(ps, RESPONSES['stimulus'], dropped_terms, {},
                     criteria=custom)
 
-        expected = {**custom, 'complete': [*custom['complete'], *control]}
+        expected = {**custom, **{column: ('notna', None) for column in control}}
         assert ps.fitted[2] == expected
         assert ps.filtered == expected
 
@@ -556,12 +553,10 @@ class TestPrepareDonor:
                     & trials[['contrast', 'stim_side', 'feedbackType',
                               'iti']].notna().all(axis=1)).sum()
 
-        criteria = dict(MODEL_TRIAL_CRITERIA)
         ps.add_trial_columns(ps.cell_magnitudes('DR-l', STIM_ONSET_EVENT))
         ps.filter_trials(
-            **{**criteria,
-               'complete': [*criteria['complete'],
-                            response_column('DR-l', STIM_ONSET_EVENT)]})
+            **{**MODEL_TRIAL_CRITERIA,
+               response_column('DR-l', STIM_ONSET_EVENT): ('notna', None)})
         donor = prepare_donor(_donorless_session(unusable_trials=True,
                                                  n_trials=len(trials)))
 
@@ -588,13 +583,11 @@ class TestPrepareDonor:
         assert 1 in set(donor.frame['trial'])
 
     def test_donor_frame_applies_the_criteria_it_is_passed(self):
-        """A bound the caller adds drops the trials outside it."""
+        """A criterion the caller adds drops the trials failing it."""
         from scripts.response_encoding import MODEL_TRIAL_CRITERIA, prepare_donor
         from tests.test_data import _donorless_session
 
-        custom = {**MODEL_TRIAL_CRITERIA,
-                  'bounds': {**MODEL_TRIAL_CRITERIA['bounds'],
-                             'trial': ('<', 50)}}
+        custom = {**MODEL_TRIAL_CRITERIA, 'trial': ('<', 50)}
 
         default = prepare_donor(_donorless_session()).frame['trial']
         bounded = prepare_donor(_donorless_session(), criteria=custom).frame

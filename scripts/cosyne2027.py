@@ -57,10 +57,11 @@ RESPONSE_DROPPED_TERMS = {
 validate_dropped_terms(RESPONSE_DROPPED_TERMS)
 
 # The formula's extra trial columns must be present for a trial to be fitted.
+# `response_time` is not among them: its floor already fails a blank.
 RESPONSE_TRIAL_CRITERIA = {
     **MODEL_TRIAL_CRITERIA,
-    'complete': [*MODEL_TRIAL_CRITERIA['complete'], 'quiescencePeriod',
-                 'probabilityLeft', 'response_time'],
+    **{column: ('notna', None)
+       for column in ('quiescencePeriod', 'probabilityLeft')},
 }
 
 # Each behavioral outcome on baseline activity and the response model's task

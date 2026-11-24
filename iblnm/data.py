@@ -442,9 +442,13 @@ PARALLEL_COLS = ['brain_region', 'hemisphere', 'target_NM']
 
 # Comparison each `(comparison, cutoff)` threshold pair names, kept as strings
 # in config.py so the thresholds stay plain serializable mappings. Shared by
-# `filter_sessions`'s photometry QC cutoffs and `trial_mask`'s bounds.
+# `filter_sessions`'s QC cutoffs and `trial_mask`'s criteria. Every one fails
+# NaN: pandas gives `NaN != x` as True, so `!=` requires the value present,
+# and `notna` ignores its cutoff (`None`).
 _COMPARISONS = {'>=': operator.ge, '>': operator.gt,
-                '<=': operator.le, '<': operator.lt}
+                '<=': operator.le, '<': operator.lt, '==': operator.eq,
+                '!=': lambda values, cutoff: values.notna() & (values != cutoff),
+                'notna': lambda values, cutoff: values.notna()}
 
 _UNRECORDED_ERROR_TYPES = frozenset({'BlockingIOError'})
 
@@ -452,8 +456,8 @@ _UNRECORDED_ERROR_TYPES = frozenset({'BlockingIOError'})
 def _clears_thresholds(table: pd.DataFrame, thresholds: dict) -> pd.Series:
     """Rows of `table` clearing every `column -> (comparison, cutoff)` entry.
 
-    A NaN compares False under every comparison, so a row with no value for
-    a thresholded column fails.
+    A NaN fails every comparison, so a row with no value for a thresholded
+    column fails. An empty `thresholds` keeps every row.
     """
     passing = pd.Series(True, index=table.index)
     for column, (comparison, cutoff) in thresholds.items():
@@ -484,58 +488,25 @@ def _duplicate_mask(recordings: pd.DataFrame,
     return ~recordings['eid'].isin(losers), log
 
 
-def trial_mask(trials: pd.DataFrame, exclude_nogo: bool = False,
-               min_response_time: float | bool = False,
-               probability_left: float | bool = False,
-               complete: list[str] | bool = False,
-               bounds: dict[str, tuple[str, float]] | bool = False,
-               ) -> pd.Series:
+def trial_mask(trials: pd.DataFrame,
+               **criteria: tuple[str, object]) -> pd.Series:
     """Boolean mask of the `trials` rows clearing every criterion named.
 
-    Every criterion is off by default, so a bare call keeps every trial. This
-    is the mask `PhotometrySession.filter_trials` stores; a frame pooled over
-    sessions, which no one session holds, is masked by calling it directly.
-
-    Parameters
-    ----------
-    trials : pandas.DataFrame
-        Trials table carrying the columns the criteria in force read.
-    exclude_nogo : bool
-        Drop the trials the mouse made no choice on (`choice == 0`).
-    min_response_time : float or False
-        Drop the false starts, `response_time <= min_response_time`, and
-        the trials with no `response_time` at all. Pass
-        `config.MIN_RESPONSE_TIME`.
-    probability_left : float or False
-        Keep only the trials in this block, e.g. `0.5` for the unbiased one.
-    complete : list of str or False
-        Drop the trials that are NaN in any of these columns.
-    bounds : dict of str to (str, float) or False
-        Drop the trials whose value in each named column fails that
-        column's `(comparison, cutoff)` test — the pair `filter_sessions`
-        takes for the photometry QC cutoffs, one of '>=', '>', '<=', '<'.
-        A NaN fails every comparison, so a bounded column needs no entry in
-        `complete`. This is the criterion for a value that is present but
-        unusable, as `code_predictors` takes `log10(response_time)` and a
-        response time at or below zero codes to NaN downstream.
+    Each criterion is a trials-table column mapped to one `(comparison,
+    value)` test, a comparison of `_COMPARISONS`: e.g. `choice=('!=', 0)`
+    drops the no-go trials, `response_time=('>', MIN_RESPONSE_TIME)` the
+    false starts, `contrast=('notna', None)` the blanks. A NaN fails every
+    test, so any criterion on a column also requires it present. A bare call
+    keeps every trial. This is the mask `PhotometrySession.filter_trials`
+    stores; a frame pooled over sessions, which no one session holds, is
+    masked by calling it directly.
 
     Returns
     -------
     pandas.Series
         Boolean, on `trials.index`; True for a kept trial.
     """
-    keep = pd.Series(True, index=trials.index)
-    if exclude_nogo:
-        keep &= trials['choice'] != 0
-    if min_response_time is not False:
-        keep &= trials['response_time'] > min_response_time
-    if probability_left is not False:
-        keep &= trials['probabilityLeft'] == probability_left
-    if complete is not False:
-        keep &= trials[list(complete)].notna().all(axis=1)
-    if bounds is not False:
-        keep &= _clears_thresholds(trials, bounds)
-    return keep
+    return _clears_thresholds(trials, criteria)
 
 
 _RESPONSES_RESERVED_KEYS = {'times', 'trials'}
@@ -2009,41 +1980,24 @@ class PhotometrySession(PhotometrySessionLoader):
     def trials(self) -> None:
         del self._trials
 
-    def filter_trials(self, exclude_nogo: bool = False,
-                      min_response_time: float | bool = False,
-                      probability_left: float | bool = False,
-                      complete: list[str] | bool = False,
-                      bounds: dict[str, tuple[str, float]] | bool = False,
-                      ) -> None:
+    def filter_trials(self, **criteria: tuple[str, object]) -> None:
         """Compute a boolean trial mask over the trials table. Non-destructive.
 
-        Mirrors `PhotometrySessionGroup.filter_sessions`: one keyword per
-        criterion, each call recomputing the mask from scratch, the selection
-        read back through the `trials` property. It diverges in its defaults —
-        every criterion is off, so `filter_trials()` clears the mask and the
-        unfiltered table is reachable without a second method. The criteria
-        are `trial_mask`'s, which computes the mask. `complete` is how a
-        model's dependent variable enters the selection: the column has to be
-        on the trials table first, which `add_trial_columns` does.
+        Mirrors `PhotometrySessionGroup.filter_sessions`: each call recomputes
+        the mask from scratch, the selection read back through the `trials`
+        property. It diverges in its defaults — `filter_trials()` clears the
+        mask, so the unfiltered table is reachable without a second method.
+        The criteria are `trial_mask`'s, `column=(comparison, value)`, which
+        computes the mask. A criterion on a model's dependent variable is how
+        that column enters the selection: the column has to be on the trials
+        table first, which `add_trial_columns` does.
 
-        Returns
-        -------
-        None
+        `_trial_filters` records the criteria of this call, column → test,
+        and is what `fit_region_responses` checks its dependent column
+        against.
         """
-        criteria = {
-            'exclude_nogo': exclude_nogo,
-            'min_response_time': min_response_time,
-            'probability_left': probability_left,
-            'complete': complete,
-            'bounds': bounds,
-        }
         self._trial_mask = trial_mask(self._trials, **criteria)
-        # Only the criteria in force, so the record reads as what was applied
-        # rather than as the signature. It is what `fit_region_responses`
-        # checks its dependent column against.
-        self._trial_filters = {name: value for name, value in criteria.items()
-                               if value is not False}
-        return None
+        self._trial_filters = criteria
 
     def load_trials(self) -> pd.DataFrame:
         """Return the trials table, fetching it from Alyx if it is not stored.
@@ -4141,11 +4095,13 @@ class PhotometrySession(PhotometrySessionLoader):
             another fiber's label — or the mask selects fewer than
             ``min_trials`` rows.
         """
-        if dependent not in (self._trial_filters.get('complete') or []):
+        # Every comparison fails NaN, so any criterion on the column requires
+        # it present.
+        if dependent not in self._trial_filters:
             raise ValueError(
                 f"the trial mask does not require {dependent!r} present; "
-                f"`filter_trials(complete=...)` recorded "
-                f"{self._trial_filters.get('complete')} (eid {self.eid})")
+                f"`filter_trials` recorded criteria on "
+                f"{list(self._trial_filters)} (eid {self.eid})")
         trials = self.trials
         if len(trials) < min_trials:
             raise ValueError(
@@ -4237,8 +4193,8 @@ class PhotometrySession(PhotometrySessionLoader):
             Seed for the swap rng, created once per session and shared by
             every combination.
         **criteria
-            Passed to :meth:`filter_trials`. A ``complete`` list is extended
-            with the combination's response column rather than replaced.
+            Passed to :meth:`filter_trials`, with the combination's response
+            column added as ``('notna', None)``.
 
         Returns
         -------
@@ -4254,14 +4210,12 @@ class PhotometrySession(PhotometrySessionLoader):
             {response_column(region, event): self.cell_magnitudes(region,
                                                                   event)
              for region, event in cells}))
-        required_columns = criteria.pop('complete', None) or []
         rng = np.random.default_rng(random_state)
 
         fits = []
         for region, event in cells:
-            self.filter_trials(
-                complete=[*required_columns, response_column(region, event)],
-                **criteria)
+            self.filter_trials(**{**criteria, response_column(region, event):
+                                  ('notna', None)})
             # Counted rather than caught: `fit_region_responses` raises on a
             # thin cell for a direct caller's benefit, and a loop that skips
             # needs no exception to do it.

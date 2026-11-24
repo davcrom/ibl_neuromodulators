@@ -390,13 +390,14 @@ def plot_response_figures(magnitudes: pd.DataFrame, figures_dir: Path,
 # `stim_side` or `feedbackType` would come out as the opposite level rather
 # than as a blank — the completeness entry is the only place that can catch
 # those. `iti` is blank on a session's first trial, which has no previous
-# feedback. The response-time bound is what a completeness entry cannot say in
-# turn: a response time at or below zero is present but has no log.
+# feedback. Every test fails NaN, so `choice` and `response_time` need no
+# `notna` entry; the response-time floor, above zero, also drops every response
+# time that is present but has no log.
 MODEL_TRIAL_CRITERIA = {
-    'exclude_nogo': True,
-    'min_response_time': MIN_RESPONSE_TIME,
-    'complete': ['contrast', 'stim_side', 'feedbackType', 'choice', 'iti'],
-    'bounds': {'response_time': ('>', 0)},
+    'choice': ('!=', 0),
+    'response_time': ('>', MIN_RESPONSE_TIME),
+    **{column: ('notna', None)
+       for column in ('contrast', 'stim_side', 'feedbackType', 'iti')},
 }
 
 
@@ -547,8 +548,7 @@ def fit_session(ps, entry: dict, dropped_terms: dict, donors: dict,
     # Required here rather than in the shared criteria, which the donors read:
     # a donor frame never carries the control.
     if holds_speed:
-        criteria = {**criteria,
-                    'complete': [*criteria['complete'], 'mean_speed']}
+        criteria = {**criteria, 'mean_speed': ('notna', None)}
     fits = ps.fit_responses(dropped_terms, donors, **criteria)
     ps.filter_trials(**criteria)
     magnitudes = _join_trials(ps.response_magnitudes, ps.trials)
