@@ -3675,6 +3675,27 @@ class TestTrialMask:
         assert trial_mask(trials).all()
 
 
+class TestSessionFitPsychometric:
+    def test_fits_the_filtered_trials(self, mock_session_series):
+        from iblnm.data import PhotometrySession
+        from iblnm.task import fit_psychometric
+        rng = np.random.default_rng(0)
+        contrast = rng.choice([-100.0, -25.0, 0.0, 25.0, 100.0], size=300)
+        choice = np.where(rng.random(300) < 0.5 + contrast / 250, -1, 1)
+        choice[::10] = 0
+        trials = pd.DataFrame({'trial': np.arange(300),
+                               'signed_contrast': contrast, 'choice': choice})
+        session = PhotometrySession(mock_session_series, one=MagicMock(),
+                                    load_data=False)
+        session.trials = trials
+        session.filter_trials(choice=('!=', 0))
+
+        fit = session.fit_psychometric((1, 10))
+
+        assert fit == fit_psychometric(trials[trials['choice'] != 0], (1, 10))
+        assert fit['n_trials'] == 270
+
+
 class TestExtractPerformance:
     """Tests for PhotometrySession.extract_performance()."""
 

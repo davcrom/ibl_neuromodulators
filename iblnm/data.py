@@ -3051,6 +3051,14 @@ class PhotometrySession(PhotometrySessionLoader):
         self.save_h5(groups=['trials'])
         return self.performance
 
+    def fit_psychometric(self, lapse_prior: tuple[float, float]) -> dict:
+        """The probit psychometric fit of `self.trials` (:func:`task.fit_psychometric`).
+
+        Fits the trials the mask keeps, so the caller runs
+        `filter_trials(choice=('!=', 0))` first: a no-go trial raises.
+        """
+        return task.fit_psychometric(self.trials, lapse_prior)
+
     def load_hmm(self, k: int) -> dict:
         """Return one K's DDM-HMM fit, from the session or from `hmm/ddm-k{k}`.
 

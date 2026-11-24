@@ -23,6 +23,7 @@ from iblnm.config import (
     TICKFONTSIZE, LABELFONTSIZE,
 )
 from iblnm.analysis import raised_cosine_basis
+from iblnm.task import PSYCHOMETRIC_PARAMS, psychometric_curve
 from iblnm.util import get_contrast_coding
 
 
@@ -4122,20 +4123,18 @@ def draw_state_dwell(ax, dwell: pd.DataFrame, n_bins: int = 20) -> None:
 def draw_state_psychometric(ax, psych: pd.DataFrame) -> None:
     """Per-state empirical P(choose right) with the fitted psychometric overlay.
 
-    The overlay (``psychofit.erf_psycho_2gammas``, over ±100 % contrast) is
-    drawn only where a state's parameters are finite: low-trial states return
-    NaN fits.
+    The overlay (:func:`iblnm.task.psychometric_curve`, over ±100 % contrast)
+    is drawn only where a state's parameters are finite: states that could
+    not be fitted carry NaN.
 
     Parameters
     ----------
     ax : matplotlib.axes.Axes
         Axes to draw on.
     psych : pandas.DataFrame
-        Columns ``['state', 'signed_contrast', 'p_right', 'bias', 'threshold',
-        'lapse_left', 'lapse_right']``, fit params constant within a state.
+        Columns ``['state', 'signed_contrast', 'p_right', 'alpha', 'beta',
+        'gamma_left', 'gamma_right']``, fit params constant within a state.
     """
-    import psychofit as psy
-
     grid = np.linspace(-100, 100, 200)
     states = sorted(psych['state'].unique())
     state_colors = dict(zip(states, plt.cm.tab10(np.arange(len(states)))))
@@ -4143,10 +4142,9 @@ def draw_state_psychometric(ax, psych: pd.DataFrame) -> None:
         color = state_colors[state]
         ax.scatter(points['signed_contrast'], points['p_right'],
                    color=color, alpha=POINT_ALPHA, label=f'state {state}')
-        params = points[['bias', 'threshold',
-                         'lapse_right', 'lapse_left']].iloc[0].to_numpy()
+        params = points[PSYCHOMETRIC_PARAMS].iloc[0]
         if np.all(np.isfinite(params)):
-            ax.plot(grid, psy.erf_psycho_2gammas(params, grid),
+            ax.plot(grid, psychometric_curve(params, grid),
                     color=color, linewidth=1.5)
     ax.axhline(0.5, color='gray', linestyle='--', alpha=0.5)
     ax.set_xlabel('signed contrast (%)', fontsize=8)

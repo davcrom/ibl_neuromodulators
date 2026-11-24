@@ -3065,10 +3065,10 @@ class TestStatePsychometricChronometric:
             'state': [1, 1, 1, 2, 2, 2],
             'signed_contrast': [-100.0, 0.0, 100.0, -100.0, 0.0, 100.0],
             'p_right': [0.1, 0.5, 0.9, 0.3, 0.5, 0.7],
-            'bias': [0.0, 0.0, 0.0, 5.0, 5.0, 5.0],
-            'threshold': [20.0, 20.0, 20.0, 25.0, 25.0, 25.0],
-            'lapse_left': [0.05, 0.05, 0.05, 0.05, 0.05, 0.05],
-            'lapse_right': [0.05, 0.05, 0.05, 0.05, 0.05, 0.05],
+            'alpha': [0.0, 0.0, 0.0, 0.3, 0.3, 0.3],
+            'beta': [0.05, 0.05, 0.05, 0.04, 0.04, 0.04],
+            'gamma_left': [0.05, 0.05, 0.05, 0.1, 0.1, 0.1],
+            'gamma_right': [0.05, 0.05, 0.05, 0.02, 0.02, 0.02],
         })
 
     def _chronometric(self):
@@ -3120,10 +3120,23 @@ class TestStatePsychometricChronometric:
         # plot, but no psychometric overlay line is drawn for it.
         psych = self._psychometric()
         psych.loc[psych['state'] == 2,
-                  ['bias', 'threshold', 'lapse_left', 'lapse_right']] = np.nan
+                  ['alpha', 'beta', 'gamma_left', 'gamma_right']] = np.nan
         draw_state_psychometric(ax, psych)
         assert len(ax.collections) == 2  # psychometric: 2 states
         assert len(ax.lines) == 2  # state-1 overlay + axhline
+        plt.close(fig)
+
+    def test_psychometric_overlay_is_the_probit_curve(self):
+        from iblnm.task import psychometric_curve
+        from iblnm.vis import draw_state_psychometric
+        fig, ax = plt.subplots()
+        psych = self._psychometric()
+        draw_state_psychometric(ax, psych)
+        params = psych[psych['state'] == 2].iloc[0]
+        overlay = ax.lines[1].get_xydata()
+        assert overlay[0, 0] == -100 and overlay[-1, 0] == 100
+        np.testing.assert_allclose(
+            overlay[:, 1], psychometric_curve(params, overlay[:, 0]))
         plt.close(fig)
 
 

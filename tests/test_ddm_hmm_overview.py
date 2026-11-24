@@ -197,8 +197,9 @@ def _make_state_trials(state, p_choose_right, rt_base, rt_slope, seed):
 def test_build_state_param_table_recovers_per_state_param_signs():
     """Each state gets one row whose fitted psychometric bias matches the plant.
 
-    State 1 chooses right most of the time (rightward bias, negative ``bias``);
-    state 2 is the mirror image (leftward bias, positive ``bias``).
+    State 1 chooses right most of the time (rightward bias, positive
+    ``alpha``); state 2 is the mirror image (leftward bias, negative
+    ``alpha``). Its no-go trials are dropped before the fit, which rejects them.
     """
     frame = pd.concat([
         _make_state_trials(1, p_choose_right=0.85, rt_base=1.0, rt_slope=-0.004,
@@ -206,12 +207,30 @@ def test_build_state_param_table_recovers_per_state_param_signs():
         _make_state_trials(2, p_choose_right=0.15, rt_base=0.3, rt_slope=0.004,
                            seed=2),
     ], ignore_index=True)
+    frame.loc[::7, 'choice'] = 0
 
     table = ddm.build_state_param_table(frame)
 
     assert list(table['state']) == [1, 2]
     by_state = table.set_index('state')
-    assert by_state.loc[1, 'bias'] < 0 < by_state.loc[2, 'bias']
+    assert by_state.loc[1, 'alpha'] > 0 > by_state.loc[2, 'alpha']
+    assert by_state[['beta', 'gamma_left', 'gamma_right']].notna().all().all()
+
+
+def test_build_state_param_table_leaves_unfittable_state_nan():
+    """A state with no go trial cannot be fitted: its parameters are NaN."""
+    frame = pd.concat([
+        _make_state_trials(1, p_choose_right=0.85, rt_base=1.0, rt_slope=-0.004,
+                           seed=1),
+        _make_state_trials(2, p_choose_right=0.15, rt_base=0.3, rt_slope=0.004,
+                           seed=2).assign(choice=0),
+    ], ignore_index=True)
+
+    by_state = ddm.build_state_param_table(frame).set_index('state')
+
+    params = ['alpha', 'beta', 'gamma_left', 'gamma_right']
+    assert by_state.loc[1, params].notna().all()
+    assert by_state.loc[2, params].isna().all()
 
 
 def test_state_curves_chronometric_median_rt_by_outcome_and_side():
@@ -236,8 +255,8 @@ def test_state_curves_chronometric_median_rt_by_outcome_and_side():
                   'stim_side': 'right'} for _ in range(3)]
     frame = pd.DataFrame(rows)
     param_table = pd.DataFrame({
-        'state': [1], 'bias': [0.0], 'threshold': [20.0],
-        'lapse_left': [0.05], 'lapse_right': [0.05],
+        'state': [1], 'alpha': [0.0], 'beta': [0.05],
+        'gamma_left': [0.05], 'gamma_right': [0.05],
     })
 
     chrono = ddm._state_curves(frame, param_table)['chronometric']

@@ -7,14 +7,14 @@ Computes behavioral performance metrics including:
 - Psychometric function parameters per block type
 - Block structure validation
 """
+from collections.abc import Mapping
+
 import numpy as np
 import pandas as pd
-import psychofit as psy
+from scipy.stats import beta as beta_dist
+from scipy.stats import norm
 
-from brainbox.behavior.training import (
-    compute_psychometric,
-)
-
+from iblnm import analysis
 from iblnm.config import MIN_BLOCK_LENGTH
 
 
@@ -397,151 +397,89 @@ def fit_chronometric(
 # Psychometric Fitting
 # =============================================================================
 
-def _compute_r_squared(
-    signed_contrast: np.ndarray,
-    choice: np.ndarray,
-    psych_params: np.ndarray,
-    block_mask: np.ndarray = None
-) -> float:
-    """
-    Compute pseudo R-squared for psychometric fit.
-
-    Parameters
-    ----------
-    signed_contrast : np.ndarray
-        Signed contrast values (in percent).
-    choice : np.ndarray
-        Choice values (-1 = left, 1 = right).
-    psych_params : np.ndarray
-        Psychometric parameters [bias, threshold, lapse_low, lapse_high].
-    block_mask : np.ndarray, optional
-        Boolean mask for trials to include.
-
-    Returns
-    -------
-    float
-        Pseudo R-squared value (0 to 1).
-    """
-    if block_mask is not None:
-        signed_contrast = signed_contrast[block_mask]
-        choice = choice[block_mask]
-
-    if len(signed_contrast) == 0:
-        return np.nan
-
-    # Get unique contrasts and observed proportions
-    contrasts = np.unique(signed_contrast)
-    observed = []
-    predicted = []
-
-    for c in contrasts:
-        mask = signed_contrast == c
-        # Proportion choosing right (choice == -1 in IBL convention)
-        obs_prop = (choice[mask] == -1).mean()
-        observed.append(obs_prop)
-
-        # Predicted proportion from psychometric function
-        pred_prop = psy.erf_psycho_2gammas(psych_params, np.array([c]))[0]
-        predicted.append(pred_prop)
-
-    observed = np.array(observed)
-    predicted = np.array(predicted)
-
-    # Compute R-squared
-    ss_res = np.sum((observed - predicted) ** 2)
-    ss_tot = np.sum((observed - observed.mean()) ** 2)
-
-    if ss_tot == 0:
-        return 1.0 if ss_res == 0 else 0.0
-
-    r_squared = 1 - (ss_res / ss_tot)
-    return max(0, r_squared)  # Clamp to 0 if negative
+# The raw parameters of `psychometric_curve`, in optimizer order.
+PSYCHOMETRIC_PARAMS = ['alpha', 'beta', 'gamma_left', 'gamma_right']
+# Optimizer starts (alpha, beta, gamma_left, gamma_right): a fixed grid over
+# bias and slope, so the fit is deterministic yet not tied to one basin.
+_PSYCHOMETRIC_STARTS = [(alpha, beta, 0.05, 0.05)
+                        for alpha in (-0.5, 0.0, 0.5) for beta in (0.01, 0.1)]
+_PSYCHOMETRIC_BOUNDS = [(None, None), (0.0, None), (0.0, 0.5), (0.0, 0.5)]
 
 
-def fit_psychometric(
-    trials: pd.DataFrame,
-    probability_left: float = None,
-    compute_r_squared: bool = True
-) -> dict:
-    """
-    Fit psychometric function for given trials.
+def _binomial_loglik(p_right: np.ndarray, right: np.ndarray) -> float:
+    p_right = np.clip(p_right, 1e-12, 1 - 1e-12)
+    return float(np.sum(np.where(right, np.log(p_right), np.log1p(-p_right))))
 
-    Uses brainbox.behavior.training.compute_psychometric with plotting=True
-    for better parameter estimates.
 
-    Parameters
-    ----------
-    trials : pd.DataFrame
-        Trials data with choice, contrastLeft, contrastRight, probabilityLeft.
-    probability_left : float, optional
-        If provided, filter to trials with this probabilityLeft value.
-        If None, use all trials.
-    compute_r_squared : bool
-        If True, compute goodness of fit.
+def fit_psychometric(trials: pd.DataFrame,
+                     lapse_prior: tuple[float, float]) -> dict[str, float]:
+    """Probit psychometric fit with Beta priors on the two lapse rates.
+
+    Maximizes the binomial log-likelihood of right choices (``choice == -1``)
+    under :func:`psychometric_curve`, at ``signed_contrast`` in percent, plus
+    ``log Beta(γ; *lapse_prior)`` for each of ``γL`` and ``γR``. The priors
+    keep the lapses identifiable on a flat session, which fits with ``β = 0``.
 
     Returns
     -------
     dict
-        Dictionary with keys: bias, threshold, lapse_left, lapse_right,
-        r_squared, n_trials.
+        The four raw parameters, then ``b = Φ(α) − 0.5``, ``mu = −α/β`` and
+        ``threshold = √2/β`` (both NaN at ``β = 0``), the lapses read from the
+        fitted curve (``lapse_left = P(right | −100)``, ``lapse_right =
+        1 − P(right | +100)``), ``log_likelihood_ratio`` of the unpenalized
+        fit against a flat curve at the fraction of right choices, and
+        ``n_trials``.
+
+    Raises
+    ------
+    ValueError
+        If there are no trials, or any trial is a no-go (``choice == 0``).
     """
-    # Convert to format expected by brainbox
-    from iblutil.util import Bunch
+    if trials.empty:
+        raise ValueError('fit_psychometric has no trials to fit')
+    if (trials['choice'] == 0).any():
+        raise ValueError('fit_psychometric takes no no-go trials (choice == 0)')
+    contrast = trials['signed_contrast'].to_numpy(dtype=float)
+    right = (trials['choice'] == -1).to_numpy()
 
-    df = trials.copy()
+    def loglik(x):
+        return _binomial_loglik(
+            psychometric_curve(dict(zip(PSYCHOMETRIC_PARAMS, x)), contrast),
+            right)
 
-    # Filter by probability_left if specified
-    if probability_left is not None and 'probabilityLeft' in df.columns:
-        df = df[df['probabilityLeft'] == probability_left]
+    def neg_log_posterior(x):
+        return -(loglik(x) + beta_dist.logpdf(x[2:], *lapse_prior).sum())
 
-    if len(df) == 0:
-        return {
-            'bias': np.nan,
-            'threshold': np.nan,
-            'lapse_left': np.nan,
-            'lapse_right': np.nan,
-            'r_squared': np.nan,
-            'n_trials': 0,
-        }
-
-    # Create Bunch object for brainbox function
-    trials_bunch = Bunch()
-    trials_bunch['contrastLeft'] = df['contrastLeft'].fillna(0).values
-    trials_bunch['contrastRight'] = df['contrastRight'].fillna(0).values
-    trials_bunch['choice'] = df['choice'].values
-    trials_bunch['feedbackType'] = df['feedbackType'].values
-    trials_bunch['probabilityLeft'] = df['probabilityLeft'].values if 'probabilityLeft' in df.columns else np.full(len(df), 0.5)
-
-    # Compute psychometric using brainbox with plotting=True for better params
-    try:
-        psych_params = compute_psychometric(trials_bunch, plotting=True)
-    except Exception:
-        return {
-            'bias': np.nan,
-            'threshold': np.nan,
-            'lapse_left': np.nan,
-            'lapse_right': np.nan,
-            'r_squared': np.nan,
-            'n_trials': len(df),
-        }
-
-    # Extract parameters
-    bias, threshold, lapse_high, lapse_low = psych_params
-
-    # Compute R-squared if requested
-    r_sq = np.nan
-    if compute_r_squared:
-        signed_contrast = compute_trial_contrasts(df)['signed_contrast'].values
-        r_sq = _compute_r_squared(signed_contrast, df['choice'].values, psych_params)
-
+    x = analysis.fit_penalized_likelihood(
+        neg_log_posterior, _PSYCHOMETRIC_STARTS, _PSYCHOMETRIC_BOUNDS)
+    params = dict(zip(PSYCHOMETRIC_PARAMS, x))
+    alpha, beta = params['alpha'], params['beta']
+    slope = beta if beta > 0 else np.nan
     return {
-        'bias': bias,
-        'threshold': threshold,
-        'lapse_left': lapse_low,  # lapse_low is for left choices
-        'lapse_right': lapse_high,  # lapse_high is for right choices
-        'r_squared': r_sq,
-        'n_trials': len(df),
+        **params,
+        'b': norm.cdf(alpha) - 0.5,
+        'mu': -alpha / slope,
+        'threshold': np.sqrt(2) / slope,
+        'lapse_left': psychometric_curve(params, -100.0),
+        'lapse_right': 1 - psychometric_curve(params, 100.0),
+        'log_likelihood_ratio': analysis.likelihood_ratio(
+            loglik(x), _binomial_loglik(np.full(len(right), right.mean()),
+                                        right)),
+        'n_trials': len(trials),
     }
+
+
+def psychometric_curve(params: Mapping[str, float],
+                       contrast: np.ndarray) -> np.ndarray:
+    """P(choose right) of the probit psychometric model.
+
+    ``γL + (1 − γL − γR) · Φ(α + β·c)``, with ``params`` holding ``alpha``,
+    ``beta``, ``gamma_left`` and ``gamma_right`` and ``contrast`` the signed
+    contrast in percent (negative = left).
+    """
+    gamma_left, gamma_right = params['gamma_left'], params['gamma_right']
+    return gamma_left + (1 - gamma_left - gamma_right) * norm.cdf(
+        params['alpha'] + params['beta'] * np.asarray(contrast))
 
 
 def sort_trials_by_type(trials):

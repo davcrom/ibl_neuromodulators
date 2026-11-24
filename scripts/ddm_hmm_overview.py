@@ -81,7 +81,7 @@ from matplotlib import pyplot as plt
 
 from iblnm.config import (
     BEHAVIOR_QC_BLOCKERS, DDM_HMM_FIGURES_DIR, DDM_HMM_K, DDM_HMM_RESULTS_DIR,
-    NM_COLORS, RESPONSES,
+    NM_COLORS, PSYCHOMETRIC_LAPSE_PRIOR, RESPONSES,
     SESSIONS_FPATH, SESSIONS_H5_DIR, STIM_ONSET_EVENT, TARGETNM_COLORS,
 )
 from iblnm.analysis import (
@@ -89,9 +89,11 @@ from iblnm.analysis import (
     normalized_outcome_difference, principal_component_scores,
     state_dwell_times, switch_indexers, transition_traces,
 )
-from iblnm.data import PhotometrySession, PhotometrySessionGroup
+from iblnm.data import PhotometrySession, PhotometrySessionGroup, trial_mask
 from iblnm.io import _get_default_connection
-from iblnm.task import add_relative_contrast, fit_psychometric
+from iblnm.task import (
+    PSYCHOMETRIC_PARAMS, add_relative_contrast, fit_psychometric,
+)
 from iblnm.vis import (
     plot_state_behavior, plot_state_encoding_population, plot_state_neural,
     plot_state_param_scatter,
@@ -327,35 +329,34 @@ def state_params(subject: str, attrs: dict) -> pd.DataFrame:
 def build_state_param_table(mouse_frame: pd.DataFrame) -> pd.DataFrame:
     """Per-state psychometric fit for one mouse.
 
-    Groups the mouse's trials by assigned state and fits, per state, a
-    psychometric function (via :func:`fit_psychometric`, pooling across
-    ``probabilityLeft`` blocks). Feeds the fitted overlay of the psychometric
-    panel.
+    Groups the mouse's trials by assigned state and fits, per state, the
+    probit psychometric function (via :func:`fit_psychometric`, pooling across
+    ``probabilityLeft`` blocks) to its go trials (``choice != 0``). Feeds the
+    fitted overlay of the psychometric panel.
 
     Parameters
     ----------
     mouse_frame : pandas.DataFrame
         One mouse's concatenated :func:`behavioral_frame` output. Must carry
-        ``state``, ``choice``, and the ``contrastLeft``/``contrastRight``
-        columns ``fit_psychometric`` reads, which the stored ``trials/table``
-        holds verbatim.
+        ``state``, ``choice`` and ``signed_contrast``.
 
     Returns
     -------
     pandas.DataFrame
-        One row per state, columns ``['state', 'bias', 'threshold', 'lapse_left',
-        'lapse_right']``. NaN where a state has too few trials to fit.
+        One row per state, columns ``['state', 'alpha', 'beta', 'gamma_left',
+        'gamma_right']``. NaN where a state's fit raises, as one with no go
+        trial does.
     """
     rows = []
     for state, trials in mouse_frame.groupby('state'):
-        psych = fit_psychometric(trials)
-        rows.append({
-            'state': int(state),
-            'bias': psych['bias'],
-            'threshold': psych['threshold'],
-            'lapse_left': psych['lapse_left'],
-            'lapse_right': psych['lapse_right'],
-        })
+        go = trials[trial_mask(trials, choice=('!=', 0))]
+        try:
+            psych = fit_psychometric(go, PSYCHOMETRIC_LAPSE_PRIOR)
+        except (ValueError, RuntimeError):
+            psych = {}
+        rows.append({'state': int(state),
+                     **{param: psych.get(param, np.nan)
+                        for param in PSYCHOMETRIC_PARAMS}})
     return pd.DataFrame(rows)
 
 
@@ -386,8 +387,7 @@ def _state_curves(
             trials['signed_contrast']).mean()
         psych_rows += [
             {'state': state, 'signed_contrast': sc, 'p_right': pr,
-             'bias': p['bias'], 'threshold': p['threshold'],
-             'lapse_left': p['lapse_left'], 'lapse_right': p['lapse_right']}
+             **p[PSYCHOMETRIC_PARAMS].to_dict()}
             for sc, pr in p_right.items()
         ]
         for outcome, feedback in OUTCOMES.items():

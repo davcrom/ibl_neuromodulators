@@ -2,8 +2,10 @@
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import norm
 
 from iblnm.task import (
+    psychometric_curve,
     get_block_lengths,
     validate_block_structure,
     reconstruct_probability_left,
@@ -389,28 +391,88 @@ class TestNogoFraction:
 # Psychometric Tests
 # =============================================================================
 
+PSYCH_CONTRASTS = np.array([-100, -25, -12.5, -6.25, 0, 6.25, 12.5, 25, 100])
+LAPSE_PRIOR = (1, 10)
+
+
+def simulated_psychometric_trials(params, n_trials=2000, seed=0):
+    """Trials drawn from the probit model; right is ``choice == -1``."""
+    rng = np.random.default_rng(seed)
+    contrast = rng.choice(PSYCH_CONTRASTS, size=n_trials)
+    right = rng.random(n_trials) < psychometric_curve(params, contrast)
+    return pd.DataFrame({'signed_contrast': contrast,
+                         'choice': np.where(right, -1, 1)})
+
+
 class TestFitPsychometric:
-    def test_returns_expected_keys(self, mock_trials_training):
-        """Verify fit returns all expected parameters."""
-        result = fit_psychometric(mock_trials_training)
+    def test_recovers_simulated_parameters(self):
+        truth = {'alpha': 0.3, 'beta': 0.08,
+                 'gamma_left': 0.05, 'gamma_right': 0.1}
+        trials = simulated_psychometric_trials(truth)
 
-        expected_keys = ['bias', 'threshold', 'lapse_left', 'lapse_right',
-                        'r_squared', 'n_trials']
-        for key in expected_keys:
-            assert key in result, f"Missing key: {key}"
+        fit = fit_psychometric(trials, LAPSE_PRIOR)
 
-    def test_filters_by_probability_left(self, mock_trials_biased):
-        """Should filter trials by probabilityLeft."""
-        result_50 = fit_psychometric(mock_trials_biased, probability_left=0.5)
-        result_20 = fit_psychometric(mock_trials_biased, probability_left=0.2)
+        assert fit['alpha'] == pytest.approx(truth['alpha'], abs=0.15)
+        assert fit['beta'] == pytest.approx(truth['beta'], abs=0.03)
+        assert fit['gamma_left'] == pytest.approx(truth['gamma_left'], abs=0.04)
+        assert fit['gamma_right'] == pytest.approx(truth['gamma_right'],
+                                                   abs=0.04)
+        assert fit['n_trials'] == 2000
 
-        # Different blocks should give different fits
-        assert result_50['n_trials'] != result_20['n_trials']
+    def test_flat_session_fits_zero_slope(self):
+        # Exactly 7 of every 10 trials at each contrast choose right.
+        contrast = np.repeat(PSYCH_CONTRASTS, 100)
+        choice = np.tile(np.repeat([-1, 1], [70, 30]), len(PSYCH_CONTRASTS))
+        trials = pd.DataFrame({'signed_contrast': contrast, 'choice': choice})
 
-    def test_r_squared_reasonable(self, mock_trials_training):
-        """R-squared should be between 0 and 1."""
-        result = fit_psychometric(mock_trials_training)
-        assert 0 <= result['r_squared'] <= 1
+        fit = fit_psychometric(trials, LAPSE_PRIOR)
+
+        assert fit['beta'] == pytest.approx(0, abs=1e-6)
+        assert fit['b'] == pytest.approx(0.2, abs=0.01)
+        assert np.isnan(fit['mu'])
+        assert np.isnan(fit['threshold'])
+        assert fit['lapse_left'] == pytest.approx(0.7, abs=0.01)
+        assert fit['lapse_right'] == pytest.approx(0.3, abs=0.01)
+        assert fit['log_likelihood_ratio'] == pytest.approx(0, abs=1e-6)
+
+    def test_rerun_gives_identical_fit(self):
+        trials = simulated_psychometric_trials(
+            {'alpha': -0.2, 'beta': 0.05, 'gamma_left': 0.1,
+             'gamma_right': 0.02}, n_trials=500, seed=1)
+
+        assert (fit_psychometric(trials, LAPSE_PRIOR)
+                == fit_psychometric(trials, LAPSE_PRIOR))
+
+    def test_nogo_trials_raise(self):
+        trials = pd.DataFrame({'signed_contrast': [-25.0, 0.0, 25.0],
+                               'choice': [1, 0, -1]})
+
+        with pytest.raises(ValueError):
+            fit_psychometric(trials, LAPSE_PRIOR)
+
+    def test_no_trials_raise(self):
+        trials = pd.DataFrame({'signed_contrast': [], 'choice': []})
+
+        with pytest.raises(ValueError):
+            fit_psychometric(trials, LAPSE_PRIOR)
+
+
+class TestPsychometricCurve:
+    def test_zero_contrast_is_lapse_scaled_probit_of_alpha(self):
+        params = {'alpha': 0.4, 'beta': 0.05,
+                  'gamma_left': 0.1, 'gamma_right': 0.2}
+
+        p = psychometric_curve(params, np.array([0.0]))
+
+        assert p[0] == pytest.approx(0.1 + 0.7 * norm.cdf(0.4))
+
+    def test_slope_scales_contrast(self):
+        params = {'alpha': 0.0, 'beta': 0.02,
+                  'gamma_left': 0.0, 'gamma_right': 0.0}
+
+        p = psychometric_curve(params, np.array([-50.0, 50.0]))
+
+        np.testing.assert_allclose(p, norm.cdf([-1.0, 1.0]))
 
 
 class TestFitChronometric:
