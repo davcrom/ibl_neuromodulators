@@ -342,55 +342,41 @@ def compute_nogo_fraction(trials: pd.DataFrame) -> float:
     return (trials['choice'] == 0).mean()
 
 
-def fit_chronometric(
-    trials: pd.DataFrame,
-    rt_col: str = 'rt',
-    contrast_col: str = 'contrast',
-) -> dict:
-    """Summarize the chronometric relationship as a single linear RT slope.
+def response_time_features(trials: pd.DataFrame) -> dict[str, float]:
+    """Summarize a session's response times in log seconds.
 
-    Computes median reaction time at each unique level of ``contrast_col`` (used
-    as given — pass ``|contrast|`` to pool sides, or a signed contrast to fit one
-    side), then fits an ordinary-least-squares line of median-RT on that column.
-    The median (not the trial-level mean) is used because RT is heavy-tailed
-    (median ~0.39 s, max <10 s), matching how chronometric curves are drawn.
-
-    Parameters
-    ----------
-    trials : pd.DataFrame
-        Trials frame carrying a reaction-time column and a contrast column.
-    rt_col : str
-        Name of the reaction-time column, in seconds.
-    contrast_col : str
-        Name of the contrast column; its values (not their absolute value)
-        define the levels and the regressor.
+    The log makes each difference a ratio of medians, so sessions of
+    different overall speed compare on one scale. ``trials`` carries
+    ``response_time`` (s, positive), ``choice`` and ``contrast``.
 
     Returns
     -------
     dict
-        Keys ``slope`` (seconds per unit ``|contrast|``), ``intercept``
-        (seconds), ``n_levels`` (number of non-empty ``|contrast|`` levels),
-        and ``n_trials`` (number of trials with a finite RT). ``slope`` and
-        ``intercept`` are NaN when fewer than 2 non-empty levels are present.
+        ``speed``, the median log response time; ``rt_bias``, that of right
+        choices (``choice == -1``) minus that of left choices (``choice ==
+        1``); ``zero_contrast_effect``, that at ``contrast == 0`` minus that at
+        ``contrast > 0``. A difference with an empty side is NaN.
     """
-    finite = trials[np.isfinite(trials[rt_col])]
-    medians = finite[rt_col].groupby(finite[contrast_col]).median()
-
-    if len(medians) < 2:
-        return {
-            'slope': np.nan,
-            'intercept': np.nan,
-            'n_levels': len(medians),
-            'n_trials': len(finite),
-        }
-
-    slope, intercept = np.polyfit(medians.index.values, medians.values, 1)
+    log_rt = np.log(trials['response_time'])
     return {
-        'slope': slope,
-        'intercept': intercept,
-        'n_levels': len(medians),
-        'n_trials': len(finite),
+        'speed': log_rt.median(),
+        'rt_bias': (log_rt[trials['choice'] == -1].median()
+                    - log_rt[trials['choice'] == 1].median()),
+        'zero_contrast_effect': (log_rt[trials['contrast'] == 0].median()
+                                 - log_rt[trials['contrast'] > 0].median()),
     }
+
+
+def chronometric_curve(trials: pd.DataFrame) -> pd.DataFrame:
+    """Median ``response_time`` (s) and trial count per ``signed_contrast``.
+
+    Grouping is by value, so ``-0.0`` and ``0.0`` pool into one 0% row.
+    Returns columns ``signed_contrast``, ``median_response_time``,
+    ``n_trials``, sorted by contrast.
+    """
+    return (trials.groupby('signed_contrast')['response_time']
+            .agg(median_response_time='median', n_trials='size')
+            .reset_index())
 
 
 # =============================================================================

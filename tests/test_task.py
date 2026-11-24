@@ -15,7 +15,8 @@ from iblnm.task import (
     compute_fraction_correct,
     compute_nogo_fraction,
     fit_psychometric,
-    fit_chronometric,
+    response_time_features,
+    chronometric_curve,
     add_relative_contrast,
 )
 
@@ -475,61 +476,53 @@ class TestPsychometricCurve:
         np.testing.assert_allclose(p, norm.cdf([-1.0, 1.0]))
 
 
-class TestFitChronometric:
-    def test_recovers_known_slope(self):
-        """Median RT decreasing linearly with |contrast| recovers the slope."""
-        levels = np.array([0.0, 6.25, 12.5, 25.0, 100.0])
-        true_slope, true_intercept = -0.002, 0.5
-        # Three trials per level, symmetric jitter so the median equals the line.
+class TestResponseTimeFeatures:
+    @staticmethod
+    def _trials(response_time, choice, contrast):
+        return pd.DataFrame({'response_time': response_time,
+                             'choice': choice, 'contrast': contrast})
+
+    def test_features_are_log_median_differences(self):
+        trials = self._trials(
+            response_time=[0.2, 0.4, 0.8, 1.6, 3.2],
+            choice=[-1, -1, -1, 1, 1],
+            contrast=[0.0, 25.0, 0.0, 100.0, 0.0])
+
+        features = response_time_features(trials)
+
+        log_rt = np.log([0.2, 0.4, 0.8, 1.6, 3.2])
+        assert features['speed'] == pytest.approx(log_rt[2])
+        assert features['rt_bias'] == pytest.approx(
+            log_rt[1] - np.median(log_rt[3:]))
+        assert features['zero_contrast_effect'] == pytest.approx(
+            log_rt[2] - np.median(log_rt[[1, 3]]))
+
+    def test_rt_bias_is_nan_without_right_choices(self):
+        trials = self._trials(response_time=[0.3, 0.5],
+                              choice=[1, 1], contrast=[0.0, 25.0])
+
+        features = response_time_features(trials)
+
+        assert np.isnan(features['rt_bias'])
+        assert features['zero_contrast_effect'] == pytest.approx(
+            np.log(0.3) - np.log(0.5))
+
+
+class TestChronometricCurve:
+    def test_signed_zeros_pool_into_one_row(self):
         trials = pd.DataFrame({
-            'contrast': np.repeat(levels, 3),
-            'rt': np.concatenate([
-                true_intercept + true_slope * c + np.array([-0.01, 0.0, 0.01])
-                for c in levels
-            ]),
+            'signed_contrast': [-25.0, -0.0, 0.0, 0.0, 25.0, 25.0],
+            'response_time': [0.5, 0.9, 0.7, 0.8, 0.3, 0.4],
         })
 
-        result = fit_chronometric(trials)
+        curve = chronometric_curve(trials)
 
-        assert result['n_levels'] == 5
-        assert result['n_trials'] == 15
-        assert result['slope'] == pytest.approx(true_slope, abs=1e-6)
-        assert result['intercept'] == pytest.approx(true_intercept, abs=1e-6)
-
-    def test_single_level_returns_nan_slope(self):
-        """A single contrast level cannot define a slope."""
-        trials = pd.DataFrame({
-            'contrast': [12.5, 12.5, 12.5],
-            'rt': [0.4, 0.5, 0.6],
+        expected = pd.DataFrame({
+            'signed_contrast': [-25.0, 0.0, 25.0],
+            'median_response_time': [0.5, 0.8, 0.35],
+            'n_trials': [1, 3, 2],
         })
-
-        result = fit_chronometric(trials)
-
-        assert result['n_levels'] == 1
-        assert np.isnan(result['slope'])
-        assert np.isnan(result['intercept'])
-
-    def test_fits_on_signed_contrast_without_folding_sides(self):
-        """The contrast column is fit as given: negative levels keep their sign.
-
-        On the left side (negative signed contrast) RT falls toward the edges, so
-        the median-RT-vs-signed-contrast slope is positive — recovered only
-        because the fit no longer takes the absolute value.
-        """
-        levels = np.array([-100.0, -25.0, -12.5, -6.25])
-        true_slope, true_intercept = 0.003, 0.5
-        trials = pd.DataFrame({
-            'signed_contrast': np.repeat(levels, 3),
-            'rt': np.concatenate([
-                true_intercept + true_slope * c + np.array([-0.01, 0.0, 0.01])
-                for c in levels
-            ]),
-        })
-
-        result = fit_chronometric(trials, contrast_col='signed_contrast')
-
-        assert result['n_levels'] == 4
-        assert result['slope'] == pytest.approx(true_slope, abs=1e-6)
+        pd.testing.assert_frame_equal(curve, expected)
 
 
 # =============================================================================
