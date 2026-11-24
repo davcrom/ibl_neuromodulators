@@ -370,11 +370,12 @@ def response_time_features(trials: pd.DataFrame) -> dict[str, float]:
 def chronometric_curve(trials: pd.DataFrame) -> pd.DataFrame:
     """Median ``response_time`` (s) and trial count per ``signed_contrast``.
 
-    Grouping is by value, so ``-0.0`` and ``0.0`` pool into one 0% row.
-    Returns columns ``signed_contrast``, ``median_response_time``,
-    ``n_trials``, sorted by contrast.
+    Grouping is by value, so ``-0.0`` and ``0.0`` pool into one 0% row; adding
+    ``0.0`` gives that row ``+0.0`` whichever zero came first. Returns columns
+    ``signed_contrast``, ``median_response_time``, ``n_trials``, sorted by
+    contrast.
     """
-    return (trials.groupby('signed_contrast')['response_time']
+    return (trials.groupby(trials['signed_contrast'] + 0.0)['response_time']
             .agg(median_response_time='median', n_trials='size')
             .reset_index())
 

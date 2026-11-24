@@ -3059,6 +3059,19 @@ class PhotometrySession(PhotometrySessionLoader):
         """
         return task.fit_psychometric(self.trials, lapse_prior)
 
+    def response_time_features(self) -> dict[str, float]:
+        """:func:`task.response_time_features` of `self.trials`.
+
+        The caller runs `extract_trial_timings` and then
+        `filter_trials(choice=('!=', 0))`, so every response time is positive.
+        """
+        return task.response_time_features(self.trials)
+
+    def chronometric_curve(self) -> pd.DataFrame:
+        """:func:`task.chronometric_curve` of `self.trials`, filtered as for
+        :meth:`response_time_features`."""
+        return task.chronometric_curve(self.trials)
+
     def load_hmm(self, k: int) -> dict:
         """Return one K's DDM-HMM fit, from the session or from `hmm/ddm-k{k}`.
 

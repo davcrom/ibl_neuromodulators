@@ -3696,6 +3696,38 @@ class TestSessionFitPsychometric:
         assert fit['n_trials'] == 270
 
 
+class TestSessionResponseTimes:
+    @pytest.fixture
+    def session(self, mock_session_series):
+        from iblnm.data import PhotometrySession
+        session = PhotometrySession(mock_session_series, one=MagicMock(),
+                                    load_data=False)
+        session.trials = pd.DataFrame({
+            'trial': np.arange(4),
+            'choice': [-1, 0, 1, 1],
+            'contrast': [0.0, 0.0, 25.0, 0.0],
+            'signed_contrast': [-0.0, 0.0, 25.0, 0.0],
+            'response_time': [0.2, 5.0, 0.4, 0.8],
+        })
+        session.filter_trials(choice=('!=', 0))
+        return session
+
+    def test_features_use_the_filtered_trials(self, session):
+        features = session.response_time_features()
+
+        assert features['speed'] == pytest.approx(np.log(0.4))
+        assert features['rt_bias'] == pytest.approx(
+            np.log(0.2) - np.median(np.log([0.4, 0.8])))
+
+    def test_curve_uses_the_filtered_trials(self, session):
+        curve = session.chronometric_curve()
+
+        assert curve['signed_contrast'].tolist() == [0.0, 25.0]
+        assert curve['n_trials'].tolist() == [2, 1]
+        assert curve['median_response_time'].tolist() == pytest.approx(
+            [0.5, 0.4])
+
+
 class TestExtractPerformance:
     """Tests for PhotometrySession.extract_performance()."""
 

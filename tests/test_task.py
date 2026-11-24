@@ -523,6 +523,7 @@ class TestChronometricCurve:
             'n_trials': [1, 3, 2],
         })
         pd.testing.assert_frame_equal(curve, expected)
+        assert not np.signbit(curve['signed_contrast'].iloc[1])
 
 
 # =============================================================================
