@@ -180,7 +180,12 @@ def load_trials(eid: str, data_dir: Path | None = None) -> pd.DataFrame:
 
 
 def load_performance(eid: str, data_dir: Path | None = None) -> dict:
-    """Behavioral scores (fraction correct, bias, ...) and the contrasts shown."""
+    """Behavioral scores and the contrasts shown.
+
+    `n_trials`, `fraction_correct`, `fraction_correct_easy`, `nogo_fraction`,
+    `median_response_time` (s) and, for biased and ephys sessions,
+    `zero_contrast_bias_shift`.
+    """
     with _open(eid, data_dir) as h5:
         group = h5['trials/performance']
         return _scalars(group) | {'contrasts': group['contrasts'][:].tolist()}

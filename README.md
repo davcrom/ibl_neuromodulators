@@ -432,12 +432,10 @@ responses = ps.mask_subsequent_events(region_responses, ['feedback_times'])
 
 ```python
 perf = ps.extract_performance()
-# {'n_trials': 642, 'contrasts': [0.0, 0.0625, ...], 'fraction_correct': 0.81,
-#  'fraction_correct_easy': 0.94, 'nogo_fraction': 0.02, 'psych_50_bias': -1.2,
-#  'psych_50_threshold': 8.4, ...}
-# biased/ephys sessions also carry psych_20_*, psych_80_* and bias_shift
-
-fit = ps.fit_psychometric()           # {bias, threshold, lapse_left, lapse_right, r_squared, n_trials}
+# {'n_trials': 642, 'contrasts': [0.0, 6.25, ...], 'fraction_correct': 0.81,
+#  'fraction_correct_easy': 0.94, 'nogo_fraction': 0.02,
+#  'median_response_time': 0.42}
+# biased/ephys sessions also carry zero_contrast_bias_shift
 ```
 
 ---
@@ -1361,13 +1359,11 @@ into each metric name: `n_unique_samples_GCaMP`, `n_unique_samples_Isosbestic`.
 |---|---|---|
 | `eid` | str | Session UUID |
 | `n_trials` | int | Total trial count |
-| `fraction_correct` | float | Overall fraction correct |
-| `fraction_correct_easy` | float | Fraction correct on 100% contrast |
+| `fraction_correct` | float | Fraction correct over go trials (`choice != 0`) |
+| `fraction_correct_easy` | float | Fraction correct over go trials at contrast ≥ 50% |
 | `nogo_fraction` | float | Fraction of no-go trials |
-| `psych_50_{param}` | float | Psychometric fit on 50/50 block (bias, threshold, lapse_left, lapse_right, r_squared) |
-| `psych_80_{param}` | float | 80% left block fit (biased/ephys only) |
-| `psych_20_{param}` | float | 20% left block fit (biased/ephys only) |
-| `bias_shift` | float | psych_80_bias - psych_20_bias |
+| `median_response_time` | float | Median `response_times − stimOnTrigger_times` over go trials, seconds |
+| `zero_contrast_bias_shift` | float | P(`choice == -1`) at zero contrast, 0.2 block minus 0.8 block, over go trials (biased/ephys only) |
 
 ### HDF5: `data/sessions/{eid}.h5`
 
@@ -1447,8 +1443,8 @@ movement channel.
 │   └── performance/                # behavioral scalars scored from the table
 │       ├── contrasts          float64 (C,)   the sorted levels presented, percent
 │       └── attrs: n_trials, fraction_correct, fraction_correct_easy,
-│                  nogo_fraction, psych_50_* — and psych_20_*, psych_80_*,
-│                  bias_shift where the session has blocks
+│                  nogo_fraction, median_response_time — and
+│                  zero_contrast_bias_shift for biased and ephys sessions
 │
 ├── wheel/
 │   └── velocity/                    the wheel's one label, named for the

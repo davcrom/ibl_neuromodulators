@@ -3283,51 +3283,22 @@ class TestPoseMethods:
 # Task Performance Method Tests
 # =============================================================================
 
-def _make_training_trials(n=200, seed=42):
-    """Mock training trials (single 0.5 block)."""
-    np.random.seed(seed)
-    contrasts = np.random.choice([0, 0.0625, 0.125, 0.25, 0.5, 1.0], size=n)
-    sides = np.random.choice([-1, 1], size=n)
-    contrast_left = np.where(sides == -1, contrasts, 0).astype(float)
-    contrast_right = np.where(sides == 1, contrasts, 0).astype(float)
-    choice = sides.copy()
-    nogo_idx = np.random.choice(n, size=10, replace=False)
-    choice[nogo_idx] = 0
-    feedback_type = np.where(choice == sides, 1, -1)
-    feedback_type[choice == 0] = -1
-    return pd.DataFrame({
-        'contrastLeft': contrast_left,
-        'contrastRight': contrast_right,
-        'contrast': contrasts,
-        'choice': choice,
-        'feedbackType': feedback_type,
-        'probabilityLeft': np.full(n, 0.5),
-    })
+def _make_scored_trials():
+    """Thirteen biased trials, contrast in percent, two of them no-go.
 
-
-def _make_biased_trials(seed=42):
-    """Mock biased trials with 20/50/80 blocks."""
-    np.random.seed(seed)
-    probability_left = np.concatenate([
-        np.full(50, 0.5), np.full(50, 0.2), np.full(50, 0.8), np.full(50, 0.5),
-    ])
-    n = len(probability_left)
-    contrasts = np.random.choice([0, 0.0625, 0.125, 0.25, 0.5, 1.0], size=n)
-    sides = np.random.choice([-1, 1], size=n)
-    contrast_left = np.where(sides == -1, contrasts, 0).astype(float)
-    contrast_right = np.where(sides == 1, contrasts, 0).astype(float)
-    choice = sides.copy()
-    nogo_idx = np.random.choice(n, size=10, replace=False)
-    choice[nogo_idx] = 0
-    feedback_type = np.where(choice == sides, 1, -1)
-    feedback_type[choice == 0] = -1
+    Response times (response − stim onset) are 0.1 … 1.1 s on the eleven go
+    trials and 99 s on the no-gos, so including a no-go moves the median.
+    """
+    stim_on = np.arange(13) * 10.0
+    response_time = np.array([0.1, 0.2, 99, 0.3, 0.4, 0.5, 0.6,
+                              0.7, 0.8, 0.9, 1.0, 99, 1.1])
     return pd.DataFrame({
-        'contrastLeft': contrast_left,
-        'contrastRight': contrast_right,
-        'contrast': contrasts,
-        'choice': choice,
-        'feedbackType': feedback_type,
-        'probabilityLeft': probability_left,
+        'contrast': [100, 100, 100, 25, 12.5, 6.25, 0, 0, 0, 0, 0, 0, 0],
+        'choice': [1, -1, 0, 1, 1, -1, -1, 1, -1, 1, -1, 0, 1],
+        'feedbackType': [1., -1, -1, 1, 1, -1, 1, -1, 1, 1, -1, -1, 1],
+        'probabilityLeft': [0.5] * 6 + [0.2] * 3 + [0.8] * 4,
+        'stimOnTrigger_times': stim_on,
+        'response_times': stim_on + response_time,
     })
 
 
@@ -3715,35 +3686,40 @@ class TestExtractPerformance:
         session.trials = trials
         return session
 
-    def test_biased_returns_basic_and_block_keys(self, mock_session_series):
-        """A blocked session is scored with both halves in one call."""
-        session = self._session(mock_session_series, 'biased', _make_biased_trials())
+    def test_biased_returns_scores(self, mock_session_series):
+        """A biased session is scored into exactly the seven fields."""
+        session = self._session(mock_session_series, 'biased',
+                                _make_scored_trials())
         result = session.extract_performance()
-        for key in ['n_trials', 'contrasts', 'fraction_correct',
-                    'fraction_correct_easy', 'nogo_fraction', 'psych_50_bias',
-                    'psych_50_threshold', 'psych_50_r_squared', 'psych_50_n_trials',
-                    'psych_20_bias', 'psych_80_bias', 'bias_shift']:
-            assert key in result, f"Missing key: {key}"
+        assert result == pytest.approx({
+            'n_trials': 13,
+            'contrasts': [0, 6.25, 12.5, 25, 100],
+            'fraction_correct': 7 / 11,
+            'fraction_correct_easy': 1 / 2,
+            'nogo_fraction': 2 / 13,
+            'median_response_time': 0.6,
+            # P(choice == -1 | zero contrast) in the 0.2 block minus the 0.8
+            'zero_contrast_bias_shift': 2 / 3 - 1 / 3,
+        })
         assert result is session.performance
 
-    def test_training_omits_block_keys(self, mock_session_series):
-        """An unblocked session type is scored with the basic half only."""
+    def test_training_has_no_bias_shift(self, mock_session_series):
+        """An unblocked session type has no block to shift between."""
         session = self._session(mock_session_series, 'training',
-                                _make_training_trials())
+                                _make_scored_trials())
         result = session.extract_performance()
-        assert not any(key.startswith(('psych_20', 'psych_80')) for key in result)
-        assert 'bias_shift' not in result
+        assert 'zero_contrast_bias_shift' not in result
 
-    def test_no_bias_shift_without_both_blocks(self, mock_session_series):
-        """A blocked session type presenting only the 0.5 block has no shift."""
-        session = self._session(mock_session_series, 'ephys',
-                                _make_training_trials())
-        result = session.extract_performance()
-        assert 'bias_shift' not in result
+    def test_leaves_trials_columns_unchanged(self, mock_session_series):
+        """The download saves `ps.trials`, so scoring adds no column to it."""
+        trials = _make_scored_trials()
+        session = self._session(mock_session_series, 'biased', trials.copy())
+        session.extract_performance()
+        assert list(session.trials.columns) == list(trials.columns)
 
     def test_writes_nothing(self, mock_session_series, tmp_path):
         """Scoring is pure: the H5 file absent before the call stays absent."""
-        session = self._session(mock_session_series, 'biased', _make_biased_trials())
+        session = self._session(mock_session_series, 'biased', _make_scored_trials())
         session.filepath = tmp_path / f'{session.eid}.h5'
         session.extract_performance()
         assert not session.filepath.exists()
@@ -4433,29 +4409,14 @@ class TestTrialsPerformanceProduct:
     def test_built_product_roundtrips_and_reports_current(
             self, mock_session_series, tmp_path):
         """Building from trials stores a stamped product a reload reproduces."""
-        ps = self._session(mock_session_series, tmp_path, _make_training_trials())
+        ps = self._session(mock_session_series, tmp_path, _make_scored_trials(),
+                           session_type='biased')
         built = ps.load_performance()
         assert ps.stored_product_exists('trials/performance')
 
         reopened = self._session(mock_session_series, tmp_path)
         reloaded = reopened.load_performance()
         assert reloaded == built
-
-    def test_training_stores_no_block_keys(self, mock_session_series, tmp_path):
-        """A training session has one block, so no 20/80 psychometrics are fit."""
-        ps = self._session(mock_session_series, tmp_path, _make_training_trials())
-        stored = ps.load_performance()
-        assert {'n_trials', 'contrasts', 'fraction_correct', 'nogo_fraction',
-                'psych_50_bias'} <= set(stored)
-        assert not any(key.startswith(('psych_20', 'psych_80')) for key in stored)
-
-    def test_biased_stores_block_keys(self, mock_session_series, tmp_path):
-        """A biased session adds the per-block psychometrics and the bias shift."""
-        ps = self._session(mock_session_series, tmp_path, _make_biased_trials(),
-                           session_type='biased')
-        stored = ps.load_performance()
-        assert {'psych_20_bias', 'psych_80_bias', 'bias_shift'} <= set(stored)
-        assert stored['contrasts'] == [0.0, 0.0625, 0.125, 0.25, 0.5, 1.0]
 
 
 # =============================================================================

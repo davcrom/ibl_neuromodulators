@@ -633,9 +633,8 @@ Two products mix structures and so keep their own pairs.
 
 `trials/performance` is the behavioral scoring of `trials/table`:
 `load_performance` reads it or scores the table with `extract_performance` —
-one method covering the always-computed metrics and, where the session type has
-blocks, the per-block psychometrics — and it is the only parameter
-`MIN_BLOCK_LENGTH` reaches. `complete_catalog` joins `fraction_correct` and
+scores only, no psychometric fit, with `zero_contrast_bias_shift` added where
+the session type has blocks. `complete_catalog` joins `fraction_correct` and
 `contrasts` onto `_catalog` when the group is built, so
 `filter_sessions(min_performance=..., required_contrasts=...)` bites without a
 prerequisite call. Neither filter skips itself when its column holds nothing: a

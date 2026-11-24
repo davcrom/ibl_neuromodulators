@@ -333,14 +333,9 @@ def add_relative_contrast(df):
     return df
 
 
-def compute_fraction_correct(
-    trials: pd.DataFrame,
-    exclude_nogo: bool = True,
-) -> float:
-    df = trials.copy()
-    if exclude_nogo:
-        df = df[df['choice'] != 0]
-    return (df['feedbackType'] == 1).mean()
+def compute_fraction_correct(trials: pd.DataFrame) -> float:
+    """Fraction of `trials` with positive feedback; a no-go counts as incorrect."""
+    return (trials['feedbackType'] == 1).mean()
 
 
 def compute_nogo_fraction(trials: pd.DataFrame) -> float:
@@ -547,76 +542,6 @@ def fit_psychometric(
         'r_squared': r_sq,
         'n_trials': len(df),
     }
-
-
-def fit_psychometric_by_block(trials: pd.DataFrame) -> dict:
-    """
-    Fit psychometric for each block type present in session.
-
-    Parameters
-    ----------
-    trials : pd.DataFrame
-        Trials data with probabilityLeft column.
-
-    Returns
-    -------
-    dict
-        Dictionary mapping block_type ('50', '20', '80') to fit parameters.
-        Only includes blocks with valid structure (>= MIN_BLOCK_LENGTH).
-    """
-    results = {}
-
-    if 'probabilityLeft' not in trials.columns:
-        # No blocks, fit all trials
-        fit = fit_psychometric(trials)
-        results['50'] = fit
-        return results
-
-    # Get unique probability values
-    prob_values = trials['probabilityLeft'].unique()
-
-    # Map probability to block name
-    prob_to_block = {0.5: '50', 0.2: '20', 0.8: '80'}
-
-    for prob in prob_values:
-        if prob not in prob_to_block:
-            continue
-
-        block_name = prob_to_block[prob]
-        block_trials = trials[trials['probabilityLeft'] == prob]
-
-        # Check if block has enough trials
-        if len(block_trials) < MIN_BLOCK_LENGTH:
-            continue
-
-        fit = fit_psychometric(block_trials)
-        results[block_name] = fit
-
-    return results
-
-
-def compute_bias_shift(fit_20: dict, fit_80: dict) -> float:
-    """
-    Compute bias difference between 80-20 and 20-80 blocks.
-
-    Parameters
-    ----------
-    fit_20 : dict
-        Psychometric fit for 20% left block.
-    fit_80 : dict
-        Psychometric fit for 80% left block.
-
-    Returns
-    -------
-    float
-        Bias shift (bias_80 - bias_20).
-    """
-    if fit_20 is None or fit_80 is None:
-        return np.nan
-    if np.isnan(fit_20.get('bias', np.nan)) or np.isnan(fit_80.get('bias', np.nan)):
-        return np.nan
-
-    return fit_80['bias'] - fit_20['bias']
 
 
 def sort_trials_by_type(trials):

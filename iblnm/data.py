@@ -2989,42 +2989,40 @@ class PhotometrySession(PhotometrySessionLoader):
     def extract_performance(self) -> dict:
         """Score `self.trials` into the `trials/performance` payload.
 
-        Computes the metrics every session type carries — trial count, the
-        contrasts presented, correct and no-go fractions, and the unbiased
-        psychometric fit — then, where the session type has blocks, the
-        per-block psychometrics and the bias shift between the 20 and 80
-        blocks. Writes nothing; :meth:`load_performance` saves.
+        Every score but `n_trials`, `contrasts` and `nogo_fraction` is taken
+        over the go trials (`choice != 0`). `fraction_correct_easy` keeps the
+        trials at `contrast >= 50` (percent); `median_response_time` is in
+        seconds from `STIM_ONSET_EVENT`. Biased and ephys sessions add
+        `zero_contrast_bias_shift`: P(`choice == -1`) at zero contrast in the
+        0.2 block minus that in the 0.8 block. No column is added to
+        `self.trials`, which the download saves. Writes nothing;
+        :meth:`load_performance` saves.
 
         Returns
         -------
         dict
-            Metric name -> value. Block metrics are keyed
-            `psych_{block}_{param}`, with `block` one of `20`, `50`, `80`.
-            Also assigned to ``self.performance``.
+            Score name -> value. Also assigned to ``self.performance``.
         """
+        go = self.trials[self.trials['choice'] != 0]
+        response_times = analysis._event_diff(go, 'response_times',
+                                              STIM_ONSET_EVENT)
         performance = {
             'n_trials': len(self.trials),
             'contrasts': sorted(self.trials['contrast'].unique().tolist()),
-            'fraction_correct': task.compute_fraction_correct(self.trials),
+            'fraction_correct': task.compute_fraction_correct(go),
             'fraction_correct_easy': task.compute_fraction_correct(
-                self.trials[self.trials['contrast'] >= 0.5]
+                go[go['contrast'] >= 50]
             ),
             'nogo_fraction': task.compute_nogo_fraction(self.trials),
+            'median_response_time': pd.Series(response_times).median(),
         }
-        fit_50 = task.fit_psychometric(self.trials, probability_left=0.5)
-        performance.update(
-            {f'psych_50_{param}': value for param, value in fit_50.items()}
-        )
         if self.session_type in ('biased', 'ephys'):
-            fits = task.fit_psychometric_by_block(self.trials)
-            performance.update({
-                f'psych_{block}_{param}': value
-                for block, fit in fits.items() for param, value in fit.items()
-            })
-            if '20' in fits and '80' in fits:
-                performance['bias_shift'] = task.compute_bias_shift(
-                    fits['20'], fits['80']
-                )
+            right_at_zero = (go[go['contrast'] == 0]
+                             .groupby('probabilityLeft')['choice']
+                             .apply(lambda choice: (choice == -1).mean()))
+            performance['zero_contrast_bias_shift'] = (
+                right_at_zero.get(0.2, np.nan) - right_at_zero.get(0.8, np.nan)
+            )
         self.performance = performance
         return self.performance
 
@@ -3085,27 +3083,6 @@ class PhotometrySession(PhotometrySessionLoader):
             raise KeyError(f"{self.eid}: no DDM-HMM fit stored for K={k}")
         with h5py.File(self.filepath, 'r') as h5:
             return _read_hmm_fit(h5[product])
-
-    def fraction_correct(self, exclude_nogo=True):
-        return task.compute_fraction_correct(self.trials, exclude_nogo=exclude_nogo)
-
-    def fraction_correct_by_contrast(self, exclude_nogo=True):
-        df = self.trials if not exclude_nogo else self.trials[self.trials['choice'] != 0]
-        return df.groupby('contrast')['feedbackType'].apply(lambda x: (x == 1).mean())
-
-    def fraction_correct_easy(self, exclude_nogo=True):
-        trials = self.trials[self.trials['contrast'] >= 0.5]
-        return task.compute_fraction_correct(trials, exclude_nogo=exclude_nogo)
-
-    def nogo_fraction(self):
-        return task.compute_nogo_fraction(self.trials)
-
-    def fit_psychometric(self, probability_left=None):
-        return task.fit_psychometric(self.trials, probability_left=probability_left)
-
-    def fit_psychometric_by_block(self):
-        return task.fit_psychometric_by_block(self.trials)
-
 
     # =========================================================================
     # Wheel Methods

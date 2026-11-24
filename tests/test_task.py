@@ -14,8 +14,6 @@ from iblnm.task import (
     compute_nogo_fraction,
     fit_psychometric,
     fit_chronometric,
-    fit_psychometric_by_block,
-    compute_bias_shift,
     add_relative_contrast,
 )
 
@@ -366,28 +364,11 @@ class TestGetSubjectsByStage:
 # =============================================================================
 
 class TestFractionCorrect:
-    def test_excludes_nogo(self, mock_trials_training):
-        """Verify no-go trials are excluded by default."""
-        # Count no-go trials
-        n_nogo = (mock_trials_training['choice'] == 0).sum()
-        assert n_nogo > 0, "Test requires some no-go trials"
-
-        # Fraction correct excluding no-go
-        frac = compute_fraction_correct(mock_trials_training, exclude_nogo=True)
-
-        # Manually compute
-        valid_trials = mock_trials_training[mock_trials_training['choice'] != 0]
-        expected = (valid_trials['feedbackType'] == 1).mean()
-
-        assert np.isclose(frac, expected)
-
-    def test_includes_nogo(self, mock_trials_training):
-        """Can include no-go trials if specified."""
-        frac_excl = compute_fraction_correct(mock_trials_training, exclude_nogo=True)
-        frac_incl = compute_fraction_correct(mock_trials_training, exclude_nogo=False)
-
-        # Including no-go should give lower performance (no-go = incorrect)
-        assert frac_incl <= frac_excl
+    def test_counts_nogo_as_incorrect(self):
+        """Every trial given is scored; a no-go has negative feedback."""
+        trials = pd.DataFrame({'choice': [1, -1, 0, 1],
+                               'feedbackType': [1.0, 1.0, -1.0, -1.0]})
+        assert compute_fraction_correct(trials) == 0.5
 
 
 class TestNogoFraction:
@@ -487,34 +468,6 @@ class TestFitChronometric:
 
         assert result['n_levels'] == 4
         assert result['slope'] == pytest.approx(true_slope, abs=1e-6)
-
-
-class TestFitPsychometricByBlock:
-    def test_returns_dict_of_blocks(self, mock_trials_biased):
-        """Should return dict mapping block type to fit parameters."""
-        result = fit_psychometric_by_block(mock_trials_biased)
-
-        assert isinstance(result, dict)
-        # Should have at least 50 block (always present in biased)
-        assert '50' in result or '20' in result or '80' in result
-
-    def test_skips_invalid_blocks(self, mock_trials_invalid_blocks):
-        """Should skip blocks that are too short."""
-        result = fit_psychometric_by_block(mock_trials_invalid_blocks)
-        # With invalid block structure, may return empty or limited results
-        # The function should not raise an error
-        assert isinstance(result, dict)
-
-
-class TestBiasShift:
-    def test_computes_difference(self):
-        """Bias shift is difference between block biases."""
-        fit_20 = {'bias': -10, 'threshold': 20, 'lapse_left': 0.1, 'lapse_right': 0.1}
-        fit_80 = {'bias': 10, 'threshold': 20, 'lapse_left': 0.1, 'lapse_right': 0.1}
-
-        shift = compute_bias_shift(fit_20, fit_80)
-        # bias_80 - bias_20 = 10 - (-10) = 20
-        assert shift == 20
 
 
 # =============================================================================
