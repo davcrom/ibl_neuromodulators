@@ -33,7 +33,8 @@ from iblnm.config import (
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    cohort_curves, plot_cohort_curve_overlay, plot_cohort_curves,
+    cohort_curves, mouse_means, plot_cohort_curve_overlay, plot_cohort_curves,
+    plot_confusion_matrix, plot_decoding_null, plot_feature_comparison,
     psychometric_curves,
 )
 
@@ -223,6 +224,35 @@ def plot_curves(curves: pd.DataFrame, y: str, ylabel: str, stem: str,
                 figures_dir / f'{stem}_cohorts.svg')
 
 
+def plot_features(group: PhotometrySessionGroup, figures_dir: Path) -> None:
+    """Save one cohort-comparison panel per tested feature
+    (``feature_{feature}.svg``): mouse means and the model's cohort means.
+
+    Mouse means come from each table separately, so a session missing one
+    table's features still counts toward the other's.
+    """
+    mice = mouse_means(with_cohorts(group, group.psychometric)).merge(
+        mouse_means(with_cohorts(group, group.chronometric)),
+        on=['target_NM', 'subject'], how='outer')
+    for feature in FEATURES + SUPPLEMENT_FEATURES:
+        means = group.cohort_means[group.cohort_means['feature'] == feature]
+        save_figure(plot_feature_comparison(mice, means, feature),
+                    figures_dir / f'feature_{feature}.svg')
+
+
+def plot_decoding(group: PhotometrySessionGroup, figures_dir: Path) -> None:
+    """Save the decoder's null distribution with its score and chance
+    (``decoding_null.svg``) and its confusion matrix
+    (``decoding_confusion.svg``)."""
+    decoding = group.decoding.iloc[0]
+    save_figure(plot_decoding_null(group.decoding_null['balanced_accuracy'],
+                                   decoding['balanced_accuracy'],
+                                   decoding['chance']),
+                figures_dir / 'decoding_null.svg')
+    save_figure(plot_confusion_matrix(group.decoding_confusion),
+                figures_dir / 'decoding_confusion.svg')
+
+
 def plot(group: PhotometrySessionGroup, data_dir: Path,
          figures_dir: Path) -> None:
     """Read the saved result tables onto the group and draw them.
@@ -230,7 +260,8 @@ def plot(group: PhotometrySessionGroup, data_dir: Path,
     Reads tables only: no session file is opened and no result is computed.
     The psychometric panels draw each session's fitted curve on
     `PSYCHOMETRIC_CURVE_CONTRASTS`; the chronometric panels its median
-    response time per signed contrast.
+    response time per signed contrast. The feature panels and the decoding
+    panels follow.
     """
     for name, frame in read_result_frames(group, result_paths(data_dir)).items():
         setattr(group, name, frame)
@@ -241,6 +272,8 @@ def plot(group: PhotometrySessionGroup, data_dir: Path,
     plot_curves(with_cohorts(group, group.chronometric_curves),
                 'median_response_time', 'Median response time (s)',
                 'chronometric', figures_dir)
+    plot_features(group, figures_dir)
+    plot_decoding(group, figures_dir)
 
 
 def parse_args(argv=None) -> argparse.Namespace:

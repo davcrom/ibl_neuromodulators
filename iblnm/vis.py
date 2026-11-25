@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
-from matplotlib import colors, transforms
+from matplotlib import colors
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator
@@ -1121,6 +1121,73 @@ def plot_cohort_curve_overlay(cohort: pd.DataFrame, x: str, y: str,
                       if t in set(cohort['target_NM'])]:
         _draw_cohort_curve(ax, cohort[cohort['target_NM'] == target_nm], x, y,
                            TARGETNM_COLORS[target_nm], label=target_nm)
+    ax.legend(frameon=False, fontsize=TICKFONTSIZE)
+    return fig
+
+
+def mouse_means(sessions: pd.DataFrame) -> pd.DataFrame:
+    """Each mouse's mean of every numeric column over its sessions, per cohort.
+
+    ``sessions`` holds one row per (session, cohort), with `subject` and
+    `target_NM`; a mouse recorded in two cohorts gets one row in each.
+    """
+    return (sessions.groupby(['target_NM', 'subject'], as_index=False)
+            .mean(numeric_only=True))
+
+
+def plot_feature_comparison(mice: pd.DataFrame, means: pd.DataFrame,
+                            feature: str) -> plt.Figure:
+    """One feature across cohorts: mouse means as points, the model's cohort
+    mean ± 95% CI as a bar.
+
+    Parameters
+    ----------
+    mice : pandas.DataFrame
+        :func:`mouse_means` output holding ``feature``.
+    means : pandas.DataFrame
+        `cohort_means` rows of this feature: `target_NM`, `mean`, `ci_low`,
+        `ci_high`.
+    feature : str
+        The column drawn, also the y label.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        One axes; cohorts in `TARGETNMS_TO_ANALYZE` order, in
+        `TARGETNM_COLORS`, points spread sideways so mice do not overlap.
+    """
+    present = set(mice['target_NM']) | set(means['target_NM'])
+    cohorts = [t for t in TARGETNMS_TO_ANALYZE if t in present]
+    fig, ax = plt.subplots()
+    set_plotsize(*AXES_SIZES['small'], ax=ax)
+    for x, target_nm in enumerate(cohorts):
+        color = TARGETNM_COLORS[target_nm]
+        values = mice.loc[mice['target_NM'] == target_nm, feature].dropna()
+        ax.scatter(x + np.linspace(-0.2, 0.2, len(values)), values,
+                   color=color, s=8, alpha=0.6, linewidth=0)
+        for row in means[means['target_NM'] == target_nm].itertuples():
+            ax.errorbar(x, row.mean, yerr=[[row.mean - row.ci_low],
+                                           [row.ci_high - row.mean]],
+                        fmt='_', color='black', markersize=10, linewidth=1.5,
+                        capsize=0, zorder=5)
+    ax.set_xticks(range(len(cohorts)), cohorts, rotation=45, ha='right')
+    ax.set_xlim(-0.5, len(cohorts) - 0.5)
+    ax.set_ylabel(feature)
+    return fig
+
+
+def plot_decoding_null(null: np.ndarray, score: float,
+                       chance: float) -> plt.Figure:
+    """The shuffle null of balanced accuracy as a histogram, with the real
+    score (solid) and chance (dashed) as vertical lines; one axes."""
+    fig, ax = plt.subplots()
+    set_plotsize(*AXES_SIZES['small'], ax=ax)
+    ax.hist(null, bins=20, color='gray', alpha=0.6)
+    ax.axvline(score, color='black', linewidth=1.5, label='score')
+    ax.axvline(chance, color='gray', linestyle='--', linewidth=1,
+               label='chance')
+    ax.set_xlabel('Balanced accuracy')
+    ax.set_ylabel('Shuffles')
     ax.legend(frameon=False, fontsize=TICKFONTSIZE)
     return fig
 
@@ -3410,141 +3477,6 @@ def _assemble_rt_trials(trials: pd.DataFrame | None) -> pd.DataFrame:
     df_trial = trials.drop_duplicates(
         subset=['eid', 'trial', 'target_NM']).query('choice != 0').copy()
     return df_trial[df_trial['target_NM'].isin(TARGETNMS_TO_ANALYZE)]
-
-
-def _target_performance(group) -> pd.DataFrame:
-    """``group.performance`` with each session's ``subject`` and ``target_NM``,
-    one row per (session, target-NM) recorded."""
-    rec_meta = (group.recordings[['eid', 'subject', 'target_NM']]
-                .drop_duplicates())
-    return group.performance.merge(rec_meta, on='eid', how='inner')
-
-
-def plot_target_comparison(group, params, labels, axes=None):
-    """Boxplots comparing target-NMs on performance parameters.
-
-    Runs Kruskal-Wallis per parameter; draws post-hoc Mann-Whitney brackets
-    when significant (p < 0.05, Bonferroni-corrected).
-
-    Parameters
-    ----------
-    group : PhotometrySessionGroup
-        Must have ``group.performance`` loaded.
-    params : list of str
-        Column names in performance to compare.
-    labels : list of str
-        Display labels (same length as params).
-    axes : np.ndarray of Axes, optional
-        Shape (1, len(params)). Created if None.
-
-    Returns
-    -------
-    plt.Figure
-    """
-    from iblnm.analysis import kruskal_wallis_groups, pairwise_mannwhitney
-
-    df = _target_performance(group)
-    targets = [t for t in TARGETNMS_TO_ANALYZE if t in df['target_NM'].values]
-
-    if axes is None:
-        fig, axes = plt.subplots(
-            1, len(params),
-            figsize=(3.5 * len(params), 4),
-            squeeze=False,
-        )
-    else:
-        fig = axes.flat[0].figure
-
-    for i, (col, label) in enumerate(zip(params, labels)):
-        ax = axes[0, i]
-
-        H, p_kw, groups_data = kruskal_wallis_groups(df, 'target_NM', col)
-
-        # Keep only targets in TARGETNMS_TO_ANALYZE order
-        target_names = [t for t in targets if t in groups_data]
-        if len(target_names) < 2:
-            ax.set_title(label)
-            continue
-
-        positions = list(range(len(target_names)))
-        bp = ax.boxplot(
-            [groups_data[t] for t in target_names],
-            positions=positions, widths=0.5, patch_artist=True,
-            showfliers=False,
-        )
-        for j, tnm in enumerate(target_names):
-            color = TARGETNM_COLORS.get(tnm, 'gray')
-            bp['boxes'][j].set_facecolor('none')
-            bp['boxes'][j].set_edgecolor(color)
-            bp['boxes'][j].set_linewidth(1.5)
-            bp['medians'][j].set_color(color)
-            bp['medians'][j].set_linewidth(2)
-            for k in (2 * j, 2 * j + 1):
-                bp['whiskers'][k].set_color(color)
-                bp['caps'][k].set_color(color)
-
-        # Per-subject mean ± 95% CI overlaid on each boxplot
-        for j, tnm in enumerate(target_names):
-            color = TARGETNM_COLORS.get(tnm, 'gray')
-            df_tnm = df.loc[
-                (df['target_NM'] == tnm) & df[col].notna(),
-                ['subject', col],
-            ]
-            subj_stats = (
-                df_tnm.groupby('subject')[col]
-                .agg(['mean', 'sem', 'count'])
-            )
-            subj_stats = subj_stats[subj_stats['count'] > 0]
-            n_subj = len(subj_stats)
-            if n_subj == 0:
-                continue
-            offsets = np.linspace(-0.15, 0.15, n_subj) if n_subj > 1 else [0.0]
-            for k, (subj, row) in enumerate(subj_stats.iterrows()):
-                ci = 1.96 * row['sem'] if row['count'] > 1 else 0
-                ax.errorbar(
-                    j + offsets[k], row['mean'], yerr=ci,
-                    fmt='o', color=color, markersize=3,
-                    linewidth=0.8, capsize=0, zorder=5,
-                )
-
-        ax.set_xticks(positions)
-        ax.set_xticklabels([t.split('-')[0] for t in target_names],
-                           rotation=45, ha='right', fontsize=TICKFONTSIZE)
-        # Brackets and the omnibus line stack above the axes in points, so
-        # their spacing follows the text height, not the y-range, and holds
-        # when the axes is resized after drawing.
-        if p_kw >= 0.05:
-            sig_pairs = []
-            omnibus = f'H={H:.1f}, p={p_kw:.3f} n.s.'
-        else:
-            pairwise = pairwise_mannwhitney(
-                {t: groups_data[t] for t in target_names})
-            sig_pairs = [(target_names.index(a), target_names.index(b), p_corr)
-                         for a, b, _, p_corr in pairwise if p_corr < 0.05]
-            omnibus = f'H={H:.1f}, p={p_kw:.1e}'
-
-        # x in data, y in points above the axes' top edge
-        points = (transforms.Affine2D().scale(1 / 72)
-                  + ax.figure.dpi_scale_trans
-                  + transforms.ScaledTranslation(0, 1, ax.transAxes))
-        above = transforms.blended_transform_factory(ax.transData, points)
-        step = TICKFONTSIZE * 1.3  # one bracket row: its stars and a gap
-        tick = TICKFONTSIZE * 0.25  # the bracket's feet
-        for k, (a, b, p_corr) in enumerate(sig_pairs):
-            y = step * (k + 0.5)
-            stars = '***' if p_corr < 0.001 else '**' if p_corr < 0.01 else '*'
-            ax.plot([a, a, b, b], [y - tick, y, y, y - tick], color='black',
-                    linewidth=0.8, transform=above, clip_on=False)
-            ax.text((a + b) / 2, y, stars, ha='center', va='bottom',
-                    fontsize=TICKFONTSIZE, transform=above, clip_on=False)
-        omnibus_y = step * (len(sig_pairs) + 0.5)
-        ax.text((len(target_names) - 1) / 2, omnibus_y, omnibus,
-                ha='center', va='bottom', fontsize=TICKFONTSIZE,
-                transform=above, clip_on=False)
-        ax.set_title(label, pad=omnibus_y + TICKFONTSIZE * 1.6)
-
-    fig.tight_layout()
-    return fig
 
 
 def plot_encoding_prediction(fit, ax=None):

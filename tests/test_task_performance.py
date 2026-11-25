@@ -214,10 +214,26 @@ class TestPlot:
 
         # Every session has a psychometric fit; only the two VTA-DA sessions
         # have chronometric curves.
-        assert {path.name for path in figures_dir.glob('*.svg')} == {
+        assert {path.name for path in figures_dir.glob('*.svg')
+                if path.name.startswith(('psychometric', 'chronometric'))} == {
             'psychometric_VTA-DA.svg', 'psychometric_LC-NE.svg',
             'psychometric_cohorts.svg', 'chronometric_VTA-DA.svg',
             'chronometric_cohorts.svg'}
+
+    def test_saves_a_panel_per_feature_and_the_two_decoding_panels(
+            self, group, fitted, tmp_path):
+        process(group, tmp_path)
+        figures_dir = tmp_path / 'figures'
+        figures_dir.mkdir()
+
+        plot(group, tmp_path, figures_dir)
+
+        names = {path.name for path in figures_dir.glob('*.svg')}
+        assert {f'feature_{feature}.svg' for feature in
+                task_performance.FEATURES
+                + task_performance.SUPPLEMENT_FEATURES} <= names
+        assert 'feature_fraction_correct.svg' not in names
+        assert {'decoding_null.svg', 'decoding_confusion.svg'} <= names
 
 
 # =========================================================================

@@ -2207,7 +2207,6 @@ def _make_group(subjects_targets, session_n_per_subject=2):
     session_n_per_subject : int
         Number of sessions per subject row.
     """
-    from unittest.mock import MagicMock
     from iblnm.data import PhotometrySessionGroup
 
     rows = []
@@ -2545,92 +2544,98 @@ class TestPlotCohortCurves:
         plt.close(fig)
 
 
-# =============================================================================
-# _assemble_rt_trials / plot_target_comparison fixtures
-# =============================================================================
-
-def _make_mock_group_with_performance():
-    """Build a mock group with performance data for two target_NMs."""
-    from iblnm.data import PhotometrySessionGroup
-    rows = []
-    for i in range(6):
-        tnm = 'VTA-DA' if i < 3 else 'LC-NE'
-        rows.append({
-            'eid': f'eid-{i}',
-            'subject': f'subj-{i % 3}',
-            'brain_region': [tnm.split('-')[0]],
-            'hemisphere': ['l'],
-            'target_NM': [tnm],
-            'NM': tnm.split('-')[1],
-            'session_type': 'biased',
-            'start_time': '2024-01-01T10:00:00',
-            'day_n': i,
-            'number': 1,
-            'task_protocol': 'biased_protocol',
-        })
-    df = pd.DataFrame(rows)
-    group = PhotometrySessionGroup(df, one=MagicMock())
-    group.filter_sessions(
-        session_types=False, qc_blockers=set(), targetnms=False,
-        min_performance=False, required_contrasts=False, photometry_qc=False,
-    )
-
-    rng = np.random.default_rng(0)
-    group.performance = pd.DataFrame({
-        'eid': [f'eid-{i}' for i in range(6)],
-        'fraction_correct': rng.uniform(0.6, 0.9, 6),
-        'psych_50_bias': rng.uniform(-10, 10, 6),
-        'psych_50_threshold': rng.uniform(10, 50, 6),
-        'psych_50_lapse_left': rng.uniform(0, 0.15, 6),
-        'psych_50_lapse_right': rng.uniform(0, 0.15, 6),
+def _feature_sessions():
+    """Mouse m0: three VTA-DA sessions. Mouse m1: one session in VTA-DA and
+    one in SNc-DA (the same session, recorded from two cohorts)."""
+    return pd.DataFrame({
+        'eid': ['e0', 'e1', 'e2', 'e3', 'e3'],
+        'subject': ['m0', 'm0', 'm0', 'm1', 'm1'],
+        'target_NM': ['VTA-DA', 'VTA-DA', 'VTA-DA', 'VTA-DA', 'SNc-DA'],
+        'b': [0.1, 0.2, 0.6, 0.5, 0.5],
     })
-    return group
 
 
-def _make_mock_group_with_performance_multi():
-    """Build a mock group with multiple sessions per subject per target_NM."""
-    from iblnm.data import PhotometrySessionGroup
-    rng = np.random.default_rng(0)
-    subjects = ['subj-0', 'subj-1', 'subj-2']
-    target_nms = ['VTA-DA', 'LC-NE']
-    rows = []
-    perf_rows = []
-    eid_idx = 0
-    for tnm in target_nms:
-        for subj in subjects:
-            for _ in range(4):  # 4 sessions per subject per target
-                eid = f'eid-{eid_idx}'
-                rows.append({
-                    'eid': eid,
-                    'subject': subj,
-                    'brain_region': [tnm.split('-')[0]],
-                    'hemisphere': ['l'],
-                    'target_NM': [tnm],
-                    'NM': tnm.split('-')[1],
-                    'session_type': 'biased',
-                    'start_time': '2024-01-01T10:00:00',
-                    'day_n': eid_idx,
-                    'number': 1,
-                    'task_protocol': 'biased_protocol',
-                })
-                perf_rows.append({
-                    'eid': eid,
-                    'fraction_correct': rng.uniform(0.6, 0.9),
-                    'psych_50_bias': rng.uniform(-10, 10),
-                    'psych_50_threshold': rng.uniform(10, 50),
-                    'psych_50_lapse_left': rng.uniform(0, 0.15),
-                    'psych_50_lapse_right': rng.uniform(0, 0.15),
-                })
-                eid_idx += 1
-    df = pd.DataFrame(rows)
-    group = PhotometrySessionGroup(df, one=MagicMock())
-    group.filter_sessions(
-        session_types=False, qc_blockers=set(), targetnms=False,
-        min_performance=False, required_contrasts=False, photometry_qc=False,
-    )
-    group.performance = pd.DataFrame(perf_rows)
-    return group
+class TestMouseMeans:
 
+    def test_mouse_mean_is_the_mean_of_its_sessions_per_cohort(self):
+        from iblnm.vis import mouse_means
+        mice = mouse_means(_feature_sessions())
+
+        m0 = mice.query("subject == 'm0'")
+        assert m0['target_NM'].tolist() == ['VTA-DA']
+        assert m0['b'].item() == pytest.approx(0.3)
+
+    def test_two_cohort_mouse_yields_one_point_in_each(self):
+        from iblnm.vis import mouse_means
+        mice = mouse_means(_feature_sessions())
+
+        m1 = mice.query("subject == 'm1'").set_index('target_NM')['b']
+        assert m1.to_dict() == pytest.approx({'VTA-DA': 0.5, 'SNc-DA': 0.5})
+
+
+class TestPlotFeatureComparison:
+
+    MEANS = pd.DataFrame({
+        'feature': 'b', 'target_NM': ['VTA-DA', 'SNc-DA'],
+        'mean': [0.35, 0.5], 'ci_low': [0.1, 0.3], 'ci_high': [0.6, 0.7]})
+
+    def _draw(self):
+        from iblnm.vis import mouse_means, plot_feature_comparison
+        return plot_feature_comparison(mouse_means(_feature_sessions()),
+                                       self.MEANS, 'b')
+
+    def test_ci_bar_spans_the_cohort_means_interval(self):
+        from matplotlib.container import ErrorbarContainer
+        fig = self._draw()
+        ax = fig.axes[0]
+        ticks = dict(zip([t.get_text() for t in ax.get_xticklabels()],
+                         ax.get_xticks()))
+
+        bars = {}
+        for container in ax.containers:
+            assert isinstance(container, ErrorbarContainer)
+            (x, low), (_, high) = container.lines[2][0].get_segments()[0]
+            bars[x] = (low, high)
+        assert len(fig.axes) == 1
+        assert bars[ticks['VTA-DA']] == pytest.approx((0.1, 0.6))
+        assert bars[ticks['SNc-DA']] == pytest.approx((0.3, 0.7))
+        plt.close(fig)
+
+    def test_mouse_means_are_drawn_at_their_cohort(self):
+        from matplotlib.collections import PathCollection
+        fig = self._draw()
+        ax = fig.axes[0]
+        ticks = dict(zip([t.get_text() for t in ax.get_xticklabels()],
+                         ax.get_xticks()))
+
+        points = np.vstack([np.asarray(c.get_offsets()) for c in ax.collections
+                            if isinstance(c, PathCollection)])
+        vta = points[np.abs(points[:, 0] - ticks['VTA-DA']) < 0.4, 1]
+        snc = points[np.abs(points[:, 0] - ticks['SNc-DA']) < 0.4, 1]
+        assert sorted(vta) == pytest.approx([0.3, 0.5])
+        assert snc == pytest.approx([0.5])
+        plt.close(fig)
+
+
+class TestPlotDecodingNull:
+
+    def test_marks_the_score_and_chance_over_the_null_histogram(self):
+        from iblnm.vis import plot_decoding_null
+        null = np.array([0.4, 0.45, 0.5, 0.5, 0.55])
+
+        fig = plot_decoding_null(null, 0.72, 0.25)
+
+        ax = fig.axes[0]
+        assert len(fig.axes) == 1
+        assert sum(patch.get_height() for patch in ax.patches) == len(null)
+        assert sorted(line.get_xdata()[0] for line in ax.get_lines()) == \
+            pytest.approx([0.25, 0.72])
+        plt.close(fig)
+
+
+# =============================================================================
+# _assemble_rt_trials fixtures
+# =============================================================================
 
 def _make_rt_trials():
     """Response-time trials matching the performance fixture's six eids:
@@ -2661,49 +2666,6 @@ class TestAssembleRtTrials:
         from iblnm.vis import _assemble_rt_trials
         df = _assemble_rt_trials(_make_rt_trials())
         assert set(df['probabilityLeft'].unique()) == {0.2, 0.5, 0.8}
-
-
-# =============================================================================
-# plot_target_comparison
-# =============================================================================
-
-class TestPlotTargetComparison:
-
-    def test_returns_figure(self):
-        from iblnm.vis import plot_target_comparison
-        group = _make_mock_group_with_performance()
-        params = ['fraction_correct', 'psych_50_bias']
-        labels = ['fraction correct', 'bias']
-        fig = plot_target_comparison(group, params, labels)
-        assert isinstance(fig, plt.Figure)
-        plt.close('all')
-
-    def test_one_panel_per_param(self):
-        from iblnm.vis import plot_target_comparison
-        group = _make_mock_group_with_performance()
-        params = ['fraction_correct', 'psych_50_bias', 'psych_50_threshold']
-        labels = ['fraction correct', 'bias', 'threshold']
-        fig = plot_target_comparison(group, params, labels)
-        titles = [ax.get_title() for ax in fig.axes if ax.get_visible()]
-        for label in labels:
-            assert label in titles
-        plt.close('all')
-
-    def test_subject_errorbars_present(self):
-        """Each target-NM should have per-subject mean+CI errorbars overlaid."""
-        from iblnm.vis import plot_target_comparison
-        group = _make_mock_group_with_performance_multi()
-        params = ['fraction_correct']
-        labels = ['fraction correct']
-        fig = plot_target_comparison(group, params, labels)
-        ax = fig.axes[0]
-        # ErrorbarContainer objects appear as ax.containers entries
-        from matplotlib.container import ErrorbarContainer
-        errorbar_containers = [c for c in ax.containers
-                               if isinstance(c, ErrorbarContainer)]
-        # 2 target_NMs, 3 subjects each → 6 errorbar containers
-        assert len(errorbar_containers) == 6
-        plt.close('all')
 
 
 # =========================================================================
