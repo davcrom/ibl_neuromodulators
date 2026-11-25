@@ -648,7 +648,10 @@ def mean_similarity_by_target(sim_matrix, labels, subjects=None):
 
 # saga fits both the l1 and the l2 penalty; balanced weights stop the
 # majority class from setting the score.
-_DECODER_SOLVER_KWARGS = {'solver': 'saga', 'max_iter': 5000, 'class_weight': 'balanced'}
+# saga visits samples in a random order; the fixed seed makes every decoder
+# fit, and so every result built on it, reproducible.
+_DECODER_SOLVER_KWARGS = {'solver': 'saga', 'max_iter': 5000,
+                          'class_weight': 'balanced', 'random_state': 0}
 # The C grid ``decode_labels`` searches when C is None.
 DECODER_C_GRID = np.logspace(-3, 3, 10)
 

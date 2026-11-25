@@ -1261,6 +1261,17 @@ class TestCTuning:
         result = decode_labels(mat, labels, subjects, penalty='l1', C=[0.01, 100.0])
         assert result['best_C'] in [0.01, 100.0]
 
+    def test_repeated_tuned_decodes_are_identical(self):
+        """saga shuffles its updates; the solver seed makes a rerun exact."""
+        from iblnm.analysis import decode_labels
+        mat, labels, groups = _planted_means_data()
+        runs = [decode_labels(mat, labels, groups, penalty='l2', C=None)
+                for _ in range(5)]
+        assert len({run['best_C'] for run in runs}) == 1
+        for run in runs[1:]:
+            pd.testing.assert_frame_equal(run['coefficients'],
+                                          runs[0]['coefficients'])
+
     def test_none_C_searches_default_grid(self, monkeypatch):
         import sklearn.linear_model
         from iblnm.analysis import DECODER_C_GRID, decode_labels
