@@ -97,7 +97,7 @@ def fitted(group, monkeypatch):
             'feature', 'cohort_a', 'cohort_b', 'difference', 'p_value',
             'q_value'])
 
-    def decode_target(features, columns, penalty, Cs, permute,
+    def decode_target(features, columns, penalty, C, permute,
                       n_permutations, seed):
         calls['decode_target'] = (features, columns, penalty)
         labels = pd.Series(TARGETS * 2)

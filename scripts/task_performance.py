@@ -172,9 +172,10 @@ def process(group: PhotometrySessionGroup, data_dir: Path) -> None:
     print("Decoding cohorts...")
     features = group.psychometric.merge(
         group.chronometric.drop(columns='subject'), on='eid')
-    group.decode_target(features, FEATURES, 'l2', None,
-                        group_label_permutation, N_DECODING_PERMUTATIONS,
-                        TASK_PERFORMANCE_SEED)
+    group.decode_target(features, FEATURES, 'l2', C=None,
+                        permute=group_label_permutation,
+                        n_permutations=N_DECODING_PERMUTATIONS,
+                        seed=TASK_PERFORMANCE_SEED)
 
     write_result_frames({
         **{name: getattr(group, name) for name in (

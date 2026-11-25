@@ -947,7 +947,7 @@ class TestDecodeLabels:
         mat = pd.DataFrame(data, index=index, columns=[f'f{i}' for i in range(n_feat)])
         labels = pd.Series(np.where(group_ids % 2 == 0, 'A', 'B'), index=index)
         groups = pd.Series([f's{g}' for g in group_ids], index=index)
-        result = decode_labels(mat, labels, groups, penalty='l2')
+        result = decode_labels(mat, labels, groups, penalty='l2', C=None)
         assert abs(result['balanced_accuracy'] - 0.5) < 0.2
 
     def test_requires_two_classes(self):
@@ -1077,12 +1077,12 @@ def _make_unit_data(signal, n_units=12, rows_per_unit=2, seed=0):
     return mat, labels, pd.Series(units, index=index)
 
 
-def _null_decoder(signal, n_permutations=19, seed=0):
+def _null_decoder(signal, n_permutations=19, seed=0, C=1.0):
     from iblnm.analysis import Decoder
     mat, labels, units = _make_unit_data(signal)
     permute = partial(group_label_permutation, units.to_numpy(), labels.to_numpy())
     return Decoder(
-        mat, labels, units, penalty='l2', Cs=[1.0], permute=permute,
+        mat, labels, units, penalty='l2', C=C, permute=permute,
         n_permutations=n_permutations, seed=seed,
     ).fit()
 
@@ -1092,7 +1092,7 @@ class TestDecoder:
     def test_fit_stores_attributes(self):
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
+        decoder = Decoder(mat, labels, subjects, penalty='l1')
         decoder.fit()
         assert hasattr(decoder, 'accuracy')
         assert hasattr(decoder, 'balanced_accuracy')
@@ -1104,14 +1104,14 @@ class TestDecoder:
     def test_fit_perfect_accuracy(self):
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
+        decoder = Decoder(mat, labels, subjects, penalty='l1')
         decoder.fit()
         assert decoder.accuracy == 1.0
 
     def test_no_permute_leaves_no_null(self):
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None).fit()
+        decoder = Decoder(mat, labels, subjects, penalty='l1').fit()
         assert decoder.null is None
         assert decoder.p_value is None
 
@@ -1133,7 +1133,7 @@ class TestDecoder:
     def test_unique_contribution_returns_dataframe(self):
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
+        decoder = Decoder(mat, labels, subjects, penalty='l1')
         decoder.fit()
         contrib = decoder.unique_contribution()
         assert isinstance(contrib, pd.DataFrame)
@@ -1143,7 +1143,7 @@ class TestDecoder:
     def test_unique_contribution_stored_as_attribute(self):
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
+        decoder = Decoder(mat, labels, subjects, penalty='l1')
         decoder.fit()
         decoder.unique_contribution()
         assert hasattr(decoder, 'contributions')
@@ -1211,39 +1211,72 @@ class TestCTuning:
         assert isinstance(result['best_C'], float)
         assert result['best_C'] > 0
 
-    def test_decoder_stores_best_C(self):
-        """Decoder.fit() should store best_C_ attribute."""
+    def test_decoder_default_C_is_one(self):
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
-        decoder.fit()
-        assert hasattr(decoder, 'best_C_')
-        assert decoder.best_C_ > 0
+        decoder = Decoder(mat, labels, subjects, penalty='l1').fit()
+        assert decoder.best_C_ == 1.0
+
+    def test_decoder_searches_C_grid_in_fit_and_every_shuffle(self, monkeypatch):
+        import sklearn.linear_model
+        searched = []
+
+        class RecordingCV(sklearn.linear_model.LogisticRegressionCV):
+            def fit(self, X, y):
+                searched.append(list(self.Cs))
+                return super().fit(X, y)
+
+        monkeypatch.setattr(sklearn.linear_model, 'LogisticRegressionCV', RecordingCV)
+        _, _, units = _make_unit_data(signal=0.0)
+        _null_decoder(signal=0.0, n_permutations=3, C=[0.01, 100.0])
+        assert len(searched) == 4 * units.nunique()
+        assert all(grid == [0.01, 100.0] for grid in searched)
 
     def test_unique_contribution_uses_best_C(self):
         """unique_contribution should use best_C_ from fit, not retune."""
         from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
+        decoder = Decoder(mat, labels, subjects, penalty='l1')
         decoder.fit()
         decoder.unique_contribution()
         # full_accuracy in contributions should match decoder.accuracy
         # (same C used, same data)
         assert decoder.contributions['full_accuracy'].iloc[0] == decoder.accuracy
 
-    def test_fixed_C_skips_tuning(self):
-        """When C is passed explicitly, decode_labels should use it."""
+    def test_default_C_is_fixed_at_one(self):
         from iblnm.analysis import decode_labels
         mat, labels, subjects = _make_separable_data()
-        result = decode_labels(mat, labels, subjects, penalty='l1', C=1.0)
+        result = decode_labels(mat, labels, subjects, penalty='l1')
         assert result['best_C'] == 1.0
 
-    def test_custom_Cs_grid(self):
-        """Custom Cs grid should be searched."""
+    def test_float_C_is_used_as_given(self):
         from iblnm.analysis import decode_labels
         mat, labels, subjects = _make_separable_data()
-        result = decode_labels(mat, labels, subjects, penalty='l1', Cs=[0.01, 100.0])
+        result = decode_labels(mat, labels, subjects, penalty='l1', C=0.3)
+        assert result['best_C'] == 0.3
+
+    def test_sequence_C_is_searched(self):
+        from iblnm.analysis import decode_labels
+        mat, labels, subjects = _make_separable_data()
+        result = decode_labels(mat, labels, subjects, penalty='l1', C=[0.01, 100.0])
         assert result['best_C'] in [0.01, 100.0]
+
+    def test_none_C_searches_default_grid(self, monkeypatch):
+        import sklearn.linear_model
+        from iblnm.analysis import DECODER_C_GRID, decode_labels
+        searched = []
+
+        class RecordingCV(sklearn.linear_model.LogisticRegressionCV):
+            def fit(self, X, y):
+                searched.append(self.Cs)
+                return super().fit(X, y)
+
+        monkeypatch.setattr(sklearn.linear_model, 'LogisticRegressionCV', RecordingCV)
+        mat, labels, groups = _planted_means_data()
+        decode_labels(mat, labels, groups, penalty='l2', C=None)
+        assert searched
+        for grid in searched:
+            np.testing.assert_array_equal(grid, DECODER_C_GRID)
 
 
 class TestLeaveOneSubjectOutGrouping:

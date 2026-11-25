@@ -6433,8 +6433,7 @@ class TestDecodeTarget:
 
     def _decode_responses(self, group, **kwargs):
         features = group.get_response_features(min_trials=1)
-        return group.decode_target(features, features.columns, 'l2', None,
-                                   **kwargs)
+        return group.decode_target(features, features.columns, 'l2', **kwargs)
 
     def test_response_features_decoded_with_contributions(
             self, response_group):
@@ -6449,8 +6448,10 @@ class TestDecodeTarget:
 
     def test_permutation_null_and_p_value(self, response_group):
         from iblnm.analysis import group_label_permutation
-        self._decode_responses(response_group, permute=group_label_permutation,
+        self._decode_responses(response_group, C=None,
+                               permute=group_label_permutation,
                                n_permutations=5, seed=0)
+        assert response_group.decoder.C is None
         assert len(response_group.decoder.null) == 5
         assert 0 < response_group.decoder.p_value <= 1
 
@@ -6471,7 +6472,8 @@ class TestDecodeTarget:
         rng = np.random.default_rng(0)
         features = catalog[['eid', 'subject']].assign(
             b=rng.normal(size=6), speed=rng.normal(size=6))
-        decoder = group.decode_target(features, ['b', 'speed'], 'l2', None)
+        decoder = group.decode_target(features, ['b', 'speed'], 'l2')
+        assert decoder.C == 1.0
         assert decoder.features.columns.tolist() == ['b', 'speed']
         rows = sorted(zip(decoder.labels.index.get_level_values('eid'),
                           decoder.labels, decoder.groups))

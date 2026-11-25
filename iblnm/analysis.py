@@ -649,6 +649,8 @@ def mean_similarity_by_target(sim_matrix, labels, subjects=None):
 # saga fits both the l1 and the l2 penalty; balanced weights stop the
 # majority class from setting the score.
 _DECODER_SOLVER_KWARGS = {'solver': 'saga', 'max_iter': 5000, 'class_weight': 'balanced'}
+# The C grid ``decode_labels`` searches when C is None.
+DECODER_C_GRID = np.logspace(-3, 3, 10)
 
 
 def _inner_group_splits(groups: np.ndarray, y_enc: np.ndarray) -> list:
@@ -668,8 +670,8 @@ def _inner_group_splits(groups: np.ndarray, y_enc: np.ndarray) -> list:
 
 def decode_labels(features: pd.DataFrame, labels: pd.Series,
                   groups: pd.Series, penalty: str,
-                  Cs: Sequence[float] | None = None,
-                  normalize: bool = True, C: float | None = None) -> dict:
+                  C: float | Sequence[float] | None = 1.0,
+                  normalize: bool = True) -> dict:
     """Decode labels from features by leave-one-group-out logistic regression.
 
     Parameters
@@ -684,14 +686,13 @@ def decode_labels(features: pd.DataFrame, labels: pd.Series,
         group's identity cannot leak into the score.
     penalty : {'l1', 'l2'}
         Regularization passed to the ``saga`` solver.
-    Cs : list of float, optional
-        Grid of C values searched by inner CV. Defaults to
-        ``np.logspace(-3, 3, 10)``.
+    C : float, sequence of float, or None
+        Inverse regularization strength. A float is used as given in every
+        fold. A sequence is a grid searched per fold by the inner splits;
+        None searches ``DECODER_C_GRID``.
     normalize : bool
         If True (default), z-score features within each CV fold (fit on
         train, transform both train and test).
-    C : float, optional
-        Fixed regularization strength. Skips tuning when provided.
 
     Returns
     -------
@@ -705,8 +706,8 @@ def decode_labels(features: pd.DataFrame, labels: pd.Series,
     from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix
     from sklearn.preprocessing import LabelEncoder, StandardScaler
 
-    if Cs is None:
-        Cs = np.logspace(-3, 3, 10).tolist()
+    fixed_C = np.isscalar(C)
+    Cs = DECODER_C_GRID if C is None else C
 
     clean = features.dropna()
     y = labels.loc[clean.index]
@@ -722,8 +723,6 @@ def decode_labels(features: pd.DataFrame, labels: pd.Series,
     logo = LeaveOneGroupOut()
     all_preds = np.full(len(y_enc), -1, dtype=int)
     fold_Cs = []
-
-    fixed_C = C is not None
 
     for train_idx, test_idx in logo.split(X, y_enc, groups):
         # Skip folds where train set doesn't contain all classes
@@ -828,9 +827,10 @@ class Decoder:
     groups : pd.Series
         Group per row (e.g. mouse), held out whole by the cross-validation.
     penalty : {'l1', 'l2'}
-    Cs : list of float or None
-        C grid tuned by inner cross-validation; None takes
-        ``decode_labels``' default grid.
+    C : float, sequence of float, or None
+        As in :func:`decode_labels`: a float is fixed, a sequence is a grid
+        tuned per fold, None tunes ``DECODER_C_GRID``. Every shuffle is
+        decoded the same way.
     permute : callable, optional
         ``rng -> labels``: one shuffled label array aligned to ``labels``.
         It carries the shuffle scheme; the caller binds its units and labels.
@@ -842,14 +842,15 @@ class Decoder:
     """
 
     def __init__(self, features: pd.DataFrame, labels: pd.Series,
-                 groups: pd.Series, penalty: str, Cs: Sequence[float] | None,
+                 groups: pd.Series, penalty: str,
+                 C: float | Sequence[float] | None = 1.0,
                  permute: Callable[[np.random.Generator], np.ndarray] | None = None,
                  n_permutations: int = 0, seed: int | None = None):
         self.features = features
         self.labels = labels
         self.groups = groups
         self.penalty = penalty
-        self.Cs = Cs
+        self.C = C
         self.permute = permute
         self.n_permutations = n_permutations
         self.seed = seed
@@ -863,7 +864,7 @@ class Decoder:
         without ``permute``.
         """
         result = decode_labels(
-            self.features, self.labels, self.groups, self.penalty, self.Cs,
+            self.features, self.labels, self.groups, self.penalty, self.C,
         )
         self.accuracy = result['accuracy']
         self.balanced_accuracy = result['balanced_accuracy']
@@ -887,7 +888,7 @@ class Decoder:
     def _shuffled_score(self, labels: np.ndarray) -> float:
         shuffled = pd.Series(labels, index=self.labels.index)
         return decode_labels(
-            self.features, shuffled, self.groups, self.penalty, self.Cs,
+            self.features, shuffled, self.groups, self.penalty, self.C,
         )['balanced_accuracy']
 
     def unique_contribution(self):
@@ -2887,7 +2888,7 @@ def feature_unique_contribution(response_matrix, labels, subjects, penalty,
     if C is None:
         # Fall back to CV to determine C
         result = decode_labels(response_matrix, labels, subjects,
-                               penalty=penalty, normalize=normalize)
+                               penalty=penalty, C=None, normalize=normalize)
         C = result['best_C']
 
     clean = response_matrix.dropna()

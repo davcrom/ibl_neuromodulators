@@ -5502,7 +5502,8 @@ class PhotometrySessionGroup:
         return self.similarity_matrix
 
     def decode_target(self, features: pd.DataFrame, columns: Sequence[str],
-                      penalty: str, Cs: Sequence[float] | None,
+                      penalty: str,
+                      C: float | Sequence[float] | None = 1.0,
                       permute: Callable | None = None,
                       n_permutations: int = 0,
                       seed: int | None = None) -> analysis.Decoder:
@@ -5524,8 +5525,9 @@ class PhotometrySessionGroup:
         columns : sequence of str
             Feature columns to decode from.
         penalty : {'l1', 'l2'}
-        Cs : sequence of float or None
-            C grid tuned by inner cross-validation; None takes the default.
+        C : float, sequence of float, or None
+            As in :func:`analysis.decode_labels`: a float is fixed, a
+            sequence is a grid tuned per fold, None tunes the default grid.
         permute : callable, optional
             ``(units, labels, rng) -> labels``, e.g.
             :func:`analysis.group_label_permutation`. Its units are
@@ -5555,7 +5557,7 @@ class PhotometrySessionGroup:
             units = frame.groupby(['subject', 'target_NM']).ngroup().to_numpy()
             permute = partial(permute, units, labels.to_numpy())
         self.decoder = analysis.Decoder(
-            frame[columns], labels, frame['subject'], penalty, Cs,
+            frame[columns], labels, frame['subject'], penalty, C,
             permute=permute, n_permutations=n_permutations, seed=seed)
         self.decoder.fit()
         self.decoder.unique_contribution()
