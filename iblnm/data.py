@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -5500,48 +5501,62 @@ class PhotometrySessionGroup:
         self.similarity_matrix = cosine_similarity_matrix(self.response_features)
         return self.similarity_matrix
 
-    def decode_target(self, **kwargs):
-        """Decode target-NM from response features.
+    def decode_target(self, features: pd.DataFrame, columns: Sequence[str],
+                      penalty: str, Cs: Sequence[float] | None,
+                      permute: Callable | None = None,
+                      n_permutations: int = 0,
+                      seed: int | None = None) -> analysis.Decoder:
+        """Decode each row's cohort (`target_NM`) from its features.
 
-        Creates a ``Decoder``, fits it with leave-one-subject-out CV,
-        and computes feature unique contributions. Stores the decoder as
-        ``self.decoder``.
-
-        Calls ``get_response_features`` if not already computed.
+        Labels and groups (`subject`) come from `self.recordings`. A frame
+        indexed by recording (`eid`, `target_NM`, `fiber_idx`) keeps one row
+        per recording; a frame carrying an `eid` column (one row per session)
+        enters each cohort the session has a fiber in, once per cohort. Rows
+        with a NaN in `columns` are dropped before decoding, so the shuffle
+        reassigns labels only among the rows decoded. Stores the fitted
+        :class:`analysis.Decoder`, with its feature unique contributions, as
+        `self.decoder`.
 
         Parameters
         ----------
-        **kwargs
-            Forwarded to ``get_response_features`` if needed.
+        features : pandas.DataFrame
+            Keyed by recording (index) or by session (`eid` column).
+        columns : sequence of str
+            Feature columns to decode from.
+        penalty : {'l1', 'l2'}
+        Cs : sequence of float or None
+            C grid tuned by inner cross-validation; None takes the default.
+        permute : callable, optional
+            ``(units, labels, rng) -> labels``, e.g.
+            :func:`analysis.group_label_permutation`. Its units are
+            (`subject`, `target_NM`) pairs, so a mouse in two cohorts is two
+            units. None skips the null.
+        n_permutations : int
+        seed : int, optional
+            Seeds the shuffles.
 
         Returns
         -------
-        Decoder
-            Fitted decoder with results as attributes.
+        analysis.Decoder
+            `self.decoder`.
         """
-        from iblnm.analysis import Decoder
-
-        if self.response_features is None:
-            self.get_response_features(**kwargs)
-
-        # Labels from the index; subjects looked up from recordings
-        labels = self.response_features.index.get_level_values('target_NM')
-        labels = pd.Series(labels.values, index=self.response_features.index)
-
-        recs = self.recordings.copy()
-        if 'fiber_idx' not in recs.columns:
-            recs['fiber_idx'] = 0
-        idx_cols = ['eid', 'target_NM', 'fiber_idx']
-        rec_indexed = (
-            recs[idx_cols + ['subject']]
-            .drop_duplicates(subset=idx_cols)
-            .set_index(idx_cols)
-        )
-        subjects = rec_indexed['subject'].reindex(self.response_features.index)
-
-        self.decoder = Decoder(
-            self.response_features, labels, subjects, penalty='l1', Cs=None,
-        )
+        rows = features if 'eid' in features.columns else features.reset_index()
+        keys = [key for key in ('eid', 'target_NM', 'fiber_idx')
+                if key in rows.columns]
+        index = list(dict.fromkeys([*keys, 'target_NM']))
+        frame = (self.recordings[[*index, 'subject']]
+                 .drop_duplicates(index)
+                 .merge(rows.drop(columns='subject', errors='ignore'), on=keys)
+                 .dropna(subset=columns)
+                 .set_index(index))
+        labels = pd.Series(frame.index.get_level_values('target_NM'),
+                           index=frame.index)
+        if permute is not None:
+            units = frame.groupby(['subject', 'target_NM']).ngroup().to_numpy()
+            permute = partial(permute, units, labels.to_numpy())
+        self.decoder = analysis.Decoder(
+            frame[columns], labels, frame['subject'], penalty, Cs,
+            permute=permute, n_permutations=n_permutations, seed=seed)
         self.decoder.fit()
         self.decoder.unique_contribution()
         return self.decoder

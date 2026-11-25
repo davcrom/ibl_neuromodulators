@@ -6422,27 +6422,63 @@ def _make_decode_recordings(n_per_class=2):
 
 class TestDecodeTarget:
 
-    def test_creates_decoder_attribute(self, tmp_path):
+    @pytest.fixture
+    def response_group(self, tmp_path):
         from iblnm.data import PhotometrySessionGroup
-        from iblnm.analysis import Decoder
         recs = _make_decode_recordings(n_per_class=3)
         for _, rec in recs.iterrows():
             _write_h5(tmp_path / f'{rec["eid"]}.h5', n_trials=200,
-                       seed=hash(rec['eid']) % 1000)
-        group = PhotometrySessionGroup(recs, one=MagicMock(), h5_dir=tmp_path)
-        group.decode_target(min_trials=1)
-        assert isinstance(group.decoder, Decoder)
+                      seed=hash(rec['eid']) % 1000)
+        return PhotometrySessionGroup(recs, one=MagicMock(), h5_dir=tmp_path)
 
-    def test_decoder_has_contributions(self, tmp_path):
+    def _decode_responses(self, group, **kwargs):
+        features = group.get_response_features(min_trials=1)
+        return group.decode_target(features, features.columns, 'l2', None,
+                                   **kwargs)
+
+    def test_response_features_decoded_with_contributions(
+            self, response_group):
+        from iblnm.analysis import Decoder
+        self._decode_responses(response_group)
+        decoder = response_group.decoder
+        assert isinstance(decoder, Decoder)
+        features = response_group.response_features
+        assert (decoder.labels.to_numpy()
+                == features.index.get_level_values('target_NM')).all()
+        assert isinstance(decoder.contributions, pd.DataFrame)
+
+    def test_permutation_null_and_p_value(self, response_group):
+        from iblnm.analysis import group_label_permutation
+        self._decode_responses(response_group, permute=group_label_permutation,
+                               n_permutations=5, seed=0)
+        assert len(response_group.decoder.null) == 5
+        assert 0 < response_group.decoder.p_value <= 1
+
+    def test_per_session_frame_enters_each_cohort_of_its_fibers(self):
+        """Six sessions of six mice over two cohorts; eid-0 also has a
+        DR-5HT fiber, so it enters both cohorts and the decoder sees seven
+        rows grouped by subject."""
         from iblnm.data import PhotometrySessionGroup
-        recs = _make_decode_recordings(n_per_class=3)
-        for _, rec in recs.iterrows():
-            _write_h5(tmp_path / f'{rec["eid"]}.h5', n_trials=200,
-                       seed=hash(rec['eid']) % 1000)
-        group = PhotometrySessionGroup(recs, one=MagicMock(), h5_dir=tmp_path)
-        group.decode_target(min_trials=1)
-        assert hasattr(group.decoder, 'contributions')
-        assert isinstance(group.decoder.contributions, pd.DataFrame)
+        cohorts = [['VTA-DA', 'DR-5HT'], ['VTA-DA'], ['VTA-DA'],
+                   ['DR-5HT'], ['DR-5HT'], ['DR-5HT']]
+        catalog = pd.DataFrame({
+            'eid': [f'eid-{i}' for i in range(6)],
+            'subject': [f'mouse-{i}' for i in range(6)],
+            'target_NM': cohorts,
+            'brain_region': [[t.split('-')[0] for t in c] for c in cohorts],
+            'hemisphere': [['r'] * len(c) for c in cohorts]})
+        group = PhotometrySessionGroup(catalog)
+        rng = np.random.default_rng(0)
+        features = catalog[['eid', 'subject']].assign(
+            b=rng.normal(size=6), speed=rng.normal(size=6))
+        decoder = group.decode_target(features, ['b', 'speed'], 'l2', None)
+        assert decoder.features.columns.tolist() == ['b', 'speed']
+        rows = sorted(zip(decoder.labels.index.get_level_values('eid'),
+                          decoder.labels, decoder.groups))
+        expected = sorted(
+            (f'eid-{i}', target, f'mouse-{i}')
+            for i, targets in enumerate(cohorts) for target in targets)
+        assert rows == expected
 
 
 class TestCompareCohorts:
