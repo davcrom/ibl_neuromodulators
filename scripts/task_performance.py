@@ -25,7 +25,7 @@ from matplotlib import pyplot as plt
 
 from iblnm.analysis import group_label_permutation
 from iblnm.config import (
-    FIGURE_DPI, N_BOOTSTRAP, N_DECODING_PERMUTATIONS,
+    DECODING_C, FIGURE_DPI, N_BOOTSTRAP, N_DECODING_PERMUTATIONS,
     PSYCHOMETRIC_CURVE_CONTRASTS, PSYCHOMETRIC_LAPSE_PRIOR,
     SESSIONS_FPATH, SESSIONS_H5_DIR, TASK_PERFORMANCE_DIR,
     TASK_PERFORMANCE_FIGURES_DIR, TASK_PERFORMANCE_SEED,
@@ -172,7 +172,7 @@ def process(group: PhotometrySessionGroup, data_dir: Path) -> None:
     print("Decoding cohorts...")
     features = group.psychometric.merge(
         group.chronometric.drop(columns='subject'), on='eid')
-    group.decode_target(features, FEATURES, 'l2', C=None,
+    group.decode_target(features, FEATURES, 'l2', C=DECODING_C,
                         permute=group_label_permutation,
                         n_permutations=N_DECODING_PERMUTATIONS,
                         seed=TASK_PERFORMANCE_SEED)

@@ -99,7 +99,7 @@ def fitted(group, monkeypatch):
 
     def decode_target(features, columns, penalty, C, permute,
                       n_permutations, seed):
-        calls['decode_target'] = (features, columns, penalty)
+        calls['decode_target'] = (features, columns, penalty, C)
         labels = pd.Series(TARGETS * 2)
         group.decoder = MagicMock(
             balanced_accuracy=0.75, p_value=0.04, best_C_=0.1,
@@ -153,11 +153,12 @@ class TestProcess:
                                                       tmp_path):
         process(group, tmp_path)
 
-        features, columns, penalty = fitted['decode_target']
+        features, columns, penalty, C = fitted['decode_target']
         assert columns == task_performance.FEATURES
         assert set(columns) <= set(features.columns)
         assert len(features) == 4
         assert penalty == 'l2'
+        assert C == 1.0
 
     def test_config_holds_the_criteria_and_counts(self, group, fitted,
                                                   tmp_path):
