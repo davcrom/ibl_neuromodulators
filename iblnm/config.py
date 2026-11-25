@@ -19,6 +19,8 @@ RESULTS_DIR = PROJECT_ROOT / 'results'
 EXPORTS_DIR = PROJECT_ROOT / 'exports'  # one {stem}.zip per export config
 RESPONSES_DIR = RESULTS_DIR / 'response_encoding'
 RESPONSE_FIGURES_DIR = PROJECT_ROOT / 'figures/response_encoding'
+TASK_PERFORMANCE_DIR = RESULTS_DIR / 'task_performance'
+TASK_PERFORMANCE_FIGURES_DIR = PROJECT_ROOT / 'figures' / 'task_performance'
 # `scripts/response_encoding.py` runs one RESPONSES window per invocation and writes
 # its tables and figures under a subdirectory of each of those two, named for
 # the window.
@@ -395,6 +397,11 @@ MIN_BLOCK_LENGTH = 10  # minimum trials per bias block (flag sessions with short
 PSYCHOMETRIC_LAPSE_PRIOR = (1, 10)
 # Parametric-bootstrap simulations per cohort test of a session feature.
 N_BOOTSTRAP = 1000
+# Mouse-level label shuffles in the null of the cohort decoder.
+N_DECODING_PERMUTATIONS = 1000
+# Seeds the cohort tests' bootstrap and the decoder's shuffles in
+# `scripts/task_performance.py`.
+TASK_PERFORMANCE_SEED = 0
 EVENT_TIMES = ['goCue_times', 'firstMovement_times', 'feedback_times']
 EVENT_COMPLETENESS_THRESHOLD = 0.9
 

@@ -1,18 +1,16 @@
-"""Tests for scripts/task_performance.py panel builders."""
+"""Tests for scripts/task_performance.py: CLI, --process writes, --plot reads."""
+import json
 from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
 import pytest
-import matplotlib
-matplotlib.use('Agg')
-from matplotlib import pyplot as plt
 
-from iblnm.config import AXES_SIZES, STIM_ONSET_EVENT
-from iblnm.data import PhotometrySession, PhotometrySessionGroup
+from iblnm.data import PhotometrySessionGroup
+from scripts import task_performance
 from scripts.task_performance import (
-    comparison_panels, performance_panels,
-    response_time_trials, session_response_times,
+    RESULT_FPATHS, parse_args, plot, process, read_result_frames,
+    result_paths,
 )
 
 TARGETS = ['VTA-DA', 'LC-NE']
@@ -24,166 +22,204 @@ TARGETS = ['VTA-DA', 'LC-NE']
 
 @pytest.fixture
 def group():
-    """Six sessions, three per target-NM, with 50-50 performance scores."""
+    """Four sessions, two per target-NM, one mouse each."""
     rows = [{
         'eid': f'eid-{i}',
-        'subject': f'subj-{i % 3}',
-        'brain_region': [TARGETS[i // 3].split('-')[0]],
+        'subject': f'subj-{i}',
+        'brain_region': [TARGETS[i // 2].split('-')[0]],
         'hemisphere': ['l'],
-        'target_NM': [TARGETS[i // 3]],
-        'NM': TARGETS[i // 3].split('-')[1],
+        'target_NM': [TARGETS[i // 2]],
+        'NM': TARGETS[i // 2].split('-')[1],
         'session_type': 'biased',
         'start_time': '2024-01-01T10:00:00',
         'day_n': i,
         'number': 1,
         'task_protocol': 'biased_protocol',
-    } for i in range(6)]
+    } for i in range(4)]
     group = PhotometrySessionGroup(pd.DataFrame(rows), one=MagicMock())
     group.filter_sessions(
         session_types=False, qc_blockers=set(), targetnms=False,
         min_performance=False, required_contrasts=False, photometry_qc=False,
     )
-    rng = np.random.default_rng(0)
-    group.performance = pd.DataFrame({
-        'eid': [f'eid-{i}' for i in range(6)],
-        'fraction_correct': rng.uniform(0.6, 0.9, 6),
-        'psych_50_bias': rng.uniform(-10, 10, 6),
-        'psych_50_threshold': rng.uniform(10, 50, 6),
-        'psych_50_lapse_left': rng.uniform(0, 0.15, 6),
-        'psych_50_lapse_right': rng.uniform(0, 0.15, 6),
-    })
     return group
 
 
+PSYCHOMETRIC = pd.DataFrame({
+    'eid': [f'eid-{i}' for i in range(4)],
+    'subject': [f'subj-{i}' for i in range(4)],
+    **{column: np.linspace(0.1, 0.4, 4) for column in (
+        'alpha', 'beta', 'gamma_left', 'gamma_right', 'b', 'mu', 'threshold',
+        'lapse_left', 'lapse_right', 'log_likelihood_ratio')},
+    'n_trials': [400, 420, 380, 410],
+})
+CHRONOMETRIC = pd.DataFrame({
+    'eid': [f'eid-{i}' for i in range(4)],
+    'subject': [f'subj-{i}' for i in range(4)],
+    'speed': [-0.5, -0.4, -0.3, -0.2],
+    'rt_bias': [0.01, 0.02, 0.03, 0.04],
+    'zero_contrast_effect': [0.1, 0.2, 0.3, 0.4],
+})
+CHRONOMETRIC_CURVES = pd.DataFrame({
+    'eid': ['eid-0', 'eid-0', 'eid-1'],
+    'subject': ['subj-0', 'subj-0', 'subj-1'],
+    'signed_contrast': [-100.0, 0.0, 100.0],
+    'median_response_time': [0.3, 0.5, 0.31],
+    'n_trials': [40, 80, 41],
+})
+
+
 @pytest.fixture
-def trials():
-    """Twenty trials per session, matching the group's six eids."""
-    rng = np.random.default_rng(7)
-    return pd.DataFrame([{
-        'eid': f'eid-{i}',
-        'subject': f'subj-{i % 3}',
-        'target_NM': TARGETS[i // 3],
-        'trial': t,
-        'event': 'stimOnTrigger_times',
-        'contrast': rng.choice([6.25, 25.0, 100.0]),
-        'choice': rng.choice([-1, 1]),
-        'probabilityLeft': rng.choice([0.2, 0.5, 0.8]),
-        'response_time': rng.uniform(0.1, 2.0),
-    } for i in range(6) for t in range(20)])
+def fitted(group, monkeypatch):
+    """The group with every analysis step replaced by one setting known tables.
 
+    Returns the arguments each step was called with, by step name.
+    """
+    calls = {}
 
-@pytest.fixture(autouse=True)
-def close_figures():
-    yield
-    plt.close('all')
+    def fit_psychometrics(criteria, lapse_prior):
+        calls['fit_psychometrics'] = (criteria, lapse_prior)
+        group.psychometric = PSYCHOMETRIC
 
+    def compute_chronometrics(criteria):
+        calls['compute_chronometrics'] = criteria
+        group.chronometric = CHRONOMETRIC
+        group.chronometric_curves = CHRONOMETRIC_CURVES
 
-def _axes_size_cm(ax) -> np.ndarray:
-    return ax.get_position().size * ax.figure.get_size_inches() * 2.54
+    def compare_cohorts(features, n_sim, rng):
+        calls['compare_cohorts'] = features
+        group.cohort_tests = pd.DataFrame({
+            'feature': features, 'lr': 1.0, 'p_chi2': 0.5,
+            'p_bootstrap': 0.5, 'n_sessions': 4, 'n_mice': 4})
+        group.cohort_means = pd.DataFrame({
+            'feature': 'b', 'target_NM': TARGETS, 'mean': [0.1, 0.2],
+            'ci_low': [0.0, 0.1], 'ci_high': [0.2, 0.3]})
+        group.cohort_pairs = pd.DataFrame(columns=[
+            'feature', 'cohort_a', 'cohort_b', 'difference', 'p_value',
+            'q_value'])
 
+    def decode_target(features, columns, penalty, Cs, permute,
+                      n_permutations, seed):
+        calls['decode_target'] = (features, columns, penalty)
+        labels = pd.Series(TARGETS * 2)
+        group.decoder = MagicMock(
+            balanced_accuracy=0.75, p_value=0.04, best_C_=0.1,
+            labels=labels, groups=pd.Series(['m0', 'm1', 'm2', 'm3']),
+            null=np.array([0.4, 0.5, 0.6]), n_permutations=3,
+            confusion=pd.DataFrame([[2, 0], [1, 1]], index=TARGETS,
+                                   columns=TARGETS))
 
-# =========================================================================
-# session_response_times
-# =========================================================================
-
-class TestSessionResponseTimes:
-
-    def test_response_time_from_stimulus_onset_to_choice(self, group):
-        ps = PhotometrySession(group.sessions.iloc[0], one=MagicMock(),
-                               load_data=False)
-        ps.trials = pd.DataFrame({
-            'trial': [0, 1],
-            'contrast': [25.0, 100.0],
-            'choice': [-1, 1],
-            STIM_ONSET_EVENT: [1.0, 5.0],
-            'response_times': [1.4, 5.9],
-            'feedback_times': [1.5, 6.0],
-            'feedbackType': [1, -1],
-        })
-        rt = session_response_times(ps)
-        np.testing.assert_allclose(rt['response_time'], [0.4, 0.9])
-        assert (rt['eid'] == ps.eid).all()
-        assert list(rt['trial']) == [0, 1]
+    for name, method in [('fit_psychometrics', fit_psychometrics),
+                         ('compute_chronometrics', compute_chronometrics),
+                         ('compare_cohorts', compare_cohorts),
+                         ('decode_target', decode_target)]:
+        monkeypatch.setattr(group, name, method)
+    return calls
 
 
 # =========================================================================
-# response_time_trials
+# process
 # =========================================================================
 
-class TestResponseTimeTrials:
+class TestProcess:
 
-    def test_one_row_per_recording_trial_of_successful_sessions(self):
-        rows = [{
-            'eid': eid, 'subject': 'subj', 'brain_region': regions,
-            'hemisphere': ['l'] * len(regions), 'target_NM': targets,
-            'NM': 'DA', 'session_type': 'biased',
-            'start_time': '2024-01-01T10:00:00', 'day_n': day, 'number': 1,
-            'task_protocol': 'biased_protocol',
-        } for eid, regions, targets, day in [
-            ('eid-ok', ['VTA', 'SNc'], ['VTA-DA', 'SNc-DA'], 0),
-            ('eid-failed', ['VTA'], ['VTA-DA'], 1),
-        ]]
-        group = PhotometrySessionGroup(pd.DataFrame(rows), one=MagicMock())
-        group.filter_sessions(
-            session_types=False, qc_blockers=set(), targetnms=False,
-            min_performance=False, required_contrasts=False,
-            photometry_qc=False,
-        )
-        trials = pd.DataFrame({
-            'trial': [0, 1, 2], 'contrast': [6.25, 25.0, 100.0],
-            'choice': [-1, 1, 1], 'response_time': [0.3, 0.5, 0.7],
-            'eid': 'eid-ok',
-        })
-        group.process = MagicMock(return_value=[trials, None])
-        rt = response_time_trials(group)
-        assert len(rt) == 2 * len(trials)
-        assert set(rt['eid']) == {'eid-ok'}
-        assert (rt.groupby('target_NM')['trial'].apply(sorted).to_dict()
-                == {'VTA-DA': [0, 1, 2], 'SNc-DA': [0, 1, 2]})
+    def test_writes_every_result_table_with_the_spec_columns(
+            self, group, fitted, tmp_path):
+        process(group, tmp_path)
 
+        frames = {name: (pd.read_parquet(path) if path.suffix == '.parquet'
+                         else pd.read_csv(path))
+                  for name, path in result_paths(tmp_path).items()}
+        assert set(frames) == set(RESULT_FPATHS)
+        assert list(frames['psychometric'].columns) == list(PSYCHOMETRIC)
+        assert list(frames['chronometric'].columns) == list(CHRONOMETRIC)
+        assert list(frames['cohort_tests'].columns) == [
+            'feature', 'lr', 'p_chi2', 'p_bootstrap', 'n_sessions', 'n_mice']
+        assert frames['decoding'].to_dict('records') == [{
+            'balanced_accuracy': 0.75, 'chance': 0.5, 'p_value': 0.04,
+            'n_sessions': 4, 'n_mice': 4, 'n_permutations': 3, 'C': 0.1}]
+        assert frames['decoding_null']['balanced_accuracy'].tolist() == [
+            0.4, 0.5, 0.6]
 
-# =========================================================================
-# performance_panels
-# =========================================================================
+    def test_confusion_keeps_true_cohorts_as_rows(self, group, fitted,
+                                                  tmp_path):
+        process(group, tmp_path)
 
-class TestPerformancePanels:
+        confusion = pd.read_csv(tmp_path / RESULT_FPATHS['decoding_confusion'],
+                                index_col=0)
+        assert confusion.loc['LC-NE', 'VTA-DA'] == 1
+        assert confusion.loc['VTA-DA', 'LC-NE'] == 0
 
-    def test_one_psychometric_and_rt_panel_per_target(self, group, trials):
-        panels = performance_panels(group, trials)
-        assert set(panels) == {f'{kind}_{t}' for t in TARGETS
-                               for kind in ('psychometric', 'rt_by_contrast')}
-        assert all(len(fig.axes) == 1 for fig in panels.values())
+    def test_decodes_the_main_features_of_both_tables(self, group, fitted,
+                                                      tmp_path):
+        process(group, tmp_path)
 
-    def test_psychometric_panel_is_its_targets(self, group, trials):
-        panels = performance_panels(group, trials)
-        for t in TARGETS:
-            assert panels[f'psychometric_{t}'].axes[0].get_title() == t
+        features, columns, penalty = fitted['decode_target']
+        assert columns == task_performance.FEATURES
+        assert set(columns) <= set(features.columns)
+        assert len(features) == 4
+        assert penalty == 'l2'
 
-    def test_axes_sized_medium(self, group, trials):
-        panels = performance_panels(group, trials)
-        for fig in panels.values():
-            np.testing.assert_allclose(
-                _axes_size_cm(fig.axes[0]), AXES_SIZES['medium'], rtol=0.01)
+    def test_config_holds_the_criteria_and_counts(self, group, fitted,
+                                                  tmp_path):
+        process(group, tmp_path)
+
+        config = json.loads((tmp_path / 'config.json').read_text())
+        assert config['trial_criteria'] == {'choice': ['!=', 0]}
+        assert config['n_sessions'] == 4
+        assert config['n_mice'] == 4
+        assert config['features'] == task_performance.FEATURES
 
 
 # =========================================================================
-# comparison_panels
+# read_result_frames
 # =========================================================================
 
-class TestComparisonPanels:
+class TestReadResultFrames:
 
-    PARAMS = ['fraction_correct', 'psych_50_bias', 'psych_50_threshold']
-    LABELS = ['fraction correct', 'bias', 'threshold']
+    def test_narrows_session_tables_and_keeps_decoding_tables_whole(
+            self, group, fitted, tmp_path):
+        process(group, tmp_path)
+        paths = result_paths(tmp_path)
+        outside = PSYCHOMETRIC.assign(eid='eid-outside')
+        pd.concat([PSYCHOMETRIC, outside]).to_parquet(paths['psychometric'],
+                                                      index=False)
 
-    def test_one_titled_panel_per_param(self, group):
-        panels = comparison_panels(group, self.PARAMS, self.LABELS)
-        assert set(panels) == {f'{p}_comparison' for p in self.PARAMS}
-        for param, label in zip(self.PARAMS, self.LABELS):
-            (ax,) = panels[f'{param}_comparison'].axes
-            assert ax.get_title() == label
+        frames = read_result_frames(group, paths)
 
-    def test_axes_sized_medium(self, group):
-        panels = comparison_panels(group, self.PARAMS, self.LABELS)
-        for fig in panels.values():
-            np.testing.assert_allclose(
-                _axes_size_cm(fig.axes[0]), AXES_SIZES['medium'], rtol=0.01)
+        assert frames['psychometric']['eid'].tolist() == PSYCHOMETRIC['eid'].tolist()
+        assert len(frames['decoding_null']) == 3
+        assert frames['decoding_confusion'].loc['LC-NE', 'VTA-DA'] == 1
+
+
+class TestPlot:
+
+    def test_stores_the_saved_tables_on_the_group(self, group, fitted,
+                                                  tmp_path):
+        process(group, tmp_path)
+        for name in RESULT_FPATHS:
+            setattr(group, name, None)
+
+        plot(group, tmp_path)
+
+        assert group.chronometric['speed'].tolist() == CHRONOMETRIC['speed'].tolist()
+        assert group.decoding['balanced_accuracy'].item() == 0.75
+
+
+# =========================================================================
+# parse_args
+# =========================================================================
+
+class TestParseArgs:
+
+    @pytest.mark.parametrize('flags, process_, plot_', [
+        ([], True, True),
+        (['--process'], True, False),
+        (['--plot'], False, True)])
+    def test_flags_name_the_steps_that_run(self, flags, process_, plot_):
+        args = parse_args(flags)
+
+        assert (args.process, args.plot) == (process_, plot_)
+
+    def test_process_and_plot_together_are_rejected(self):
+        with pytest.raises(SystemExit):
+            parse_args(['--process', '--plot'])

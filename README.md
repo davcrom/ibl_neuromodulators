@@ -254,7 +254,7 @@ which ones survive.
 | `response_encoding.py` | Encoding models, activity ~ task: trial-level response magnitudes, per-recording drop-one OLS with a cross-session swap null, repeated-measures ANOVA on fiber means, and the condition-averaged traces (fibers as units, centered within fiber) — one `config.RESPONSES` window per run (see "The per-session encoding models") |
 | `response_behavior.py` | Behavior models, behavior ~ activity: whether pre-stimulus baseline and early stimulus slope predict response time, accuracy and choice on the same trial, per recording with a same-target swap null, pooled per target — one outcome per run (see "The behavior models") |
 | `ddm_hmm_cca.py` | DDM-HMM state CCA: per fiber and DDM-HMM state, an OLS fit of the baseline, stimulus and feedback responses, related per target to the states' DDM parameters by canonical correlation (see "The DDM-HMM state CCA") |
-| `task_performance.py` | Learning curves, psychometric trajectories per target |
+| `task_performance.py` | Behavioral characterization: per-session psychometric and response-time features, mixed-model cohort tests, and leave-one-mouse-out cohort decoding (see "The behavioral characterization") |
 | `qc_overview.py` | QC metric distributions (histograms, violins, PCA, temporal trends) |
 | `video.py` | Video QC pipeline (timestamps, dropped frames, pin state) |
 | `session_viewer.py` | Interactive single-session viewer (raw + preprocessed + PSTHs) |
@@ -1333,6 +1333,93 @@ Fitting writes tables and plotting reads only them:
 | `results/ddm-hmm/cca/{window}_pc1_rho.csv` | the same, against behavioral `PC1` |
 | `figures/ddm-hmm/cca/{window}_rho.svg` | ρ per (parameter, feature) row and cohort column, each cell printed with ρ and p, q < 0.05 outlined |
 | `figures/ddm-hmm/cca/{window}_pc1_rho.svg` | the same, against behavioral `PC1` |
+
+### The behavioral characterization (`scripts/task_performance.py`)
+
+This analysis describes each session's decisions with a few interpretable
+features. It has two goals: to report whether the recorded cohorts
+(`target_NM`) differ in decision-making, and to give per-session behavioral
+features to map onto the neural signals.
+
+```bash
+python -m scripts.task_performance --process  # fit, test, decode; write tables
+python -m scripts.task_performance --plot     # draw from the saved tables
+python -m scripts.task_performance            # both
+```
+
+Sessions are biased and ephys sessions that clear the default filters of
+`filter_sessions`. Trials are those with a choice (`TRIAL_CRITERIA`,
+`choice != 0`): a no-go trial has no side and no response time.
+
+**Psychometric model.** P(right) = γL + (1 − γL − γR) · Φ(α + β·c), with `c`
+the signed contrast in percent and right `choice == -1`
+(`task.fit_psychometric`). The fit maximizes the binomial log-likelihood plus
+a Beta(1, 10) log-prior on each of γL and γR
+(`config.PSYCHOMETRIC_LAPSE_PRIOR`, psignifit 4's default lapse and guess-rate
+prior). Bounds are β ≥ 0, γL and γR in [0, 0.5], α free. The optimizer starts
+from fixed points, so a refit gives the same result. The prior keeps the
+lapses away from the bounds when the curve does not saturate, and a flat curve
+(β = 0) is still a valid fit.
+
+| Feature | Meaning | Defined |
+|---|---|---|
+| `b` | Φ(α) − 0.5: the bias, as the shift in P(right) at zero contrast | always |
+| `beta` | the slope: contrast sensitivity | always |
+| `lapse_left` | P(right) at c = −100% on the fitted curve | always |
+| `lapse_right` | 1 − P(right) at c = +100% on the fitted curve | always |
+| `mu` (supplement) | −α/β: the contrast at the curve's midpoint | NaN at β = 0 |
+| `threshold` (supplement) | √2/β: the curve's width, in percent contrast | NaN at β = 0 |
+| `log_likelihood_ratio` (supplement) | the fitted curve's unpenalized log-likelihood against a flat curve at the session's fraction of right choices: how much the contrast explains | always |
+
+The lapses are read from the curve at ±100%, not from γL and γR. On a shallow
+curve, γ is not identifiable from the slope, and the error rate at the
+easiest contrast is what the mouse shows.
+
+**Response-time features** (`task.response_time_features`), all in log
+response time (stimulus onset to response, seconds), so the differences are
+log ratios:
+
+| Feature | Meaning | Defined |
+|---|---|---|
+| `speed` | median log response time | always |
+| `rt_bias` | median of right choices minus median of left choices, by choice side | NaN if a side has no trial |
+| `zero_contrast_effect` | median at 0% contrast minus median at nonzero contrast | NaN if either set is empty |
+
+**Cohort tests** (`PhotometrySessionGroup.compare_cohorts`). A session enters
+each cohort it has a fiber in. Per feature, `feature ~ C(target_NM) +
+(1 | subject)` is compared with `feature ~ 1 + (1 | subject)`, both fitted by
+maximum likelihood. The likelihood ratio is tested against χ² and against a
+parametric bootstrap of 1000 simulations from the reduced model
+(`config.N_BOOTSTRAP`, seed `config.TASK_PERFORMANCE_SEED`). The reported p is
+the bootstrap one. For a feature with p < 0.05, every cohort pair is compared
+by a Wald test, with Benjamini-Hochberg q-values within the feature.
+
+**Decoding** (`PhotometrySessionGroup.decode_target`). An L2 multinomial
+logistic regression predicts a session's cohort from the seven main features.
+The outer split leaves one mouse out. In each fold, features are z-scored on
+the training rows, classes are balanced, and C is tuned by an inner
+cross-validation that also holds out whole mice. The score is balanced
+accuracy. Its null comes from 1000 shuffles (`config.N_DECODING_PERMUTATIONS`)
+that reassign cohorts across (mouse, cohort) units, every session of a unit
+taking the unit's new label, with the full cross-validation rerun on each.
+
+`--process` writes to `results/task_performance/`, with the run's
+`config.json`:
+
+| File | Holds |
+|---|---|
+| `psychometric.parquet` | one row per session: `eid`, `subject`, `alpha`, `beta`, `gamma_left`, `gamma_right`, `b`, `mu`, `threshold`, `lapse_left`, `lapse_right`, `log_likelihood_ratio`, `n_trials` |
+| `chronometric.parquet` | one row per session: `eid`, `subject`, `speed`, `rt_bias`, `zero_contrast_effect` |
+| `chronometric_curves.parquet` | one row per (session, signed contrast), 0% pooled over sides: `eid`, `subject`, `signed_contrast`, `median_response_time`, `n_trials` |
+| `cohort_tests.csv` | one row per feature: `feature`, `lr`, `p_chi2`, `p_bootstrap`, `n_sessions`, `n_mice` |
+| `cohort_means.csv` | one row per (feature, cohort): `feature`, `target_NM`, `mean`, `ci_low`, `ci_high` (95%) |
+| `cohort_pairs.csv` | one row per (feature, cohort pair) for significant features: `feature`, `cohort_a`, `cohort_b`, `difference`, `p_value`, `q_value` |
+| `decoding.csv` | one row: `balanced_accuracy`, `chance`, `p_value`, `n_sessions`, `n_mice`, `n_permutations`, `C` |
+| `decoding_null.csv` | one row per shuffle: `balanced_accuracy` |
+| `decoding_confusion.csv` | true cohort (rows) × predicted cohort (columns) |
+
+The tables carry no `target_NM` for sessions: `--plot` attaches cohorts from
+`group.recordings`, so the group's filters decide the scope.
 
 ### `data/qc_photometry.pqt` — one row per (session, brain region)
 

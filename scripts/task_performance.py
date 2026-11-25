@@ -1,344 +1,240 @@
 """
-Task Performance Psychometric Figures
+Task performance: behavioral features per session, cohort tests, decoding.
 
-Generates 50-50 block psychometric curves and parameter distributions from
-pre-computed performance data (produced by scripts/task.py).
+Each biased and ephys session's non-no-go trials are fitted with a lapse-prior
+psychometric curve and summarized by log response-time features. The features
+are tested for a difference between cohorts (`target_NM`) with mixed models,
+and a cross-validated decoder asks whether a session's cohort can be read from
+them.
 
-Includes biased, ephys, and qualifying training sessions (>70% performance
-with the full contrast set).
+Usage:
+  python -m scripts.task_performance [--process | --plot]
 
-Input:  metadata/sessions.pqt, data/performance.pqt
-Output: figures/task_performance/{psychometric,rt_by_contrast}_{target}.svg,
-        figures/task_performance/{parameter}_comparison.svg, one axes each
+`--process` fits, tests and decodes, writing every result table and the run's
+`config.json` to `results/task_performance/`; it draws nothing. `--plot` reads
+those tables onto the group and draws into `figures/task_performance/`; it
+computes nothing and opens no session file. With neither flag, both run.
 """
 import argparse
+import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from matplotlib import pyplot as plt
 
+from iblnm.analysis import group_label_permutation
 from iblnm.config import (
-    PROJECT_ROOT, SESSIONS_FPATH, SESSIONS_H5_DIR, FIGURE_DPI,
-    AXES_SIZES,
-    ANALYSIS_QC_BLOCKERS, TARGETNMS_TO_ANALYZE,
+    N_BOOTSTRAP, N_DECODING_PERMUTATIONS, PSYCHOMETRIC_LAPSE_PRIOR,
+    SESSIONS_FPATH, SESSIONS_H5_DIR, TASK_PERFORMANCE_DIR,
+    TASK_PERFORMANCE_FIGURES_DIR, TASK_PERFORMANCE_SEED,
 )
-from iblnm.data import PhotometrySession, PhotometrySessionGroup
+from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
-from iblnm.vis import (
-    plot_performance_grid,
-    plot_target_comparison, set_plotsize,
-)
 
-plt.ion()
+# The trials every session-level feature is computed from: no-go trials
+# carry no choice, so neither the psychometric fit nor the response time
+# reads them.
+TRIAL_CRITERIA = {'choice': ('!=', 0)}
 
-PSYCH_PARAMS = ['bias', 'threshold', 'lapse_left', 'lapse_right']
+# Features tested between cohorts and decoded.
+FEATURES = ['b', 'beta', 'lapse_left', 'lapse_right', 'speed', 'rt_bias',
+            'zero_contrast_effect']
+# Tested between cohorts, not decoded: reported in the supplement.
+SUPPLEMENT_FEATURES = ['mu', 'threshold', 'log_likelihood_ratio']
 
-
-def _one_axes_grid(nrows: int, ncols: int) -> np.ndarray:
-    """An (nrows, ncols) object array of axes, each in a figure of its own."""
-    axes = np.empty((nrows, ncols), dtype=object)
-    for idx in np.ndindex(axes.shape):
-        axes[idx] = plt.subplots()[1]
-    return axes
-
-
-def session_response_times(ps: PhotometrySession) -> pd.DataFrame:
-    """
-    One session's trials with their response times, in seconds from stimulus
-    onset to choice.
-
-    The timings are extracted on the full trial sequence, before any trial is
-    dropped, as ``extract_trial_timings`` requires.
-
-    Returns
-    -------
-    pd.DataFrame
-        Columns ``trial``, ``contrast``, ``choice``, ``response_time``,
-        ``eid``; one row per trial.
-    """
-    ps.load_trials()
-    ps.extract_trial_timings()
-    return (ps.trials[['trial', 'contrast', 'choice', 'response_time']]
-            .assign(eid=ps.eid))
+# The tables --process writes and --plot reads back, each under the name it
+# is stored by on the group.
+RESULT_FPATHS = {
+    'psychometric': 'psychometric.parquet',
+    'chronometric': 'chronometric.parquet',
+    'chronometric_curves': 'chronometric_curves.parquet',
+    'cohort_tests': 'cohort_tests.csv',
+    'cohort_means': 'cohort_means.csv',
+    'cohort_pairs': 'cohort_pairs.csv',
+    'decoding': 'decoding.csv',
+    'decoding_null': 'decoding_null.csv',
+    'decoding_confusion': 'decoding_confusion.csv',
+}
 
 
-def response_time_trials(group: PhotometrySessionGroup) -> pd.DataFrame:
-    """
-    The response-time trials of every session in ``group``, one row per
-    (recording, trial), each carrying its recording's ``target_NM``.
-
-    A session that fails to load returns ``None`` from ``group.process`` and
-    contributes no rows.
-    """
-    trials = pd.concat(
-        [rt for rt in group.process(session_response_times) if rt is not None],
-        ignore_index=True)
-    return trials.merge(group.recordings[['eid', 'target_NM']], on='eid')
+def output_dirs() -> tuple[Path, Path]:
+    """Create the results and figure directories, and return them."""
+    for directory in (TASK_PERFORMANCE_DIR, TASK_PERFORMANCE_FIGURES_DIR):
+        directory.mkdir(parents=True, exist_ok=True)
+    return TASK_PERFORMANCE_DIR, TASK_PERFORMANCE_FIGURES_DIR
 
 
-def performance_panels(group, trials=None) -> dict[str, plt.Figure]:
-    """
-    The performance grid drawn one panel per figure.
+def result_paths(data_dir: Path) -> dict[str, Path]:
+    """``RESULT_FPATHS`` resolved inside the results directory."""
+    return {name: data_dir / fname for name, fname in RESULT_FPATHS.items()}
 
-    ``plot_performance_grid`` fills one row per target-NM it finds in the
-    data, so a row is offered for every analysed target and the rows it left
-    untitled are closed. Every kept axes is sized to ``AXES_SIZES['medium']``.
+
+def write_run_config(entry: dict, data_dir: Path) -> Path:
+    """Write the analysis definition this run used beside its tables.
+
+    Tuples serialize as lists.
 
     Returns
     -------
-    dict
-        ``psychometric_{target}`` and ``rt_by_contrast_{target}`` -> figure.
+    Path
+        The written ``config.json``.
     """
-    axes = _one_axes_grid(len(TARGETNMS_TO_ANALYZE), 2)
-    plot_performance_grid(group, trials, axes=axes)
-    panels = {}
-    for ax_psych, ax_rt in axes:
-        target_nm = ax_psych.get_title()
-        if not target_nm:
-            plt.close(ax_psych.figure)
-            plt.close(ax_rt.figure)
-            continue
-        panels[f'psychometric_{target_nm}'] = ax_psych.figure
-        panels[f'rt_by_contrast_{target_nm}'] = ax_rt.figure
-    for fig in panels.values():
-        set_plotsize(*AXES_SIZES['medium'], ax=fig.axes[0])
-    return panels
+    path = data_dir / 'config.json'
+    path.write_text(json.dumps(entry, indent=2))
+    return path
 
 
-def comparison_panels(group, params: list[str],
-                      labels: list[str]) -> dict[str, plt.Figure]:
+def decoding_tables(decoder) -> dict[str, pd.DataFrame]:
+    """The fitted decoder's score, null and confusion matrix as tables.
+
+    Chance is one over the number of cohorts, the balanced accuracy of a
+    decoder that ignores the features. A row is one (session, cohort) pair.
     """
-    The cohort comparison drawn one parameter per figure.
+    decoding = pd.DataFrame([{
+        'balanced_accuracy': decoder.balanced_accuracy,
+        'chance': 1 / len(decoder.confusion),
+        'p_value': decoder.p_value,
+        'n_sessions': len(decoder.labels),
+        'n_mice': decoder.groups.nunique(),
+        'n_permutations': decoder.n_permutations,
+        'C': decoder.best_C_,
+    }])
+    return {
+        'decoding': decoding,
+        'decoding_null': pd.DataFrame({'balanced_accuracy': decoder.null}),
+        'decoding_confusion': decoder.confusion,
+    }
 
-    Every axes is sized to ``AXES_SIZES['medium']``.
+
+def write_result_frames(frames: dict[str, pd.DataFrame],
+                        paths: dict[str, Path]) -> None:
+    """Write each frame to its path: parquet without index, CSV likewise,
+    except the confusion matrix, whose index names the true cohorts."""
+    for name, frame in frames.items():
+        path = paths[name]
+        if path.suffix == '.parquet':
+            frame.to_parquet(path, index=False)
+        else:
+            frame.to_csv(path, index=name == 'decoding_confusion')
+        print(f"  Saved {path}")
+
+
+def read_result_frames(group, paths: dict) -> dict[str, pd.DataFrame]:
+    """Read the saved result tables, each narrowed to the group's sessions.
+
+    :meth:`PhotometrySessionGroup.filter_to_recordings` narrows the
+    session-keyed tables on `eid`; the cohort and decoding tables carry no
+    `eid` and are returned whole.
+
+    Parameters
+    ----------
+    group : PhotometrySessionGroup
+        Already filtered; only its sessions are read.
+    paths : dict[str, pathlib.Path]
+        Table name to parquet or CSV path.
 
     Returns
     -------
-    dict
-        ``{param}_comparison`` -> figure.
+    dict[str, pandas.DataFrame]
+        One frame per entry in ``paths``, under the same names.
     """
-    axes = _one_axes_grid(1, len(params))
-    plot_target_comparison(group, params, labels, axes=axes)
-    for ax in axes.flat:
-        set_plotsize(*AXES_SIZES['medium'], ax=ax)
-    return {f'{param}_comparison': ax.figure
-            for param, ax in zip(params, axes.flat)}
+    def read(name: str, path: Path) -> pd.DataFrame:
+        if path.suffix == '.parquet':
+            return pd.read_parquet(path)
+        return pd.read_csv(path,
+                           index_col=0 if name == 'decoding_confusion' else None)
+    return {name: group.filter_to_recordings(read(name, path))
+            for name, path in paths.items()}
+
+
+def process(group: PhotometrySessionGroup, data_dir: Path) -> None:
+    """Fit, test and decode the group's sessions; write every result table.
+
+    Each step is one group method call and stores its result on the group;
+    the tables are written to ``data_dir`` with the run's ``config.json``.
+    """
+    print("Fitting psychometric curves...")
+    group.fit_psychometrics(TRIAL_CRITERIA, PSYCHOMETRIC_LAPSE_PRIOR)
+    print("Computing response-time features...")
+    group.compute_chronometrics(TRIAL_CRITERIA)
+
+    print("Testing cohort differences...")
+    group.compare_cohorts(FEATURES + SUPPLEMENT_FEATURES, N_BOOTSTRAP,
+                          np.random.default_rng(TASK_PERFORMANCE_SEED))
+
+    print("Decoding cohorts...")
+    features = group.psychometric.merge(
+        group.chronometric.drop(columns='subject'), on='eid')
+    group.decode_target(features, FEATURES, 'l2', None,
+                        group_label_permutation, N_DECODING_PERMUTATIONS,
+                        TASK_PERFORMANCE_SEED)
+
+    write_result_frames({
+        **{name: getattr(group, name) for name in (
+            'psychometric', 'chronometric', 'chronometric_curves',
+            'cohort_tests', 'cohort_means', 'cohort_pairs')},
+        **decoding_tables(group.decoder),
+    }, result_paths(data_dir))
+    config_path = write_run_config({
+        'trial_criteria': TRIAL_CRITERIA,
+        'lapse_prior': PSYCHOMETRIC_LAPSE_PRIOR,
+        'features': FEATURES,
+        'supplement_features': SUPPLEMENT_FEATURES,
+        'n_sessions': group.recordings['eid'].nunique(),
+        'n_mice': group.recordings['subject'].nunique(),
+        'n_bootstrap': N_BOOTSTRAP,
+        'n_decoding_permutations': N_DECODING_PERMUTATIONS,
+        'seed': TASK_PERFORMANCE_SEED,
+    }, data_dir)
+    print(f"  Run config saved to {config_path}")
+
+
+def plot(group: PhotometrySessionGroup, data_dir: Path) -> None:
+    """Read the saved result tables onto the group, under their own names.
+
+    Reads tables only: no session file is opened and nothing is computed.
+    """
+    for name, frame in read_result_frames(group, result_paths(data_dir)).items():
+        setattr(group, name, frame)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    return parser.parse_args(argv)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--process', action='store_true',
+                      help='fit, test and decode, and write every result '
+                           'table; draw nothing')
+    mode.add_argument('--plot', action='store_true',
+                      help='read the saved result tables and draw every '
+                           'figure; compute nothing. With neither flag, '
+                           'process and then plot')
+    args = parser.parse_args(argv)
+    if not (args.process or args.plot):
+        args.process = args.plot = True
+    return args
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    data_dir, _ = output_dirs()
+
+    print(f"Loading sessions from {SESSIONS_FPATH}")
+    group = PhotometrySessionGroup.from_catalog(
+        pd.read_parquet(SESSIONS_FPATH), one=_get_default_connection(),
+        h5_dir=SESSIONS_H5_DIR)
+    group.filter_sessions(session_types=('biased', 'ephys'))
+    recordings = group.recordings
+    print(f"  Sessions: {recordings['eid'].nunique()}, "
+          f"mice: {recordings['subject'].nunique()}")
+
+    if args.process:
+        process(group, data_dir)
+    if args.plot:
+        plot(group, data_dir)
 
 
 if __name__ == '__main__':
-    parse_args()
-
-    # =====================================================================
-    # Load sessions and create group (identical to responses.py)
-    # =====================================================================
-    print(f"Loading sessions from {SESSIONS_FPATH}")
-    df = pd.read_parquet(SESSIONS_FPATH)
-
-    one = _get_default_connection()
-    group = PhotometrySessionGroup.from_catalog(df, one=one, h5_dir=SESSIONS_H5_DIR)
-    # The psychometric figures below read `group.performance` directly.
-    group.load_performance()
-    group.filter_sessions(
-        session_types=('biased', 'ephys'),
-        qc_blockers=ANALYSIS_QC_BLOCKERS,
-        targetnms=TARGETNMS_TO_ANALYZE,
-    )
-    print(f"  Recordings (session x region): {len(group)}")
-
-    # =====================================================================
-    # Response times, from each session's trials table
-    # =====================================================================
-    trials = response_time_trials(group)
-
-    # =====================================================================
-    # Figures
-    # =====================================================================
-    output_dir = PROJECT_ROOT / 'figures/task_performance'
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    summary_params = ['fraction_correct'] + [f'psych_50_{p}' for p in PSYCH_PARAMS]
-    summary_labels = ['fraction correct', 'bias', 'threshold',
-                      'lapse left', 'lapse right']
-    panels = {
-        **performance_panels(group, trials),
-        **comparison_panels(group, summary_params, summary_labels),
-    }
-    for key, fig in panels.items():
-        fig.savefig(output_dir / f'{key}.svg',
-                    dpi=FIGURE_DPI, bbox_inches='tight')
-        plt.close(fig)
-        print(f"Saved: {output_dir / f'{key}.svg'}")
-
-    # =====================================================================
-    # Variance stabilization analysis — at what training performance level
-    # does psych parameter variance match biased+ephys?
-    # =====================================================================
-    """
-    import numpy as np
-    from scipy.special import logit as _logit
-
-    print("\\n--- Variance stabilization analysis ---")
-
-    # Reload performance unfiltered (need all training sessions)
-    df_all = pd.read_parquet(PERFORMANCE_FPATH)
-    param_cols = [f'psych_50_{p}' for p in PSYCH_PARAMS]
-
-    # Merge session_type from sessions catalog
-    session_types = df_sessions[['eid', 'session_type']].drop_duplicates()
-    df_all = df_all.merge(session_types, on='eid', how='left')
-
-    df_biased_ephys = df_all[
-        df_all['session_type'].isin(['biased', 'ephys'])
-    ]
-    df_training = df_all[df_all['session_type'] == 'training'].copy()
-
-    # Variance-stabilizing transforms for bounded parameters
-    #   lapses: bounded [0, 0.2] -> logit(x / 0.2), with clipping to avoid +/-inf
-    #   threshold: bounded [0, inf) -> log(x)
-    #   bias: unbounded -> identity
-
-    def _transform(values, col):
-        v = values.copy()
-        if 'lapse' in col:
-            eps = 0.005
-            v = np.clip(v / 0.2, eps, 1 - eps)
-            return _logit(v)
-        elif 'threshold' in col:
-            return np.log(np.clip(v, 1e-3, None))
-        return v
-
-    def _var_transformed(series, col):
-        vals = series.dropna().values
-        if len(vals) <= 2:
-            return np.nan
-        return np.var(_transform(vals, col), ddof=1)
-
-    ref_var = {col: _var_transformed(df_biased_ephys[col], col)
-               for col in param_cols}
-    print(f"  Reference variance (biased+ephys, n={len(df_biased_ephys)}):")
-    for col, v in ref_var.items():
-        print(f"    {col}: {v:.4f}")
-
-    # Sweep performance thresholds
-    thresholds = np.arange(0.4, 0.95, 0.01)
-    variance_curves = {col: [] for col in param_cols}
-    n_sessions = []
-
-    def _mean_transformed(series, col):
-        vals = series.dropna().values
-        if len(vals) == 0:
-            return np.nan
-        return np.mean(_transform(vals, col))
-
-    for thr in thresholds:
-        df_above = df_training[df_training['fraction_correct'] >= thr]
-        n_sessions.append(len(df_above))
-        for col in param_cols:
-            variance_curves[col].append(
-                _var_transformed(df_above[col], col)
-            )
-
-    # Compute mean curves (transformed) for training sweep
-    ref_mean = {col: _mean_transformed(df_biased_ephys[col], col)
-                for col in param_cols}
-    mean_curves = {col: [] for col in param_cols}
-    for thr in thresholds:
-        df_above = df_training[df_training['fraction_correct'] >= thr]
-        for col in param_cols:
-            mean_curves[col].append(_mean_transformed(df_above[col], col))
-
-    # Find crossovers
-    print("\\n  Variance crossovers (training var <= biased+ephys var):")
-    var_crossovers = {}
-    for col in param_cols:
-        curve = np.array(variance_curves[col])
-        ref = ref_var[col]
-        below = np.where(curve <= ref)[0]
-        if len(below) > 0:
-            idx = below[0]
-            var_crossovers[col] = thresholds[idx]
-            print(f"    {col}: {thresholds[idx]:.2f} "
-                  f"(n={n_sessions[idx]})")
-        else:
-            var_crossovers[col] = None
-            print(f"    {col}: never crosses")
-
-    # Mean crossover: first threshold where |training mean - ref mean|
-    # is within 0.5 SD of the reference (small effect size boundary)
-    MEAN_TOL = 0.5
-    print(f"\\n  Mean crossovers (|training - ref| < {MEAN_TOL} ref SD):")
-    mean_crossovers = {}
-    for col in param_cols:
-        ref_sd = np.sqrt(ref_var[col])
-        curve = np.array(mean_curves[col])
-        delta = np.abs(curve - ref_mean[col])
-        close = np.where(delta <= MEAN_TOL * ref_sd)[0]
-        if len(close) > 0:
-            idx = close[0]
-            mean_crossovers[col] = thresholds[idx]
-            print(f"    {col}: {thresholds[idx]:.2f} "
-                  f"(n={n_sessions[idx]})")
-        else:
-            mean_crossovers[col] = None
-            print(f"    {col}: never crosses")
-
-    # Plot: 2 rows (variance, mean) x 4 parameters
-    fig_stab, axes_stab = plt.subplots(
-        2, len(param_cols),
-        figsize=(4 * len(param_cols), 6),
-        squeeze=False,
-    )
-
-    for i, col in enumerate(param_cols):
-        label = col.replace('psych_50_', '')
-
-        # Row 0: variance
-        ax = axes_stab[0, i]
-        ax.plot(thresholds, variance_curves[col], 'k-', linewidth=1.5)
-        ax.axhline(ref_var[col], color='steelblue', linestyle='--',
-                   linewidth=1, label='biased+ephys')
-        if var_crossovers[col] is not None:
-            ax.axvline(var_crossovers[col], color='firebrick', linestyle=':',
-                       linewidth=1, alpha=0.7,
-                       label=f'{var_crossovers[col]:.2f}')
-        ax.set_ylabel('Variance (transformed)')
-        ax.set_title(label)
-        ax.legend(fontsize=7)
-
-        # Row 1: mean
-        ax = axes_stab[1, i]
-        ax.plot(thresholds, mean_curves[col], 'k-', linewidth=1.5)
-        ax.axhline(ref_mean[col], color='steelblue', linestyle='--',
-                   linewidth=1, label='biased+ephys')
-        # Shade +/-MEAN_TOL SD around reference mean
-        ref_sd = np.sqrt(ref_var[col])
-        ax.axhspan(ref_mean[col] - MEAN_TOL * ref_sd,
-                    ref_mean[col] + MEAN_TOL * ref_sd,
-                    color='steelblue', alpha=0.1)
-        if mean_crossovers[col] is not None:
-            ax.axvline(mean_crossovers[col], color='firebrick', linestyle=':',
-                       linewidth=1, alpha=0.7,
-                       label=f'{mean_crossovers[col]:.2f}')
-        ax.set_xlabel('Min fraction correct')
-        ax.set_ylabel('Mean (transformed)')
-        ax.legend(fontsize=7)
-
-    # Secondary x-axis on top row: n sessions
-    for i in range(len(param_cols)):
-        ax2 = axes_stab[0, i].twiny()
-        ax2.plot(thresholds, n_sessions, alpha=0)
-        ax2.set_xlabel('n training sessions', fontsize=7)
-        ax2.tick_params(labelsize=7)
-
-    fig_stab.tight_layout()
-    fig_stab.savefig(output_dir / 'variance_mean_stabilization.svg',
-                     dpi=FIGURE_DPI, bbox_inches='tight')
-    print(f"Saved: {output_dir / 'variance_mean_stabilization.svg'}")
-    """
-
-    print("\nDone!")
+    main()

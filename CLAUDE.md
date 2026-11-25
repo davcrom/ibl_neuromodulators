@@ -69,7 +69,9 @@ schema definition, or visualization parameter. Everything is centralized there.
 | COSYNE 2027 Figure 1 (`abstracts/COSYNE2027/fig/figure1.{svg,pdf}`), run as `python -m scripts.cosyne2027_figure` | `scripts/cosyne2027_figure.py → load_store_data` (the store reads: counts, response times, stimulus averages, state traces) and `render` (everything else, from result tables), `layout`, `draw_trial_events`, `draw_etas`, `label_populations`, `align_task_row`, `draw_pc1_panel` (F, from `scripts/ddm_hmm_cca.py`'s `{window}_pc1_rho.csv`), `draw_state_traces`, H from `scripts/ddm_hmm_cca.py → draw_contrast_coding` (VTA-DA and SNc-DA, its `{stimulus,feedback}_states.parquet`); vector sources (task cartoon, DDM-HMM panels cropped from `figures/ddm-hmm-k3.pdf` by `DDM_CROPS`) are not drawn by matplotlib but spliced into its SVG as nested `<svg>` at empty axes (`export_vectors`, `vector_slots`, `embed_svg`, `save`, which makes the PDF from that SVG with Inkscape); states colored by within-mouse PC1 rank (`ddm_hmm_overview.py → engagement_ranks`) in `config.STATE_RANK_COLORS`; drawers it hosts `vis.py → _draw_traces`, `draw_state_encoding_panel`; spec `specs/cosyne2027-figure.md` |
 | PhotometrySession class | `data.py` |
 | Signal processing | `analysis.py → get_responses, resample_signal, compute_bleaching_tau` |
-| Psychometric fitting | `task.py → fit_psychometric, fit_psychometric_by_block, compute_fraction_correct` |
+| Psychometric fitting | `task.py → fit_psychometric, psychometric_curve, response_time_features, chronometric_curve, compute_fraction_correct`; optimizer `analysis.py → fit_penalized_likelihood` |
+| Task performance (per-session psychometric and response-time features, cohort tests, cohort decoding: `python -m scripts.task_performance [--process \| --plot]`; `results/task_performance/`, `figures/task_performance/`) | `scripts/task_performance.py → TRIAL_CRITERIA, FEATURES, SUPPLEMENT_FEATURES, RESULT_FPATHS, process, decoding_tables, read_result_frames, plot`; group steps `data.py → PhotometrySessionGroup.fit_psychometrics, compute_chronometrics, compare_cohorts`; `config.py → PSYCHOMETRIC_LAPSE_PRIOR, N_BOOTSTRAP, N_DECODING_PERMUTATIONS, TASK_PERFORMANCE_SEED`; bootstrap `analysis.py → parametric_bootstrap_likelihood_ratio`; design in `README.md`; spec `specs/task-performance-overhaul.md` |
+| Decoder (labels from features, leave-one-group-out, pluggable shuffle null) | `analysis.py → decode_labels, Decoder, permutation_null, group_label_permutation`; on the group `data.py → PhotometrySessionGroup.decode_target` (session- or recording-keyed features) |
 | Plotting | `vis.py` (static plots), `gui.py` (interactive viewer) |
 
 ## Architecture
@@ -786,7 +788,7 @@ Tests use `pytest` with synthetic fixtures. No Alyx calls.
 | `test_util.py` | Session utilities, error log merging, schema enforcement |
 | `test_io.py` | Query functions (mocked ONE) |
 | `test_vis.py` | Plotting functions |
-| `test_task_performance.py` | Task-performance figures: one panel per figure, keyed by target-NM or parameter, sized to `AXES_SIZES['medium']` |
+| `test_task_performance.py` | Task-performance script: CLI, the `--process` table and config writes, the `--plot` table reads |
 | `test_dataset_overview.py` | Attrition flow counts, valid-session packing, error-log assembly |
 | `test_wheel.py` | Wheel raw, preprocessed and response products |
 | `test_response_encoding.py` | Encoding models: condition traces, donor frames, masking diagnostics, per-target table, figure loops, per-window output paths, result-frame reads, the two-pass run, CLI |
