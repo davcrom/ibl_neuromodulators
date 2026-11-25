@@ -21,15 +21,21 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from matplotlib import pyplot as plt
 
 from iblnm.analysis import group_label_permutation
 from iblnm.config import (
-    N_BOOTSTRAP, N_DECODING_PERMUTATIONS, PSYCHOMETRIC_LAPSE_PRIOR,
+    FIGURE_DPI, N_BOOTSTRAP, N_DECODING_PERMUTATIONS,
+    PSYCHOMETRIC_CURVE_CONTRASTS, PSYCHOMETRIC_LAPSE_PRIOR,
     SESSIONS_FPATH, SESSIONS_H5_DIR, TASK_PERFORMANCE_DIR,
     TASK_PERFORMANCE_FIGURES_DIR, TASK_PERFORMANCE_SEED,
 )
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
+from iblnm.vis import (
+    cohort_curves, plot_cohort_curve_overlay, plot_cohort_curves,
+    psychometric_curves,
+)
 
 # The trials every session-level feature is computed from: no-go trials
 # carry no choice, so neither the psychometric fit nor the response time
@@ -189,13 +195,52 @@ def process(group: PhotometrySessionGroup, data_dir: Path) -> None:
     print(f"  Run config saved to {config_path}")
 
 
-def plot(group: PhotometrySessionGroup, data_dir: Path) -> None:
-    """Read the saved result tables onto the group, under their own names.
+def with_cohorts(group: PhotometrySessionGroup,
+                 sessions: pd.DataFrame) -> pd.DataFrame:
+    """A session-keyed table with each row repeated for every cohort
+    (`target_NM`) the session has a fiber in among `group.recordings`."""
+    cohorts = group.recordings[['eid', 'target_NM']].drop_duplicates()
+    return sessions.merge(cohorts, on='eid')
 
-    Reads tables only: no session file is opened and nothing is computed.
+
+def save_figure(fig: plt.Figure, path: Path) -> None:
+    fig.savefig(path, dpi=FIGURE_DPI, bbox_inches='tight')
+    plt.close(fig)
+    print(f"  Saved {path}")
+
+
+def plot_curves(curves: pd.DataFrame, y: str, ylabel: str, stem: str,
+                figures_dir: Path) -> None:
+    """Average session curves into mouse and cohort curves; save one figure
+    per cohort (``{stem}_{target_NM}.svg``) and their overlay
+    (``{stem}_cohorts.svg``)."""
+    mouse, cohort = cohort_curves(curves, 'signed_contrast', y)
+    for target_nm in cohort['target_NM'].unique():
+        save_figure(plot_cohort_curves(mouse, cohort, target_nm,
+                                       'signed_contrast', y, ylabel),
+                    figures_dir / f'{stem}_{target_nm}.svg')
+    save_figure(plot_cohort_curve_overlay(cohort, 'signed_contrast', y, ylabel),
+                figures_dir / f'{stem}_cohorts.svg')
+
+
+def plot(group: PhotometrySessionGroup, data_dir: Path,
+         figures_dir: Path) -> None:
+    """Read the saved result tables onto the group and draw them.
+
+    Reads tables only: no session file is opened and no result is computed.
+    The psychometric panels draw each session's fitted curve on
+    `PSYCHOMETRIC_CURVE_CONTRASTS`; the chronometric panels its median
+    response time per signed contrast.
     """
     for name, frame in read_result_frames(group, result_paths(data_dir)).items():
         setattr(group, name, frame)
+
+    plot_curves(psychometric_curves(with_cohorts(group, group.psychometric),
+                                    PSYCHOMETRIC_CURVE_CONTRASTS),
+                'p_right', 'P(choose right)', 'psychometric', figures_dir)
+    plot_curves(with_cohorts(group, group.chronometric_curves),
+                'median_response_time', 'Median response time (s)',
+                'chronometric', figures_dir)
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -219,7 +264,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None) -> None:
     args = parse_args(argv)
-    data_dir, _ = output_dirs()
+    data_dir, figures_dir = output_dirs()
 
     print(f"Loading sessions from {SESSIONS_FPATH}")
     group = PhotometrySessionGroup.from_catalog(
@@ -233,7 +278,7 @@ def main(argv=None) -> None:
     if args.process:
         process(group, data_dir)
     if args.plot:
-        plot(group, data_dir)
+        plot(group, data_dir, figures_dir)
 
 
 if __name__ == '__main__':

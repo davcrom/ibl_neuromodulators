@@ -2437,7 +2437,116 @@ class TestSessionOverviewMatrixTables:
 
 
 # =============================================================================
-# plot_performance_grid / plot_target_comparison
+# cohort_curves / psychometric_curves / plot_cohort_curves
+# =============================================================================
+
+def _session_curves():
+    """Session curves at two contrasts: mouse m0 has two VTA-DA sessions, m1
+    one session recorded in both VTA-DA and SNc-DA."""
+    rows = [
+        ('e0', 'm0', 'VTA-DA', [0.2, 0.6]),
+        ('e1', 'm0', 'VTA-DA', [0.4, 1.0]),
+        ('e2', 'm1', 'VTA-DA', [0.6, 0.2]),
+        ('e2', 'm1', 'SNc-DA', [0.6, 0.2]),
+    ]
+    return pd.DataFrame([
+        {'eid': eid, 'subject': subject, 'target_NM': target,
+         'signed_contrast': contrast, 'y': value}
+        for eid, subject, target, values in rows
+        for contrast, value in zip([-100.0, 100.0], values)])
+
+
+class TestCohortCurves:
+
+    def test_mouse_curve_is_the_mean_of_its_session_curves(self):
+        from iblnm.vis import cohort_curves
+        mouse, _ = cohort_curves(_session_curves(), 'signed_contrast', 'y')
+
+        m0 = mouse.query("subject == 'm0' and target_NM == 'VTA-DA'")
+        assert m0.set_index('signed_contrast')['y'].to_dict() == pytest.approx(
+            {-100.0: 0.3, 100.0: 0.8})
+
+    def test_cohort_curve_is_the_mean_of_mouse_curves_with_sem_across_mice(self):
+        from iblnm.vis import cohort_curves
+        _, cohort = cohort_curves(_session_curves(), 'signed_contrast', 'y')
+
+        vta = cohort.query("target_NM == 'VTA-DA'").set_index('signed_contrast')
+        # Mouse curves at -100: m0 0.3, m1 0.6; at +100: m0 0.8, m1 0.2.
+        assert vta['y'].to_dict() == pytest.approx({-100.0: 0.45, 100.0: 0.5})
+        assert vta['sem'].to_dict() == pytest.approx({
+            -100.0: np.std([0.3, 0.6], ddof=1) / np.sqrt(2),
+            100.0: np.std([0.8, 0.2], ddof=1) / np.sqrt(2)})
+
+    def test_session_in_two_cohorts_enters_both(self):
+        from iblnm.vis import cohort_curves
+        _, cohort = cohort_curves(_session_curves(), 'signed_contrast', 'y')
+
+        snc = cohort.query("target_NM == 'SNc-DA'").set_index('signed_contrast')
+        assert snc['y'].to_dict() == pytest.approx({-100.0: 0.6, 100.0: 0.2})
+
+
+class TestPsychometricCurves:
+
+    def test_each_session_row_is_its_fitted_curve_on_the_grid(self):
+        from iblnm.task import psychometric_curve
+        from iblnm.vis import psychometric_curves
+        params = [{'alpha': 0.2, 'beta': 0.05, 'gamma_left': 0.1,
+                   'gamma_right': 0.05},
+                  {'alpha': -0.4, 'beta': 0.1, 'gamma_left': 0.0,
+                   'gamma_right': 0.2}]
+        sessions = pd.DataFrame([
+            {'eid': eid, 'subject': 'm0', 'target_NM': 'VTA-DA', **p}
+            for eid, p in zip(['e0', 'e1'], params)])
+        grid = np.array([-100.0, 0.0, 50.0])
+
+        curves = psychometric_curves(sessions, grid)
+
+        assert curves['signed_contrast'].dtype == float
+        for eid, p in zip(['e0', 'e1'], params):
+            rows = curves[curves['eid'] == eid].set_index('signed_contrast')
+            assert rows.loc[grid, 'p_right'].to_numpy() == pytest.approx(
+                psychometric_curve(p, grid))
+            assert (rows['target_NM'] == 'VTA-DA').all()
+
+
+class TestPlotCohortCurves:
+
+    def test_draws_one_thin_line_per_mouse_and_the_cohort_mean(self):
+        from iblnm.vis import cohort_curves, plot_cohort_curves
+        mouse, cohort = cohort_curves(_session_curves(), 'signed_contrast', 'y')
+
+        fig = plot_cohort_curves(mouse, cohort, 'VTA-DA', 'signed_contrast',
+                                 'y', 'P(right)')
+
+        assert len(fig.axes) == 1
+        color = colors.to_hex(TARGETNM_COLORS['VTA-DA'])
+        lines = [line for line in fig.axes[0].get_lines()
+                 if colors.to_hex(line.get_color()) == color]
+        widths = [line.get_linewidth() for line in lines]
+        thick = lines[int(np.argmax(widths))]
+        assert sum(w < max(widths) for w in widths) == 2
+        assert thick.get_ydata() == pytest.approx([0.45, 0.5])
+        plt.close(fig)
+
+    def test_overlay_draws_each_cohort_curve_in_its_color(self):
+        from iblnm.vis import cohort_curves, plot_cohort_curve_overlay
+        _, cohort = cohort_curves(_session_curves(), 'signed_contrast', 'y')
+
+        fig = plot_cohort_curve_overlay(cohort, 'signed_contrast', 'y',
+                                        'P(right)')
+
+        assert len(fig.axes) == 1
+        drawn = {colors.to_hex(line.get_color()): list(line.get_ydata())
+                 for line in fig.axes[0].get_lines()}
+        assert drawn[colors.to_hex(TARGETNM_COLORS['SNc-DA'])] == pytest.approx(
+            [0.6, 0.2])
+        assert drawn[colors.to_hex(TARGETNM_COLORS['VTA-DA'])] == pytest.approx(
+            [0.45, 0.5])
+        plt.close(fig)
+
+
+# =============================================================================
+# _assemble_rt_trials / plot_target_comparison fixtures
 # =============================================================================
 
 def _make_mock_group_with_performance():
@@ -2524,11 +2633,8 @@ def _make_mock_group_with_performance_multi():
 
 
 def _make_rt_trials():
-    """Response-time trials matching the performance fixture's six eids.
-
-    VTA-DA for eids 0-2, LC-NE for 3-5, so the combined grid can draw both
-    columns.
-    """
+    """Response-time trials matching the performance fixture's six eids:
+    VTA-DA for eids 0-2, LC-NE for 3-5."""
     rng = np.random.default_rng(7)
     rows = []
     for i in range(6):
@@ -2548,71 +2654,13 @@ def _make_rt_trials():
     return pd.DataFrame(rows)
 
 
-class TestPlotPerformanceGrid:
-
-    def test_returns_figure(self):
-        from iblnm.vis import plot_performance_grid
-        group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group, _make_rt_trials())
-        assert isinstance(fig, plt.Figure)
-        plt.close('all')
-
-    def test_one_row_per_target_nm(self):
-        """Two target-NMs → a 2x2 axes grid, psychometric titled per row."""
-        from iblnm.vis import plot_performance_grid
-        group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group, _make_rt_trials())
-        assert len(fig.axes) == 4
-        titles = [ax.get_title() for ax in fig.axes if ax.get_title()]
-        assert 'VTA-DA' in titles
-        assert 'LC-NE' in titles
-        plt.close('all')
-
-    def test_rt_column_draws_violins(self):
-        """Column 1 of each row holds RT violins (PolyCollection bodies)."""
-        from matplotlib.collections import PolyCollection
-        from iblnm.vis import plot_performance_grid
-        group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group, _make_rt_trials())
-        rt_axes = [fig.axes[row * 2 + 1] for row in range(2)]
-        for ax in rt_axes:
-            assert any(isinstance(c, PolyCollection) for c in ax.collections)
-        plt.close('all')
-
-    def test_missing_rt_data_still_returns_figure(self):
-        """Without response-time trials the grid draws the psychometric
-        column alone rather than raising."""
-        from iblnm.vis import plot_performance_grid
-        group = _make_mock_group_with_performance()
-        fig = plot_performance_grid(group)
-        assert isinstance(fig, plt.Figure)
-        plt.close('all')
+class TestAssembleRtTrials:
 
     def test_rt_trials_include_all_pleft_blocks(self):
         """RT trials are not restricted to the 50-50 block."""
         from iblnm.vis import _assemble_rt_trials
         df = _assemble_rt_trials(_make_rt_trials())
         assert set(df['probabilityLeft'].unique()) == {0.2, 0.5, 0.8}
-        plt.close('all')
-
-    def test_rt_xaxis_shared_across_rows(self):
-        """RT panels share x-limits and ticks even when per-target RT differs."""
-        from iblnm.vis import plot_performance_grid
-        group = _make_mock_group_with_performance()
-        rng = np.random.default_rng(1)
-        trials = _make_rt_trials()
-        eid_num = trials['eid'].str.split('-').str[1].astype(int)
-        # VTA-DA (eid 0-2): fast (~0.1-0.3 s); LC-NE (eid 3-5): slow (~3-9 s)
-        trials['response_time'] = np.where(
-            eid_num < 3,
-            rng.uniform(0.1, 0.3, len(trials)),
-            rng.uniform(3.0, 9.0, len(trials)),
-        )
-        fig = plot_performance_grid(group, trials)
-        ax_top, ax_bot = fig.axes[1], fig.axes[3]
-        assert ax_top.get_xlim() == ax_bot.get_xlim()
-        assert list(ax_top.get_xticks()) == list(ax_bot.get_xticks())
-        plt.close('all')
 
 
 # =============================================================================

@@ -199,10 +199,25 @@ class TestPlot:
         for name in RESULT_FPATHS:
             setattr(group, name, None)
 
-        plot(group, tmp_path)
+        plot(group, tmp_path, tmp_path)
 
         assert group.chronometric['speed'].tolist() == CHRONOMETRIC['speed'].tolist()
         assert group.decoding['balanced_accuracy'].item() == 0.75
+
+    def test_saves_a_curve_figure_per_cohort_and_an_overlay(self, group,
+                                                            fitted, tmp_path):
+        process(group, tmp_path)
+        figures_dir = tmp_path / 'figures'
+        figures_dir.mkdir()
+
+        plot(group, tmp_path, figures_dir)
+
+        # Every session has a psychometric fit; only the two VTA-DA sessions
+        # have chronometric curves.
+        assert {path.name for path in figures_dir.glob('*.svg')} == {
+            'psychometric_VTA-DA.svg', 'psychometric_LC-NE.svg',
+            'psychometric_cohorts.svg', 'chronometric_VTA-DA.svg',
+            'chronometric_cohorts.svg'}
 
 
 # =========================================================================

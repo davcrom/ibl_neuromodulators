@@ -28,12 +28,8 @@ from iblnm.util import get_contrast_coding
 
 
 def _coef_label(term):
-    """Map a model coefficient name to a display label.
-
-    Strips ``psych_50_`` prefix and converts ``:`` to `` × ``.
-    """
-    label = term.replace('psych_50_', '')
-    return label.replace(':', ' × ')
+    """Map a model coefficient name to a display label: ``:`` to `` × ``."""
+    return term.replace(':', ' × ')
 
 
 def set_plotsize(w, h=None, ax=None):
@@ -1019,284 +1015,114 @@ def plot_psychometric_parameter_trajectory(
     return ax
 
 
-def plot_performance_trajectory(
-    df: pd.DataFrame,
-    metric: str = 'fraction_correct',
-    has_photometry_col: str = 'has_extracted_photometry_signal',
-    ax: plt.Axes = None,
-    color=None,
-    show_mean: bool = True
-) -> plt.Axes:
-    """
-    Plot trajectory of performance metric across sessions.
-
-    One line per mouse. Thick lines for mice with photometry,
-    thin lines for mice without. Optional mean across mice in black.
-    """
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(5, 4))
-
-    df = df.copy()
-
-    if metric not in df.columns:
-        ax.text(0.5, 0.5, f'No {metric} data', ha='center', va='center',
-                transform=ax.transAxes)
-        return ax
-
-    # Get base color
-    base_color = color if color is not None else 'gray'
-
-    # Check if photometry column exists
-    has_phot_col = has_photometry_col in df.columns
-
-    # Plot each subject
-    for subject, sub_df in df.groupby('subject'):
-        sub_df = sub_df.sort_values('session_n')
-
-        # Determine line thickness based on photometry
-        if has_phot_col:
-            has_phot = sub_df[has_photometry_col].any()
-        else:
-            has_phot = False
-
-        linewidth = 1.5 if has_phot else 0.5
-        alpha = 0.7 if has_phot else 0.3
-
-        ax.plot(sub_df['session_n'], sub_df[metric],
-                color=base_color, linewidth=linewidth, alpha=alpha)
-
-    # Plot mean across mice
-    if show_mean:
-        mean_df = df.groupby('session_n')[metric].mean().reset_index()
-        ax.plot(mean_df['session_n'], mean_df[metric],
-                color='black', linewidth=2, alpha=1.0, zorder=10)
-
-    ax.set_xlabel('Session number')
-    ax.set_ylabel(metric.replace('_', ' ').title())
-    ax.axhline(0.5, color='gray', linestyle='--', alpha=0.5, linewidth=1)
-
-    return ax
-
-
-def plot_psychometric_curves_50(
-    df_fits: pd.DataFrame,
-    target_nm: str = None,
-    ax: plt.Axes = None,
-    contrast_range: tuple = (-100, 100)
-) -> plt.Axes:
-    """
-    Plot psychometric curves for 50-50 block.
-
-    Shows thin line per session + thick grand mean.
+def psychometric_curves(psychometric: pd.DataFrame,
+                        contrasts: np.ndarray) -> pd.DataFrame:
+    """Each session's fitted psychometric curve, evaluated on a contrast grid.
 
     Parameters
     ----------
-    df_fits : pd.DataFrame
-        Dataframe with psychometric parameters (psych_50_bias, psych_50_threshold, etc.)
-    target_nm : str, optional
-        Filter to specific target-NM.
-    ax : plt.Axes, optional
-        Axes to plot on.
-    contrast_range : tuple
-        Range of contrasts to plot.
+    psychometric : pandas.DataFrame
+        One row per session (or session × cohort) holding the
+        `task.PSYCHOMETRIC_PARAMS`; every other column is carried along.
+    contrasts : numpy.ndarray
+        Signed contrasts in percent.
 
     Returns
     -------
-    plt.Axes
+    pandas.DataFrame
+        One row per input row and contrast: the carried columns,
+        `signed_contrast` and `p_right`.
     """
-    import psychofit as psy
-
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(5, 4))
-
-    df = df_fits.copy()
-    if target_nm is not None and 'target_NM' in df.columns:
-        df = df[df['target_NM'] == target_nm]
-
-    # Check for required columns
-    required_cols = ['psych_50_bias', 'psych_50_threshold', 'psych_50_lapse_left', 'psych_50_lapse_right']
-    if not all(col in df.columns for col in required_cols):
-        ax.text(0.5, 0.5, 'No psychometric data', ha='center', va='center',
-                transform=ax.transAxes)
-        return ax
-
-    # Filter rows with valid fits
-    df = df.dropna(subset=required_cols)
-
-    if len(df) == 0:
-        ax.text(0.5, 0.5, 'No valid fits', ha='center', va='center',
-                transform=ax.transAxes)
-        return ax
-
-    # Contrast values for plotting
-    contrasts = np.linspace(contrast_range[0], contrast_range[1], 200)
-
-    # Get color
-    color = TARGETNM_COLORS.get(target_nm, 'gray') if target_nm else 'gray'
-
-    # Plot individual sessions (thin lines)
-    all_curves = []
-    for _, row in df.iterrows():
-        params = [row['psych_50_bias'], row['psych_50_threshold'],
-                  row['psych_50_lapse_right'], row['psych_50_lapse_left']]  # Note: lapse order
-        curve = psy.erf_psycho_2gammas(params, contrasts)
-        all_curves.append(curve)
-        ax.plot(contrasts, curve, color=color, alpha=0.2, linewidth=0.5)
-
-    # Plot grand mean (thick line)
-    mean_curve = np.mean(all_curves, axis=0)
-    ax.plot(contrasts, mean_curve, color=color, linewidth=2.5, label='Mean')
-
-    ax.axhline(0.5, color='gray', linestyle='--', alpha=0.5)
-    ax.axvline(0, color='gray', linestyle='--', alpha=0.5)
-    ax.set_xlabel('Signed contrast (%)')
-    ax.set_ylabel('P(choose right)')
-    ax.set_ylim(-0.05, 1.05)
-    ax.set_title(f'{target_nm} (50-50 block)' if target_nm else '50-50 block')
-
-    return ax
+    values = psychometric_curve(
+        {name: psychometric[name].to_numpy()[:, None]
+         for name in PSYCHOMETRIC_PARAMS}, contrasts)
+    carried = psychometric.columns.difference(PSYCHOMETRIC_PARAMS, sort=False)
+    return (psychometric[carried]
+            .join(pd.DataFrame(values, index=psychometric.index,
+                               columns=contrasts))
+            .melt(id_vars=list(carried), var_name='signed_contrast',
+                  value_name='p_right')
+            .astype({'signed_contrast': float}))
 
 
-def plot_psychometric_curves_by_block(
-    df_fits: pd.DataFrame,
-    target_nm: str = None,
-    ax: plt.Axes = None,
-    contrast_range: tuple = (-100, 100)
-) -> plt.Axes:
-    """
-    Plot psychometric grand mean curves by block type.
+def cohort_curves(curves: pd.DataFrame, x: str,
+                  y: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Average session curves into mouse curves, and those into cohort curves.
 
-    Shows one curve per block type (20/50/80) - grand mean only.
+    Each level is a pointwise mean over ``x``, so every mouse weighs the same
+    in its cohort however many sessions it has.
 
     Parameters
     ----------
-    df_fits : pd.DataFrame
-        Dataframe with psychometric parameters for each block.
-    target_nm : str, optional
-        Filter to specific target-NM.
-    ax : plt.Axes, optional
-        Axes to plot on.
-    contrast_range : tuple
-        Range of contrasts to plot.
+    curves : pandas.DataFrame
+        One row per (session, cohort, ``x``), with `subject`, `target_NM`,
+        ``x`` and ``y``. A session in two cohorts has rows in each.
+    x, y : str
+        The curve's abscissa and ordinate columns.
 
     Returns
     -------
-    plt.Axes
+    mouse : pandas.DataFrame
+        `target_NM`, `subject`, ``x``, ``y``: one curve per (cohort, mouse).
+    cohort : pandas.DataFrame
+        `target_NM`, ``x``, ``y`` (the mean of the mouse curves) and `sem`
+        across mice (NaN for a cohort of one mouse).
     """
-    import psychofit as psy
-
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(5, 4))
-
-    df = df_fits.copy()
-    if target_nm is not None and 'target_NM' in df.columns:
-        df = df[df['target_NM'] == target_nm]
-
-    contrasts = np.linspace(contrast_range[0], contrast_range[1], 200)
-
-    # Block colors
-    block_colors = {'20': '#e74c3c', '50': '#2c3e50', '80': '#3498db'}
-    block_labels = {'20': 'p(left)=0.2', '50': 'p(left)=0.5', '80': 'p(left)=0.8'}
-
-    for block in ['20', '50', '80']:
-        cols = [f'psych_{block}_bias', f'psych_{block}_threshold',
-                f'psych_{block}_lapse_left', f'psych_{block}_lapse_right']
-
-        if not all(col in df.columns for col in cols):
-            continue
-
-        block_df = df.dropna(subset=cols)
-        if len(block_df) == 0:
-            continue
-
-        # Compute curves for all sessions
-        all_curves = []
-        for _, row in block_df.iterrows():
-            params = [row[cols[0]], row[cols[1]], row[cols[3]], row[cols[2]]]  # bias, thresh, lapse_high, lapse_low
-            curve = psy.erf_psycho_2gammas(params, contrasts)
-            all_curves.append(curve)
-
-        # Plot grand mean
-        mean_curve = np.mean(all_curves, axis=0)
-        ax.plot(contrasts, mean_curve, color=block_colors[block],
-                linewidth=2, label=block_labels[block])
-
-    ax.axhline(0.5, color='gray', linestyle='--', alpha=0.5)
-    ax.axvline(0, color='gray', linestyle='--', alpha=0.5)
-    ax.set_xlabel('Signed contrast (%)')
-    ax.set_ylabel('P(choose right)')
-    ax.set_ylim(-0.05, 1.05)
-    ax.legend(loc='lower right')
-    ax.set_title(f'{target_nm}' if target_nm else 'All targets')
-
-    return ax
+    mouse = curves.groupby(['target_NM', 'subject', x], as_index=False)[y].mean()
+    cohort = (mouse.groupby(['target_NM', x])[y].agg(['mean', 'sem'])
+              .rename(columns={'mean': y}).reset_index())
+    return mouse, cohort
 
 
-def plot_psychometric_parameters_boxplot(
-    df_fits: pd.DataFrame,
-    parameter: str,
-    target_nm: str = None,
-    ax: plt.Axes = None
-) -> plt.Axes:
+def _curve_axes(xlabel: str, ylabel: str) -> tuple[plt.Figure, plt.Axes]:
+    """One medium-sized axes with a dashed line at zero contrast."""
+    fig, ax = plt.subplots()
+    set_plotsize(*AXES_SIZES['medium'], ax=ax)
+    ax.axvline(0, color='gray', linestyle='--', linewidth=0.5)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    return fig, ax
+
+
+def _draw_cohort_curve(ax: plt.Axes, curve: pd.DataFrame, x: str, y: str,
+                       color, label: str = None) -> None:
+    """A thick cohort curve with its SEM band across mice."""
+    curve = curve.sort_values(x)
+    ax.fill_between(curve[x], curve[y] - curve['sem'], curve[y] + curve['sem'],
+                    color=color, alpha=0.25, linewidth=0)
+    ax.plot(curve[x], curve[y], color=color, linewidth=2, label=label)
+
+
+def plot_cohort_curves(mouse: pd.DataFrame, cohort: pd.DataFrame,
+                       target_nm: str, x: str, y: str,
+                       ylabel: str) -> plt.Figure:
+    """One cohort's curves: a thin line per mouse, the cohort mean ± SEM thick.
+
+    ``mouse`` and ``cohort`` are the two tables of :func:`cohort_curves`;
+    only the ``target_nm`` rows are drawn, in its `TARGETNM_COLORS` color.
     """
-    Boxplot of psychometric parameter by block type.
+    color = TARGETNM_COLORS[target_nm]
+    fig, ax = _curve_axes('Signed contrast (%)', ylabel)
+    for _, curve in mouse[mouse['target_NM'] == target_nm].groupby('subject'):
+        curve = curve.sort_values(x)
+        ax.plot(curve[x], curve[y], color=color, linewidth=0.5, alpha=0.5)
+    _draw_cohort_curve(ax, cohort[cohort['target_NM'] == target_nm], x, y,
+                       color)
+    ax.set_title(target_nm)
+    return fig
 
-    Parameters
-    ----------
-    df_fits : pd.DataFrame
-        Dataframe with psychometric parameters.
-    parameter : str
-        Which parameter to plot ('bias', 'threshold', 'lapse_left', 'lapse_right').
-    target_nm : str, optional
-        Filter to specific target-NM.
-    ax : plt.Axes, optional
-        Axes to plot on.
 
-    Returns
-    -------
-    plt.Axes
-    """
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(4, 3))
-
-    df = df_fits.copy()
-    if target_nm is not None and 'target_NM' in df.columns:
-        df = df[df['target_NM'] == target_nm]
-
-    # Block colors
-    block_colors = {'20': '#e74c3c', '50': '#2c3e50', '80': '#3498db'}
-
-    data = []
-    positions = []
-    colors = []
-
-    for i, block in enumerate(['20', '50', '80']):
-        col = f'psych_{block}_{parameter}'
-        if col not in df.columns:
-            continue
-        values = df[col].dropna().values
-        if len(values) > 0:
-            data.append(values)
-            positions.append(i)
-            colors.append(block_colors[block])
-
-    if len(data) == 0:
-        ax.text(0.5, 0.5, f'No {parameter} data', ha='center', va='center',
-                transform=ax.transAxes)
-        return ax
-
-    bp = ax.boxplot(data, positions=positions, patch_artist=True, widths=0.6)
-
-    for patch, color in zip(bp['boxes'], colors):
-        patch.set_facecolor(color)
-        patch.set_alpha(0.6)
-
-    ax.set_xticks(range(3))
-    ax.set_xticklabels(['p(L)=0.2', 'p(L)=0.5', 'p(L)=0.8'])
-    ax.set_ylabel(parameter.replace('_', ' ').title())
-    ax.set_title(f'{target_nm}' if target_nm else 'All targets')
-
-    return ax
+def plot_cohort_curve_overlay(cohort: pd.DataFrame, x: str, y: str,
+                              ylabel: str) -> plt.Figure:
+    """Every cohort's mean curve ± SEM on one axes, in `TARGETNMS_TO_ANALYZE`
+    order and `TARGETNM_COLORS`; ``cohort`` as :func:`cohort_curves` returns."""
+    fig, ax = _curve_axes('Signed contrast (%)', ylabel)
+    for target_nm in [t for t in TARGETNMS_TO_ANALYZE
+                      if t in set(cohort['target_NM'])]:
+        _draw_cohort_curve(ax, cohort[cohort['target_NM'] == target_nm], x, y,
+                           TARGETNM_COLORS[target_nm], label=target_nm)
+    ax.legend(frameon=False, fontsize=TICKFONTSIZE)
+    return fig
 
 
 def plot_parameter_box(df, param_col, ax, color='black'):
@@ -1350,129 +1176,6 @@ def plot_parameter_box(df, param_col, ax, color='black'):
     ax.set_xticks([])
     ax.set_xlim(-0.5, 0.7)
     return ax
-
-
-def plot_bias_shift_trajectory(
-    df_fits: pd.DataFrame,
-    target_nm: str = None,
-    ax: plt.Axes = None
-) -> plt.Axes:
-    """
-    Plot bias shift trajectories across biased sessions per mouse.
-
-    Parameters
-    ----------
-    df_fits : pd.DataFrame
-        Dataframe with bias_shift column and session info.
-    target_nm : str, optional
-        Filter to specific target-NM.
-    ax : plt.Axes, optional
-        Axes to plot on.
-
-    Returns
-    -------
-    plt.Axes
-    """
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(5, 4))
-
-    df = df_fits.copy()
-    if target_nm is not None and 'target_NM' in df.columns:
-        df = df[df['target_NM'] == target_nm]
-
-    if 'bias_shift' not in df.columns:
-        ax.text(0.5, 0.5, 'No bias shift data', ha='center', va='center',
-                transform=ax.transAxes)
-        return ax
-
-    # Filter to biased sessions with valid bias shift
-    df = df[df['bias_shift'].notna()]
-
-    if len(df) == 0:
-        ax.text(0.5, 0.5, 'No valid bias shifts', ha='center', va='center',
-                transform=ax.transAxes)
-        return ax
-
-    # Get color
-    color = TARGETNM_COLORS.get(target_nm, 'gray') if target_nm else 'gray'
-
-    # Plot each subject
-    for subject, sub_df in df.groupby('subject'):
-        sub_df = sub_df.sort_values('session_n')
-
-        # Create biased session index (1, 2, 3, ...)
-        sub_df = sub_df.reset_index(drop=True)
-        sub_df['biased_session_idx'] = sub_df.index + 1
-
-        ax.plot(sub_df['biased_session_idx'], sub_df['bias_shift'],
-                color=color, alpha=0.7, linewidth=1, marker='o', markersize=3)
-
-    ax.axhline(0, color='gray', linestyle='--', alpha=0.5)
-    ax.set_xlabel('Biased session number')
-    ax.set_ylabel('Bias shift (80-20)')
-    ax.set_title(f'{target_nm}' if target_nm else 'All targets')
-
-    return ax
-
-
-def create_psychometric_figure(
-    df_fits: pd.DataFrame,
-    target_nms: list = None
-) -> plt.Figure:
-    """
-    Create complete psychometric analysis figure.
-
-    Layout: target-NM as columns, rows:
-    1. Psychometric curves for 50-50 block (thin per session + mean)
-    2. Psychometric curves by block (grand mean only)
-    3. Boxplots of bias by block
-    4. Boxplots of threshold by block
-    5. Boxplots of lapse_left by block
-    6. Boxplots of lapse_right by block
-    7. Bias shift trajectory
-
-    Parameters
-    ----------
-    df_fits : pd.DataFrame
-        Psychometric fits for biased/ephys sessions with target_NM column.
-    target_nms : list, optional
-        List of target-NMs to include.
-
-    Returns
-    -------
-    plt.Figure
-    """
-    from iblnm.config import VALID_TARGETS
-
-    if target_nms is None:
-        target_nms = [t for t in VALID_TARGETS if 'target_NM' in df_fits.columns and t in df_fits['target_NM'].values]
-
-    if len(target_nms) == 0:
-        target_nms = [None]  # Plot all data together
-
-    n_cols = len(target_nms)
-    n_rows = 7
-
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.5 * n_cols, 2.5 * n_rows))
-    if n_cols == 1:
-        axes = axes.reshape(-1, 1)
-
-    for col, target_nm in enumerate(target_nms):
-        # Row 0: Psychometric curves 50-50
-        plot_psychometric_curves_50(df_fits, target_nm=target_nm, ax=axes[0, col])
-
-        # Row 1: Psychometric curves by block
-        plot_psychometric_curves_by_block(df_fits, target_nm=target_nm, ax=axes[1, col])
-
-        # Rows 2-5: Parameter boxplots
-        for row, param in enumerate(['bias', 'threshold', 'lapse_left', 'lapse_right'], start=2):
-            plot_psychometric_parameters_boxplot(df_fits, param, target_nm=target_nm, ax=axes[row, col])
-
-        # Row 6: Bias shift trajectory
-        plot_bias_shift_trajectory(df_fits, target_nm=target_nm, ax=axes[6, col])
-
-    plt.tight_layout()
-    return fig
 
 
 # Masking diagnostic column → (panel y-label, y-limit).
@@ -3715,61 +3418,6 @@ def _target_performance(group) -> pd.DataFrame:
     rec_meta = (group.recordings[['eid', 'subject', 'target_NM']]
                 .drop_duplicates())
     return group.performance.merge(rec_meta, on='eid', how='inner')
-
-
-def plot_performance_grid(group, trials=None, axes=None):
-    """Grid of task-performance panels, one row per target-NM.
-
-    Column 0 holds the 50-50 block psychometric curves (thin line per session,
-    thick grand mean); column 1 holds response-time violins by contrast. Both
-    columns reuse the per-target drawing helpers, so styling matches the
-    standalone figures.
-
-    Parameters
-    ----------
-    group : PhotometrySessionGroup
-        Must have ``group.performance`` loaded.
-    trials : pd.DataFrame, optional
-        The response-time trials the RT column is drawn from, one row per
-        recording x trial. ``None`` draws the psychometric column alone.
-    axes : np.ndarray of Axes, optional
-        Shape (n_targets, 2). Created if None.
-
-    Returns
-    -------
-    plt.Figure
-    """
-    df_psych = _target_performance(group)
-    df_rt = _assemble_rt_trials(trials)
-
-    # Shared RT x-axis range so all rows align (None when no RT data)
-    rt_positive = df_rt.loc[df_rt['response_time'] > 0, 'response_time']
-    rt_range = (rt_positive.min(), rt_positive.max()) if len(rt_positive) else None
-
-    targets = [t for t in TARGETNMS_TO_ANALYZE
-               if t in df_psych['target_NM'].values]
-
-    if axes is None:
-        fig, axes = plt.subplots(
-            len(targets), 2, figsize=(10, 4 * len(targets)), squeeze=False)
-    else:
-        fig = axes.flat[0].figure
-
-    for i, target_nm in enumerate(targets):
-        ax_psych = axes[i, 0]
-        df_target = df_psych[df_psych['target_NM'] == target_nm]
-        plot_psychometric_curves_50(df_target, target_nm=target_nm, ax=ax_psych)
-        n_sessions = len(df_target)
-        n_subjects = df_target['subject'].nunique()
-        ax_psych.text(0.05, 0.85, f'{n_sessions} sessions\n{n_subjects} mice',
-                      transform=ax_psych.transAxes)
-        ax_psych.set_title(target_nm)
-
-        _draw_rt_violins(df_rt[df_rt['target_NM'] == target_nm],
-                         ax=axes[i, 1], rt_range=rt_range)
-
-    fig.tight_layout()
-    return fig
 
 
 def plot_target_comparison(group, params, labels, axes=None):

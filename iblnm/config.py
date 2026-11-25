@@ -395,6 +395,8 @@ MIN_BLOCK_LENGTH = 10  # minimum trials per bias block (flag sessions with short
 # Beta(a, b) prior on each psychometric lapse rate: psignifit 4's default
 # lapse and guess-rate prior.
 PSYCHOMETRIC_LAPSE_PRIOR = (1, 10)
+# Signed contrasts (percent) each session's fitted curve is drawn on.
+PSYCHOMETRIC_CURVE_CONTRASTS = np.linspace(-100, 100, 201)
 # Parametric-bootstrap simulations per cohort test of a session feature.
 N_BOOTSTRAP = 1000
 # Mouse-level label shuffles in the null of the cohort decoder.
