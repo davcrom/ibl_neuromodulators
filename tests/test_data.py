@@ -6424,14 +6424,14 @@ class TestDecodeTarget:
 
     def test_creates_decoder_attribute(self, tmp_path):
         from iblnm.data import PhotometrySessionGroup
-        from iblnm.analysis import TargetNMDecoder
+        from iblnm.analysis import Decoder
         recs = _make_decode_recordings(n_per_class=3)
         for _, rec in recs.iterrows():
             _write_h5(tmp_path / f'{rec["eid"]}.h5', n_trials=200,
                        seed=hash(rec['eid']) % 1000)
         group = PhotometrySessionGroup(recs, one=MagicMock(), h5_dir=tmp_path)
         group.decode_target(min_trials=1)
-        assert isinstance(group.decoder, TargetNMDecoder)
+        assert isinstance(group.decoder, Decoder)
 
     def test_decoder_has_contributions(self, tmp_path):
         from iblnm.data import PhotometrySessionGroup

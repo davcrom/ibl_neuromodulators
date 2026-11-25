@@ -486,7 +486,7 @@ group.response_similarity_matrix()
 
 # Decode target-NM from response vectors (logistic regression with LOSO CV)
 group.decode_target()
-# → group.decoder (TargetNMDecoder with .accuracy, .confusion, .coefficients, .contributions)
+# → group.decoder (Decoder with .accuracy, .confusion, .coefficients, .contributions)
 ```
 
 ### Filtering and subsetting

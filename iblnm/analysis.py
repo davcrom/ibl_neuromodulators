@@ -811,39 +811,59 @@ def decode_labels(features: pd.DataFrame, labels: pd.Series,
     }
 
 
-class TargetNMDecoder:
-    """Decode target-NM identity from response feature vectors.
+class Decoder:
+    """Decode labels from features, with an optional shuffle null.
 
-    Wraps L1 logistic regression with leave-one-subject-out CV,
-    plus drop-one-feature importance analysis.
+    ``fit`` runs one leave-one-group-out decoding (``decode_labels``), then,
+    when ``permute`` is given, reruns the full cross-validation on
+    ``n_permutations`` shuffled label sets and tests the observed balanced
+    accuracy against them. Every step's result is held as an attribute.
 
     Parameters
     ----------
-    response_matrix : pd.DataFrame
-        Rows = recordings, columns = features.
+    features : pd.DataFrame
+        Rows = samples, columns = features. Rows with any NaN are dropped.
     labels : pd.Series
-        Target-NM label per recording.
-    subjects : pd.Series
-        Subject identifier per recording.
-    normalize : bool
-        Z-score features within each CV fold.
+        Class label per row.
+    groups : pd.Series
+        Group per row (e.g. mouse), held out whole by the cross-validation.
+    penalty : {'l1', 'l2'}
+    Cs : list of float or None
+        C grid tuned by inner cross-validation; None takes
+        ``decode_labels``' default grid.
+    permute : callable, optional
+        ``rng -> labels``: one shuffled label array aligned to ``labels``.
+        It carries the shuffle scheme; the caller binds its units and labels.
+        None skips the null.
+    n_permutations : int
+    seed : int, optional
+        Seeds the ``np.random.Generator`` handed to ``permute``, so a seed
+        reproduces the null.
     """
 
-    def __init__(self, response_matrix, labels, subjects, normalize=True):
-        self.response_matrix = response_matrix
+    def __init__(self, features: pd.DataFrame, labels: pd.Series,
+                 groups: pd.Series, penalty: str, Cs: Sequence[float] | None,
+                 permute: Callable[[np.random.Generator], np.ndarray] | None = None,
+                 n_permutations: int = 0, seed: int | None = None):
+        self.features = features
         self.labels = labels
-        self.subjects = subjects
-        self.normalize = normalize
+        self.groups = groups
+        self.penalty = penalty
+        self.Cs = Cs
+        self.permute = permute
+        self.n_permutations = n_permutations
+        self.seed = seed
 
-    def fit(self):
-        """Fit decoder via leave-one-subject-out CV with C tuning.
+    def fit(self) -> 'Decoder':
+        """Decode, then build the shuffle null and its p-value.
 
-        Stores results as attributes: accuracy, balanced_accuracy,
-        per_class_accuracy, confusion, coefficients, predictions, best_C_.
+        Stores accuracy, balanced_accuracy, per_class_accuracy, confusion,
+        coefficients, predictions, best_C_; then ``null`` (one balanced
+        accuracy per shuffle) and ``p_value`` (upper tail), both None
+        without ``permute``.
         """
         result = decode_labels(
-            self.response_matrix, self.labels, self.subjects, penalty='l1',
-            normalize=self.normalize,
+            self.features, self.labels, self.groups, self.penalty, self.Cs,
         )
         self.accuracy = result['accuracy']
         self.balanced_accuracy = result['balanced_accuracy']
@@ -852,7 +872,23 @@ class TargetNMDecoder:
         self.coefficients = result['coefficients']
         self.predictions = result['predictions']
         self.best_C_ = result['best_C']
+        self.null = None
+        self.p_value = None
+        if self.permute is not None:
+            self.null = permutation_null(
+                self._shuffled_score, self.permute, self.n_permutations,
+                np.random.default_rng(self.seed),
+            )
+            self.p_value = permutation_pvalue(
+                self.balanced_accuracy, self.null, 'greater',
+            )
         return self
+
+    def _shuffled_score(self, labels: np.ndarray) -> float:
+        shuffled = pd.Series(labels, index=self.labels.index)
+        return decode_labels(
+            self.features, shuffled, self.groups, self.penalty, self.Cs,
+        )['balanced_accuracy']
 
     def unique_contribution(self):
         """Compute each feature's unique contribution to decoding accuracy.
@@ -865,8 +901,8 @@ class TargetNMDecoder:
             Columns: feature, full_accuracy, reduced_accuracy, delta.
         """
         self.contributions = feature_unique_contribution(
-            self.response_matrix, self.labels, self.subjects, penalty='l1',
-            normalize=self.normalize, C=self.best_C_,
+            self.features, self.labels, self.groups, penalty=self.penalty,
+            C=self.best_C_,
         )
         return self.contributions
 
@@ -885,6 +921,30 @@ def _fit_full_data(X, y_enc, penalty, C, normalize):
     clf.fit(X, y_enc)
     preds = clf.predict(X)
     return balanced_accuracy_score(y_enc, preds)
+
+
+def permutation_null(statistic: Callable[[np.ndarray], float],
+                     permute: Callable[[np.random.Generator], np.ndarray],
+                     n_permutations: int,
+                     rng: np.random.Generator) -> np.ndarray:
+    """Null distribution of a statistic over shuffled labels.
+
+    Parameters
+    ----------
+    statistic : callable
+        Maps one label array to the scalar under test.
+    permute : callable
+        Draws one shuffled label array from ``rng``; it carries the shuffle
+        scheme, with its units and labels bound by the caller.
+    n_permutations : int
+    rng : np.random.Generator
+
+    Returns
+    -------
+    np.ndarray
+        ``(n_permutations,)`` statistic values, one per draw.
+    """
+    return np.array([statistic(permute(rng)) for _ in range(n_permutations)])
 
 
 def permutation_pvalue(observed: float, null, alternative: str = 'two-sided') -> float:
@@ -1470,6 +1530,31 @@ def within_group_permutation(
                 level_map = dict(zip(unit_levels, rng.permutation(unit_levels)))
             idx[rows] = [row_of[(unit, level_map[s])] for s in levels[rows]]
     return idx
+
+
+def group_label_permutation(units: np.ndarray, labels: np.ndarray,
+                            rng: np.random.Generator) -> np.ndarray:
+    """Draw one permutation of labels across units.
+
+    The units' labels (one per unit, read from its first row) are shuffled
+    among the units, and every row takes its unit's new label, so rows of a
+    unit never split across labels and each label keeps its unit count.
+
+    Parameters
+    ----------
+    units, labels : np.ndarray
+        1-D, aligned per row. A unit carries one label.
+    rng : np.random.Generator
+
+    Returns
+    -------
+    np.ndarray
+        The permuted label of each row.
+    """
+    _, first_row, row_unit = np.unique(
+        units, return_index=True, return_inverse=True,
+    )
+    return rng.permutation(labels[first_row])[row_unit]
 
 
 def align_cca_signs(results, reference=None):

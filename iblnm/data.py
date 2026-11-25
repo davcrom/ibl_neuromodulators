@@ -5503,7 +5503,7 @@ class PhotometrySessionGroup:
     def decode_target(self, **kwargs):
         """Decode target-NM from response features.
 
-        Creates a ``TargetNMDecoder``, fits it with leave-one-subject-out CV,
+        Creates a ``Decoder``, fits it with leave-one-subject-out CV,
         and computes feature unique contributions. Stores the decoder as
         ``self.decoder``.
 
@@ -5516,10 +5516,10 @@ class PhotometrySessionGroup:
 
         Returns
         -------
-        TargetNMDecoder
+        Decoder
             Fitted decoder with results as attributes.
         """
-        from iblnm.analysis import TargetNMDecoder
+        from iblnm.analysis import Decoder
 
         if self.response_features is None:
             self.get_response_features(**kwargs)
@@ -5539,7 +5539,9 @@ class PhotometrySessionGroup:
         )
         subjects = rec_indexed['subject'].reindex(self.response_features.index)
 
-        self.decoder = TargetNMDecoder(self.response_features, labels, subjects)
+        self.decoder = Decoder(
+            self.response_features, labels, subjects, penalty='l1', Cs=None,
+        )
         self.decoder.fit()
         self.decoder.unique_contribution()
         return self.decoder

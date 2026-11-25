@@ -24,6 +24,8 @@ from iblnm.analysis import (
     switch_indexers,
     transition_traces,
     within_group_permutation,
+    group_label_permutation,
+    permutation_null,
 )
 from iblnm.util import contrast_transform
 
@@ -1002,8 +1004,44 @@ class TestFeatureUniqueContribution:
         assert f0_delta > 0, f"Informative feature f0 should have positive delta, got {f0_delta}"
 
 
+class TestGroupLabelPermutation:
+
+    units = np.array(['m1', 'm1', 'm2', 'm3', 'm3', 'm3', 'm4', 'm5', 'm6'])
+    labels = np.array(['A', 'A', 'A', 'B', 'B', 'B', 'B', 'C', 'C'])
+
+    def _unit_labels(self, labels):
+        return {unit: set(labels[self.units == unit]) for unit in np.unique(self.units)}
+
+    def test_rows_of_a_unit_share_one_label(self):
+        rng = np.random.default_rng(0)
+        for _ in range(20):
+            permuted = group_label_permutation(self.units, self.labels, rng)
+            assert all(len(s) == 1 for s in self._unit_labels(permuted).values())
+
+    def test_unit_label_multiset_preserved(self):
+        rng = np.random.default_rng(0)
+        original = sorted(s.pop() for s in self._unit_labels(self.labels).values())
+        draws = [group_label_permutation(self.units, self.labels, rng) for _ in range(20)]
+        for permuted in draws:
+            assert sorted(s.pop() for s in self._unit_labels(permuted).values()) == original
+        assert any(not np.array_equal(d, self.labels) for d in draws)
+
+
+class TestPermutationNull:
+
+    def test_statistic_of_each_draw(self):
+        labels = np.arange(5.0)
+        null = permutation_null(
+            statistic=lambda y: y[0],
+            permute=lambda rng: rng.permutation(labels),
+            n_permutations=50, rng=np.random.default_rng(1),
+        )
+        assert null.shape == (50,)
+        assert set(null) == set(labels)
+
+
 # =============================================================================
-# TargetNMDecoder Tests
+# Decoder Tests
 # =============================================================================
 
 def _make_separable_data(n_per_class=3, n_feat=5):
@@ -1024,12 +1062,37 @@ def _make_separable_data(n_per_class=3, n_feat=5):
     return mat, labels, subjects
 
 
-class TestTargetNMDecoder:
+def _make_unit_data(signal, n_units=12, rows_per_unit=2, seed=0):
+    """Helper: two classes of units (mice), each unit one label; feature f0
+    carries ``signal`` times the class offset plus unit-level noise."""
+    rng = np.random.default_rng(seed)
+    units = np.repeat([f'm{i}' for i in range(n_units)], rows_per_unit)
+    unit_class = np.repeat([0, 1], n_units // 2)
+    row_class = np.repeat(unit_class, rows_per_unit)
+    data = rng.normal(size=(len(units), 3))
+    data[:, 0] += signal * row_class
+    index = pd.RangeIndex(len(units), name='row')
+    mat = pd.DataFrame(data, index=index, columns=['f0', 'f1', 'f2'])
+    labels = pd.Series(np.where(row_class, 'B', 'A'), index=index)
+    return mat, labels, pd.Series(units, index=index)
+
+
+def _null_decoder(signal, n_permutations=19, seed=0):
+    from iblnm.analysis import Decoder
+    mat, labels, units = _make_unit_data(signal)
+    permute = partial(group_label_permutation, units.to_numpy(), labels.to_numpy())
+    return Decoder(
+        mat, labels, units, penalty='l2', Cs=[1.0], permute=permute,
+        n_permutations=n_permutations, seed=seed,
+    ).fit()
+
+
+class TestDecoder:
 
     def test_fit_stores_attributes(self):
-        from iblnm.analysis import TargetNMDecoder
+        from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = TargetNMDecoder(mat, labels, subjects)
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
         decoder.fit()
         assert hasattr(decoder, 'accuracy')
         assert hasattr(decoder, 'balanced_accuracy')
@@ -1039,16 +1102,38 @@ class TestTargetNMDecoder:
         assert hasattr(decoder, 'predictions')
 
     def test_fit_perfect_accuracy(self):
-        from iblnm.analysis import TargetNMDecoder
+        from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = TargetNMDecoder(mat, labels, subjects)
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
         decoder.fit()
         assert decoder.accuracy == 1.0
 
-    def test_unique_contribution_returns_dataframe(self):
-        from iblnm.analysis import TargetNMDecoder
+    def test_no_permute_leaves_no_null(self):
+        from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = TargetNMDecoder(mat, labels, subjects)
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None).fit()
+        assert decoder.null is None
+        assert decoder.p_value is None
+
+    def test_null_without_signal(self):
+        decoder = _null_decoder(signal=0.0)
+        assert len(decoder.null) == 19
+        assert decoder.p_value > 0.05
+
+    def test_null_with_planted_signal_floors_p(self):
+        decoder = _null_decoder(signal=6.0)
+        assert decoder.balanced_accuracy == 1.0
+        assert decoder.p_value == pytest.approx(1 / 20)
+
+    def test_same_seed_same_null(self):
+        first = _null_decoder(signal=0.0, n_permutations=5, seed=3)
+        second = _null_decoder(signal=0.0, n_permutations=5, seed=3)
+        np.testing.assert_array_equal(first.null, second.null)
+
+    def test_unique_contribution_returns_dataframe(self):
+        from iblnm.analysis import Decoder
+        mat, labels, subjects = _make_separable_data()
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
         decoder.fit()
         contrib = decoder.unique_contribution()
         assert isinstance(contrib, pd.DataFrame)
@@ -1056,9 +1141,9 @@ class TestTargetNMDecoder:
         assert 'delta' in contrib.columns
 
     def test_unique_contribution_stored_as_attribute(self):
-        from iblnm.analysis import TargetNMDecoder
+        from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = TargetNMDecoder(mat, labels, subjects)
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
         decoder.fit()
         decoder.unique_contribution()
         assert hasattr(decoder, 'contributions')
@@ -1127,19 +1212,19 @@ class TestCTuning:
         assert result['best_C'] > 0
 
     def test_decoder_stores_best_C(self):
-        """TargetNMDecoder.fit() should store best_C_ attribute."""
-        from iblnm.analysis import TargetNMDecoder
+        """Decoder.fit() should store best_C_ attribute."""
+        from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = TargetNMDecoder(mat, labels, subjects)
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
         decoder.fit()
         assert hasattr(decoder, 'best_C_')
         assert decoder.best_C_ > 0
 
     def test_unique_contribution_uses_best_C(self):
         """unique_contribution should use best_C_ from fit, not retune."""
-        from iblnm.analysis import TargetNMDecoder
+        from iblnm.analysis import Decoder
         mat, labels, subjects = _make_separable_data()
-        decoder = TargetNMDecoder(mat, labels, subjects)
+        decoder = Decoder(mat, labels, subjects, penalty='l1', Cs=None)
         decoder.fit()
         decoder.unique_contribution()
         # full_accuracy in contributions should match decoder.accuracy
