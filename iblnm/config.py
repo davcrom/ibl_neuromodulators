@@ -402,7 +402,7 @@ N_BOOTSTRAP = 1000
 # Mouse-level label shuffles in the null of the cohort decoder.
 N_DECODING_PERMUTATIONS = 1000
 # Fixed inverse L2 strength of the cohort decoder: no inner search over C.
-DECODING_C = 1.0
+COHORT_DECODER_C = 1.0
 # Seeds the cohort tests' bootstrap and the decoder's shuffles in
 # `scripts/task_performance.py`.
 TASK_PERFORMANCE_SEED = 0
