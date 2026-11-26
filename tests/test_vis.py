@@ -331,6 +331,18 @@ class TestPlotConfusionMatrix:
         assert '0' in texts
         plt.close(fig)
 
+    def test_long_cohort_names_do_not_overlap(self):
+        from iblnm.vis import plot_confusion_matrix
+        names = ['DR-5HT', 'LC-NE', 'NBM-ACh', 'SNc-DA', 'VTA-DA']
+        cm = pd.DataFrame(np.ones((5, 5)), index=names, columns=names)
+        fig = plot_confusion_matrix(cm)
+
+        renderer = fig.canvas.get_renderer()
+        boxes = [label.get_window_extent(renderer)
+                 for label in fig.axes[0].get_xticklabels()]
+        assert not any(a.overlaps(b) for a, b in zip(boxes, boxes[1:]))
+        plt.close(fig)
+
     def test_accuracy_in_title(self):
         """Title should contain the overall accuracy."""
         from iblnm.vis import plot_confusion_matrix
@@ -2508,6 +2520,14 @@ class TestPsychometricCurves:
             assert (rows['target_NM'] == 'VTA-DA').all()
 
 
+def _legend_clear_of_axes(fig: plt.Figure) -> bool:
+    """Whether the figure's one axes has a legend lying wholly outside it."""
+    ax = fig.axes[0]
+    renderer = fig.canvas.get_renderer()
+    legend = ax.get_legend().get_window_extent(renderer)
+    return not legend.overlaps(ax.get_window_extent(renderer))
+
+
 class TestPlotCohortCurves:
 
     def test_draws_one_thin_line_per_mouse_and_the_cohort_mean(self):
@@ -2541,6 +2561,16 @@ class TestPlotCohortCurves:
             [0.6, 0.2])
         assert drawn[colors.to_hex(TARGETNM_COLORS['VTA-DA'])] == pytest.approx(
             [0.45, 0.5])
+        plt.close(fig)
+
+    def test_overlay_legend_lies_outside_the_axes(self):
+        from iblnm.vis import cohort_curves, plot_cohort_curve_overlay
+        _, cohort = cohort_curves(_session_curves(), 'signed_contrast', 'y')
+
+        fig = plot_cohort_curve_overlay(cohort, 'signed_contrast', 'y',
+                                        'P(right)')
+
+        assert _legend_clear_of_axes(fig)
         plt.close(fig)
 
 
@@ -2630,6 +2660,15 @@ class TestPlotDecodingNull:
         assert sum(patch.get_height() for patch in ax.patches) == len(null)
         assert sorted(line.get_xdata()[0] for line in ax.get_lines()) == \
             pytest.approx([0.25, 0.72])
+        plt.close(fig)
+
+    def test_legend_names_the_lines_outside_the_axes(self):
+        from iblnm.vis import plot_decoding_null
+        fig = plot_decoding_null(np.array([0.4, 0.5, 0.6]), 0.72, 0.25)
+
+        legend = fig.axes[0].get_legend()
+        assert [t.get_text() for t in legend.get_texts()] == ['Observed', 'Chance']
+        assert _legend_clear_of_axes(fig)
         plt.close(fig)
 
 

@@ -1074,6 +1074,12 @@ def cohort_curves(curves: pd.DataFrame, x: str,
     return mouse, cohort
 
 
+def _legend_outside(ax: plt.Axes) -> None:
+    """The axes' legend beside it, top-aligned on the right, clear of the data."""
+    ax.legend(frameon=False, loc='upper left', bbox_to_anchor=(1.02, 1),
+              borderaxespad=0)
+
+
 def _curve_axes(xlabel: str, ylabel: str) -> tuple[plt.Figure, plt.Axes]:
     """One medium-sized axes with a dashed line at zero contrast."""
     fig, ax = plt.subplots()
@@ -1121,7 +1127,7 @@ def plot_cohort_curve_overlay(cohort: pd.DataFrame, x: str, y: str,
                       if t in set(cohort['target_NM'])]:
         _draw_cohort_curve(ax, cohort[cohort['target_NM'] == target_nm], x, y,
                            TARGETNM_COLORS[target_nm], label=target_nm)
-    ax.legend(frameon=False, fontsize=TICKFONTSIZE)
+    _legend_outside(ax)
     return fig
 
 
@@ -1178,17 +1184,18 @@ def plot_feature_comparison(mice: pd.DataFrame, means: pd.DataFrame,
 
 def plot_decoding_null(null: np.ndarray, score: float,
                        chance: float) -> plt.Figure:
-    """The shuffle null of balanced accuracy as a histogram, with the real
-    score (solid) and chance (dashed) as vertical lines; one axes."""
+    """The shuffle null of balanced accuracy as a histogram, with the observed
+    score (solid) and chance (dashed) as vertical lines; one axes, its legend
+    beside it."""
     fig, ax = plt.subplots()
     set_plotsize(*AXES_SIZES['small'], ax=ax)
     ax.hist(null, bins=20, color='gray', alpha=0.6)
-    ax.axvline(score, color='black', linewidth=1.5, label='score')
+    ax.axvline(score, color='black', linewidth=1.5, label='Observed')
     ax.axvline(chance, color='gray', linestyle='--', linewidth=1,
-               label='chance')
+               label='Chance')
     ax.set_xlabel('Balanced accuracy')
     ax.set_ylabel('Shuffles')
-    ax.legend(frameon=False, fontsize=TICKFONTSIZE)
+    _legend_outside(ax)
     return fig
 
 
@@ -1435,8 +1442,8 @@ def plot_confusion_matrix(confusion: pd.DataFrame) -> plt.Figure:
             ax.text(j, i, str(int(val)), ha='center', va='center',
                     color='white' if val > confusion.values.max() / 2 else 'black')
 
-    ax.set_xticks(range(len(confusion.columns)))
-    ax.set_xticklabels(confusion.columns)
+    ax.set_xticks(range(len(confusion.columns)), confusion.columns,
+                  rotation=90)
     ax.set_yticks(range(len(confusion.index)))
     ax.set_yticklabels(confusion.index)
     ax.set_xlabel('Predicted')
