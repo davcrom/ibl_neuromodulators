@@ -1076,8 +1076,10 @@ FIRTH_MAX_HALVINGS = 25
 
 # Plotting parameters
 FIGURE_DPI = 150
-TICKFONTSIZE = 12
-LABELFONTSIZE = 14
+# Every figure text element is 6 pt: publication size at the final print
+# size, since panels are drawn at their printed size (AXES_SIZES).
+TICKFONTSIZE = 6
+LABELFONTSIZE = 6
 # Panel sizes (width, height) in cm, applied per axes by vis.set_plotsize
 AXES_SIZES = {'small': (2, 2), 'medium': (4, 4)}
 plt.rcParams.update({
@@ -1086,7 +1088,9 @@ plt.rcParams.update({
     'axes.titlesize': LABELFONTSIZE,
     'xtick.labelsize': TICKFONTSIZE,
     'ytick.labelsize': TICKFONTSIZE,
-    'legend.fontsize': LABELFONTSIZE
+    'legend.fontsize': TICKFONTSIZE,
+    'legend.title_fontsize': TICKFONTSIZE,
+    'figure.titlesize': LABELFONTSIZE,
 })
 
 # Create colormap for QC grid plots
