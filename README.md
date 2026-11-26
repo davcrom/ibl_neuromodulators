@@ -1369,7 +1369,7 @@ lapses away from the bounds when the curve does not saturate, and a flat curve
 | `lapse_right` | 1 − P(right) at c = +100% on the fitted curve | always |
 | `mu` (supplement) | −α/β: the contrast at the curve's midpoint | NaN at β = 0 |
 | `threshold` (supplement) | √2/β: the curve's width, in percent contrast | NaN at β = 0 |
-| `log_likelihood_ratio` (supplement) | the fitted curve's unpenalized log-likelihood against a flat curve at the session's fraction of right choices: how much the contrast explains | always |
+| `log_likelihood_ratio` (fit check, not compared) | the fitted curve's unpenalized log-likelihood against a flat curve at the session's fraction of right choices: how much the contrast explains. A sum over trials, so it grows with trial count | always |
 
 The lapses are read from the curve at ±100%, not from γL and γR. On a shallow
 curve, γ is not identifiable from the slope, and the error rate at the

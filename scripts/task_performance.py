@@ -47,7 +47,7 @@ TRIAL_CRITERIA = {'choice': ('!=', 0)}
 FEATURES = ['b', 'beta', 'lapse_left', 'lapse_right', 'speed', 'rt_bias',
             'zero_contrast_effect']
 # Tested between cohorts, not decoded: reported in the supplement.
-SUPPLEMENT_FEATURES = ['mu', 'threshold', 'log_likelihood_ratio']
+SUPPLEMENT_FEATURES = ['mu', 'threshold']
 # The y label of each feature's panel: the quantity plotted, with its unit.
 FEATURE_LABELS = {
     'b': 'Bias, Φ(α) − 0.5',
@@ -59,7 +59,6 @@ FEATURE_LABELS = {
     'zero_contrast_effect': 'Δ median log RT, 0% − nonzero',
     'mu': 'Midpoint −α/β (% contrast)',
     'threshold': 'Threshold √2/β (% contrast)',
-    'log_likelihood_ratio': 'Log-likelihood ratio vs. flat curve',
 }
 
 # The tables --process writes and --plot reads back, each under the name it
