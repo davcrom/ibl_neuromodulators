@@ -44,7 +44,7 @@ schema definition, or visualization parameter. Everything is centralized there.
 | Analysis windows | `config.py → RESPONSE_WINDOW, BASELINE_WINDOW, RESPONSE_MAGNITUDE_WINDOW` |
 | Response encoding models (activity ~ task, one `config.RESPONSES` window per run: `python -m scripts.response_encoding {baseline,stimulus,feedback} [--process | --plot]`; `results/response_encoding/{window}/`, `figures/response_encoding/{window}/`), drop-one labels | `config.py → {BASELINE,STIMULUS,FEEDBACK}_ENCODING_FORMULA, {STIMULUS,FEEDBACK}_MAIN_EFFECTS_ENCODING_FORMULA, RESPONSE_DROPPED_TERMS` (window → label → reference formula and dropped terms; the rules deciding what enters are the comment above the formulas), `PERSESSION_REGRESSORS`, `PERSESSION_FDR_GROUP_COLS`, `PREDICTOR_TRANSFORMS`; coding, including the `contrast_correct`/`contrast_error` slopes, `data.py → PhotometrySession.code_predictors`; `iti` and `previous_outcome` `PhotometrySession.extract_trial_timings`; `mean_speed`, `choice_side`, `log_response_time` and `trial_number` are controls, never labels; y-scale classes `vis.py → dropone_term_classes`; interpretation in `README.md`; script `scripts/response_encoding.py → MODEL_TRIAL_CRITERIA, prepare_donor, fit_session, target_pvalue_table, trace_cells` (the saved `trace_cells.parquet` the event-triggered averages draw from), per-target figures `plot_model_figures`, drawer `vis.py → plot_unique_contribution`; the fit and swap take the engine as an argument (`analysis.SubstitutableModel` subclasses: `SubstitutableOLS`, `SubstitutableLogit`) through `data.py → PhotometrySession.fit_region_responses` and `analysis.py → permutation_null_likelihood_ratio`, and the per-target assembler its cell keys (`data.py → assemble_pvalue_table`) |
 | Response behavior models (behavior ~ photometry: baseline, adaptive and fixed early slopes predicting response time, accuracy, choice; one outcome per run: `python -m scripts.response_behavior {log_response_time,accuracy,choice} [--process | --plot]`; `results/response_behavior/`, `figures/response_behavior/{outcome}/`) | `scripts/response_behavior.py → ACTIVITY_COLUMNS, CAUSAL_TRIAL_CRITERIA, OUTCOME_VALUES, measure_activity, prepare_donor, fit_session, target_table, CAUSAL_FDR_GROUP_COLS, plot_target_figures`; `config.py → CAUSAL_OUTCOMES, CAUSAL_DROPPED_TERMS, EARLY_WINDOW, ADAPTIVE_SLOPE_WINDOW, FIRTH_*`; Firth logistic `analysis.py → SubstitutableLogit, firth_logit`; slope `analysis.py → compute_response_slope`; design decisions in `README.md` |
-| Colors and plot params | `config.py → NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR` |
+| Figure standard: panel sizes, text size, colors, and the helpers that size, place and annotate | `config.py → AXES_SIZES, TICKFONTSIZE, LABELFONTSIZE, FIGURE_DPI, NM_COLORS, TARGETNM_COLORS, SESSIONTYPE2COLOR`; `vis.py → set_plotsize, _legend_outside, _annotate_above, _format_pvalue`; rules under Code Conventions → Figures |
 | Session groups (labels, colors, stack order) | `config.py → SESSION_GROUPS`; labelled by `util.py → label_session_groups` |
 | Valid values for fields | `config.py → VALID_STRAINS, VALID_TARGETS, VALID_TARGETNMS` |
 | Session/subject exclusions | `config.py → SUBJECTS_TO_EXCLUDE, EIDS_TO_DROP` |
@@ -129,7 +129,7 @@ code goes, ask which kind of knowledge it needs.
 | `analysis.py` | how to compute: methods with no meaning attached to the data | column names; sessions, mice, cohorts; analysis choices |
 | `task.py` | how to compute behavior from a trials table | photometry; analysis choices |
 | `data.py` | what the data is: sessions, recordings, trials, cohorts, the store, scope | reusable computation; analysis choices |
-| `vis.py` | how to draw one result | computation of results; figure layout |
+| `vis.py` | how to draw one result | computation of results; figure layout; sizes, fonts and colors; labels for the caller's columns |
 | `scripts/` | which question: the choices, their order, where results go | reusable computation; data handling |
 
 - **`analysis.py` holds every computation, variable-agnostic.** Arrays or
@@ -163,7 +163,8 @@ code goes, ask which kind of knowledge it needs.
   section of a paper**: a sequence of group method calls, one per step, every
   choice read from `config.py` and passed as an argument. Beyond those calls a
   script holds its CLI, its output paths, the reading and writing of its
-  result tables, its figure layout, and three kinds of function:
+  result tables, its figures and their label text (see Figures under Code
+  Conventions), and three kinds of function:
   - a **per-session function** handed to `process`, which applies it to
     every session in the group. That is what `process` is for. The function
     composes `PhotometrySession` methods and `analysis.py` calls for this
@@ -769,6 +770,34 @@ and initializes list columns (replaces NaN with `[]`). Called when loading
   'traceback', 'product']` (`util.LOG_COLUMNS`). Each session's errors live in
   its H5 `errors/` tree, one group per product, written only by the pass that
   builds the product and rewritten whole on every attempt. See Key Pattern 2.
+- **Figures**: every figure is a publication panel drawn at its printed size,
+  so it needs no rescaling later.
+  - **One panel per figure.** A script saves each axes as its own file.
+    Composite figures are assembled outside the analysis scripts.
+  - **Size**: `vis.set_plotsize` sizes the axes to a `config.AXES_SIZES`
+    entry: `small` (2 × 2 cm) for a simple panel, `medium` (4 × 4 cm) for one
+    with several groups or long tick labels. A drawer never sets `figsize`
+    and never calls `tight_layout` or a layout engine, both of which reset
+    the size. Figures are saved with `bbox_inches='tight'`.
+  - **Text**: 6 pt everywhere, set once in `config.py` (`TICKFONTSIZE`,
+    `LABELFONTSIZE` and the rcParams). A drawer never passes `fontsize`.
+    Colors come from `config.py` too (`TARGETNM_COLORS`, `NM_COLORS`).
+  - **Labels** name the plotted quantity and its unit ("Median log RT (log
+    s)"), never a column name. The script owns the text as a constant beside
+    the columns it labels (`FEATURE_LABELS`, `PARAM_LABELS`) and passes it to
+    the drawer.
+  - **Nothing covers the data.** A legend sits beside the axes
+    (`vis._legend_outside`). A test result sits above the top spine
+    (`vis._annotate_above`). Tick labels that would collide are rotated.
+  - **A panel that shows a comparison prints its test's p**, formatted by
+    `vis._format_pvalue`.
+  - **Every mark is defined.** The drawer's docstring states what each point,
+    bar and band is, for example "mouse mean ± 1.96 × SEM over its sessions"
+    or "model mean ± Wald 95% CI", so a caption can be written from it.
+  - **Groups of different sizes are shown on a common scale**: fractions
+    within each group, not raw counts, as in `vis.plot_confusion_matrix`.
+  - **A new or changed figure is rendered and looked at** before it is done.
+    Tests do not see crowding.
 - **Signed-zero in `signed_contrast`**: zero-contrast trials encode stimulus
   side via IEEE 754 signed zero (`-0.0` = left, `0.0` = right). `unique()`,
   `sorted()`, `set()`, `==`, and pandas `groupby` all treat `-0.0 == 0.0` and
@@ -811,9 +840,11 @@ Pattern: test exceptions via `pytest.raises(ExceptionType)` without `exlog`.
 Test `@exception_logger` behavior by passing `exlog=[]` and checking the list.
 
 **Visualization tests**: Only test things that affect plot interpretation and
-aren't trivially assigned — data transformations, rearrangements, correct
-mapping of values to visual encodings. Skip tests for things like panel
-count or figure size that are obvious from reading the code.
+aren't trivially assigned: data transformations, rearrangements, the mapping
+of values to visual encodings, and text that must stay clear of the data
+(compare rendered window extents, as `test_vis.py → _legend_clear_of_axes,
+_text_above_axes` do). Skip tests for things like panel count or figure size
+that are obvious from reading the code.
 
 ## Environment
 
