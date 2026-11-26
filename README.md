@@ -1394,12 +1394,34 @@ parametric bootstrap of 1000 simulations from the reduced model
 the bootstrap one. For a feature with p < 0.05, every cohort pair is compared
 by a Wald test, with Benjamini-Hochberg q-values within the feature.
 
+**Why the bootstrap.** The likelihood ratio follows χ² only in large samples.
+For tests of fixed effects in linear mixed models, the χ² test "can, however,
+be very poor for small and moderate sample sizes" (Halekoh & Højsgaard 2014).
+Cohort varies between mice, not within them, so the sample size that counts
+is the number of mice, not the number of sessions. Here that is a few dozen
+mice over five cohorts, and some cohorts have only a few mice. With so few
+mice, the null likelihood ratio runs larger than χ² predicts. The χ² p is then
+too small, and the test rejects too often. The parametric bootstrap builds the
+null for the mice and cohorts actually in the data
+(`analysis.parametric_bootstrap_likelihood_ratio`). Each simulation draws a
+response from the fitted reduced model: its fixed effects, one intercept per
+mouse and one residual per session. Both models are refitted on it, and the
+likelihood ratio is kept. A simulation whose refit fails is dropped. The p is
+(1 + the number of simulated ratios at least as large as the observed one) /
+(1 + the number of simulations) (`analysis.permutation_pvalue`). `p_chi2` stays in the table, so the size of
+the correction is visible.
+
+Halekoh, U., & Højsgaard, S. (2014). A Kenward-Roger approximation and
+parametric bootstrap methods for tests in linear mixed models – the R package
+pbkrtest. *Journal of Statistical Software*, 59(9), 1–32.
+https://doi.org/10.18637/jss.v059.i09
+
 **Decoding** (`PhotometrySessionGroup.decode_target`). An L2 multinomial
 logistic regression predicts a session's cohort from the seven main features.
 The outer split leaves one mouse out. In each fold, features are z-scored on
-the training rows, classes are balanced, and C is tuned by an inner
-cross-validation that also holds out whole mice. The score is balanced
-accuracy. Its null comes from 1000 shuffles (`config.N_DECODING_PERMUTATIONS`)
+the training rows and classes are balanced. C is fixed
+(`config.COHORT_DECODER_C`), so there is no inner search. The score is
+balanced accuracy. Its null comes from 1000 shuffles (`config.N_DECODING_PERMUTATIONS`)
 that reassign cohorts across (mouse, cohort) units, every session of a unit
 taking the unit's new label, with the full cross-validation rerun on each.
 
