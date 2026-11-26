@@ -2587,20 +2587,25 @@ def _feature_sessions():
 
 class TestMouseMeans:
 
-    def test_mouse_mean_is_the_mean_of_its_sessions_per_cohort(self):
+    def test_mouse_mean_and_ci_over_its_sessions_per_cohort(self):
+        """m0's sessions 0.1, 0.2, 0.6: mean 0.3, SD sqrt(0.07), so the 95%
+        CI half-width is 1.96 * sqrt(0.07 / 3)."""
         from iblnm.vis import mouse_means
-        mice = mouse_means(_feature_sessions())
+        mice = mouse_means(_feature_sessions(), 'b')
 
         m0 = mice.query("subject == 'm0'")
         assert m0['target_NM'].tolist() == ['VTA-DA']
-        assert m0['b'].item() == pytest.approx(0.3)
+        assert m0['mean'].item() == pytest.approx(0.3)
+        assert m0['ci'].item() == pytest.approx(1.96 * np.sqrt(0.07 / 3))
 
-    def test_two_cohort_mouse_yields_one_point_in_each(self):
+    def test_two_cohort_mouse_yields_one_point_in_each_without_ci(self):
+        """m1 has one session per cohort, so no CI."""
         from iblnm.vis import mouse_means
-        mice = mouse_means(_feature_sessions())
+        mice = mouse_means(_feature_sessions(), 'b')
 
-        m1 = mice.query("subject == 'm1'").set_index('target_NM')['b']
-        assert m1.to_dict() == pytest.approx({'VTA-DA': 0.5, 'SNc-DA': 0.5})
+        m1 = mice.query("subject == 'm1'").set_index('target_NM')
+        assert m1['mean'].to_dict() == pytest.approx({'VTA-DA': 0.5, 'SNc-DA': 0.5})
+        assert m1['ci'].isna().all()
 
 
 class TestPlotFeatureComparison:
@@ -2610,40 +2615,63 @@ class TestPlotFeatureComparison:
         'mean': [0.35, 0.5], 'ci_low': [0.1, 0.3], 'ci_high': [0.6, 0.7]})
 
     def _draw(self):
-        from iblnm.vis import mouse_means, plot_feature_comparison
-        return plot_feature_comparison(mouse_means(_feature_sessions()),
-                                       self.MEANS, 'b')
-
-    def test_ci_bar_spans_the_cohort_means_interval(self):
-        from matplotlib.container import ErrorbarContainer
-        fig = self._draw()
+        from iblnm.vis import plot_feature_comparison
+        fig = plot_feature_comparison(_feature_sessions(), self.MEANS, 'b',
+                                      'Bias')
         ax = fig.axes[0]
         ticks = dict(zip([t.get_text() for t in ax.get_xticklabels()],
                          ax.get_xticks()))
+        return fig, ax, ticks
 
-        bars = {}
+    @staticmethod
+    def _errorbars(ax):
+        """(x, y, low, high) of every error-bar point on the axes; a point
+        drawn without a bar has NaN bounds."""
+        bars = []
         for container in ax.containers:
-            assert isinstance(container, ErrorbarContainer)
-            (x, low), (_, high) = container.lines[2][0].get_segments()[0]
-            bars[x] = (low, high)
-        assert len(fig.axes) == 1
-        assert bars[ticks['VTA-DA']] == pytest.approx((0.1, 0.6))
-        assert bars[ticks['SNc-DA']] == pytest.approx((0.3, 0.7))
+            segments = container.lines[2][0].get_segments()
+            for (x, y), segment in zip(container.lines[0].get_xydata(),
+                                       segments):
+                low, high = ((segment[0][1], segment[1][1]) if len(segment)
+                             else (np.nan, np.nan))
+                bars.append((x, y, low, high))
+        return bars
+
+    def test_violin_spans_every_session_of_its_cohort(self):
+        from matplotlib.collections import PolyCollection
+        fig, ax, ticks = self._draw()
+
+        spans = {}
+        for body in ax.collections:
+            if isinstance(body, PolyCollection):
+                vertices = body.get_paths()[0].vertices
+                spans[round(vertices[:, 0].mean())] = (
+                    vertices[:, 1].min(), vertices[:, 1].max())
+        assert spans[ticks['VTA-DA']] == pytest.approx((0.1, 0.6))
+        assert spans[ticks['SNc-DA']] == pytest.approx((0.5, 0.5))
         plt.close(fig)
 
-    def test_mouse_means_are_drawn_at_their_cohort(self):
-        from matplotlib.collections import PathCollection
-        fig = self._draw()
-        ax = fig.axes[0]
-        ticks = dict(zip([t.get_text() for t in ax.get_xticklabels()],
-                         ax.get_xticks()))
+    def test_model_ci_sits_right_of_the_violin_and_spans_the_interval(self):
+        fig, ax, ticks = self._draw()
 
-        points = np.vstack([np.asarray(c.get_offsets()) for c in ax.collections
-                            if isinstance(c, PathCollection)])
-        vta = points[np.abs(points[:, 0] - ticks['VTA-DA']) < 0.4, 1]
-        snc = points[np.abs(points[:, 0] - ticks['SNc-DA']) < 0.4, 1]
-        assert sorted(vta) == pytest.approx([0.3, 0.5])
-        assert snc == pytest.approx([0.5])
+        model = {round(x): (y, low, high) for x, y, low, high in
+                 self._errorbars(ax) if x - round(x) > 0.25}
+        assert model[ticks['VTA-DA']] == pytest.approx((0.35, 0.1, 0.6))
+        assert model[ticks['SNc-DA']] == pytest.approx((0.5, 0.3, 0.7))
+        plt.close(fig)
+
+    def test_mouse_means_with_ci_sit_within_their_cohort(self):
+        fig, ax, ticks = self._draw()
+
+        mice = sorted((round(x), y, high - y) for x, y, low, high in
+                      self._errorbars(ax) if abs(x - round(x)) <= 0.25)
+        half_width = 1.96 * np.sqrt(0.07 / 3)
+        expected = sorted([(ticks['VTA-DA'], 0.3, half_width),
+                           (ticks['VTA-DA'], 0.5, np.nan),
+                           (ticks['SNc-DA'], 0.5, np.nan)])
+        assert [m[:2] for m in mice] == pytest.approx([e[:2] for e in expected])
+        np.testing.assert_allclose([m[2] for m in mice],
+                                   [e[2] for e in expected])
         plt.close(fig)
 
 

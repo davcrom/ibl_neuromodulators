@@ -33,7 +33,7 @@ from iblnm.config import (
 from iblnm.data import PhotometrySessionGroup
 from iblnm.io import _get_default_connection
 from iblnm.vis import (
-    cohort_curves, mouse_means, plot_cohort_curve_overlay, plot_cohort_curves,
+    cohort_curves, plot_cohort_curve_overlay, plot_cohort_curves,
     plot_confusion_matrix, plot_decoding_null, plot_feature_comparison,
     psychometric_curves,
 )
@@ -48,6 +48,19 @@ FEATURES = ['b', 'beta', 'lapse_left', 'lapse_right', 'speed', 'rt_bias',
             'zero_contrast_effect']
 # Tested between cohorts, not decoded: reported in the supplement.
 SUPPLEMENT_FEATURES = ['mu', 'threshold', 'log_likelihood_ratio']
+# The y label of each feature's panel: the quantity plotted, with its unit.
+FEATURE_LABELS = {
+    'b': 'Bias, Φ(α) − 0.5',
+    'beta': 'Slope β (1/% contrast)',
+    'lapse_left': 'P(right) at −100%',
+    'lapse_right': 'P(left) at +100%',
+    'speed': 'Median log RT (log s)',
+    'rt_bias': 'Δ median log RT, right − left',
+    'zero_contrast_effect': 'Δ median log RT, 0% − nonzero',
+    'mu': 'Midpoint −α/β (% contrast)',
+    'threshold': 'Threshold √2/β (% contrast)',
+    'log_likelihood_ratio': 'Log-likelihood ratio vs. flat curve',
+}
 
 # The tables --process writes and --plot reads back, each under the name it
 # is stored by on the group.
@@ -227,17 +240,18 @@ def plot_curves(curves: pd.DataFrame, y: str, ylabel: str, stem: str,
 
 def plot_features(group: PhotometrySessionGroup, figures_dir: Path) -> None:
     """Save one cohort-comparison panel per tested feature
-    (``feature_{feature}.svg``): mouse means and the model's cohort means.
+    (``feature_{feature}.svg``): every session, each mouse's mean and the
+    model's cohort mean.
 
-    Mouse means come from each table separately, so a session missing one
+    The two session tables are joined outer, so a session missing one
     table's features still counts toward the other's.
     """
-    mice = mouse_means(with_cohorts(group, group.psychometric)).merge(
-        mouse_means(with_cohorts(group, group.chronometric)),
-        on=['target_NM', 'subject'], how='outer')
+    sessions = with_cohorts(group, group.psychometric.merge(
+        group.chronometric.drop(columns='subject'), on='eid', how='outer'))
     for feature in FEATURES + SUPPLEMENT_FEATURES:
         means = group.cohort_means[group.cohort_means['feature'] == feature]
-        save_figure(plot_feature_comparison(mice, means, feature),
+        save_figure(plot_feature_comparison(sessions, means, feature,
+                                            FEATURE_LABELS[feature]),
                     figures_dir / f'feature_{feature}.svg')
 
 

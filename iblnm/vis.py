@@ -1131,54 +1131,78 @@ def plot_cohort_curve_overlay(cohort: pd.DataFrame, x: str, y: str,
     return fig
 
 
-def mouse_means(sessions: pd.DataFrame) -> pd.DataFrame:
-    """Each mouse's mean of every numeric column over its sessions, per cohort.
+def mouse_means(sessions: pd.DataFrame, column: str) -> pd.DataFrame:
+    """Each mouse's mean of ``column`` over its sessions, per cohort, with a
+    95% CI half-width of 1.96 × SEM (NaN for a mouse with one session).
 
     ``sessions`` holds one row per (session, cohort), with `subject` and
     `target_NM`; a mouse recorded in two cohorts gets one row in each.
+    Returns `target_NM`, `subject`, `mean`, `ci`.
     """
-    return (sessions.groupby(['target_NM', 'subject'], as_index=False)
-            .mean(numeric_only=True))
+    mice = (sessions.groupby(['target_NM', 'subject'])[column]
+            .agg(['mean', 'sem']).reset_index())
+    return mice.assign(ci=1.96 * mice.pop('sem'))
 
 
-def plot_feature_comparison(mice: pd.DataFrame, means: pd.DataFrame,
-                            feature: str) -> plt.Figure:
-    """One feature across cohorts: mouse means as points, the model's cohort
-    mean ± 95% CI as a bar.
+def _draw_feature_column(ax: plt.Axes, x: float, values: pd.Series,
+                         mice: pd.DataFrame, model: pd.DataFrame,
+                         color) -> None:
+    """One cohort's column of a feature panel, centered on ``x``: the violin
+    of its session ``values``, its ``mice`` (:func:`mouse_means` rows) as
+    points ± CI spread across the violin, and the ``model`` mean ± CI (its
+    `cohort_means` row) in black just right of the violin."""
+    violin = ax.violinplot(values, positions=[x], widths=0.5,
+                           showextrema=False)
+    for body in violin['bodies']:
+        body.set(facecolor=color, edgecolor='none', alpha=0.25)
+    spread = np.linspace(-0.15, 0.15, len(mice)) if len(mice) > 1 else [0.0]
+    ax.errorbar(x + np.asarray(spread), mice['mean'], yerr=mice['ci'],
+                fmt='o', color=color, markersize=2, linewidth=0.5, capsize=0)
+    for row in model.itertuples():
+        ax.errorbar(x + 0.35, row.mean, yerr=[[row.mean - row.ci_low],
+                                              [row.ci_high - row.mean]],
+                    fmt='_', color='black', markersize=4, linewidth=1,
+                    capsize=0)
+
+
+def plot_feature_comparison(sessions: pd.DataFrame, means: pd.DataFrame,
+                            feature: str, ylabel: str) -> plt.Figure:
+    """One feature across cohorts: per cohort, a violin of every session,
+    each mouse's mean ± 95% CI, and the model's cohort mean ± 95% CI.
 
     Parameters
     ----------
-    mice : pandas.DataFrame
-        :func:`mouse_means` output holding ``feature``.
+    sessions : pandas.DataFrame
+        One row per (session, cohort) with `subject`, `target_NM` and
+        ``feature``; a session in two cohorts has a row in each.
     means : pandas.DataFrame
         `cohort_means` rows of this feature: `target_NM`, `mean`, `ci_low`,
         `ci_high`.
     feature : str
-        The column drawn, also the y label.
+        The column drawn.
+    ylabel : str
+        The y-axis label.
 
     Returns
     -------
     matplotlib.figure.Figure
-        One axes; cohorts in `TARGETNMS_TO_ANALYZE` order, in
-        `TARGETNM_COLORS`, points spread sideways so mice do not overlap.
+        One medium axes; cohorts in `TARGETNMS_TO_ANALYZE` order, in
+        `TARGETNM_COLORS`.
     """
-    present = set(mice['target_NM']) | set(means['target_NM'])
+    sessions = sessions.dropna(subset=[feature])
+    mice = mouse_means(sessions, feature)
+    present = set(sessions['target_NM']) | set(means['target_NM'])
     cohorts = [t for t in TARGETNMS_TO_ANALYZE if t in present]
     fig, ax = plt.subplots()
-    set_plotsize(*AXES_SIZES['medium'], ax=ax)
     for x, target_nm in enumerate(cohorts):
-        color = TARGETNM_COLORS[target_nm]
-        values = mice.loc[mice['target_NM'] == target_nm, feature].dropna()
-        ax.scatter(x + np.linspace(-0.2, 0.2, len(values)), values,
-                   color=color, s=8, alpha=0.6, linewidth=0)
-        for row in means[means['target_NM'] == target_nm].itertuples():
-            ax.errorbar(x, row.mean, yerr=[[row.mean - row.ci_low],
-                                           [row.ci_high - row.mean]],
-                        fmt='_', color='black', markersize=10, linewidth=1.5,
-                        capsize=0, zorder=5)
-    ax.set_xticks(range(len(cohorts)), cohorts, rotation=45, ha='right')
+        _draw_feature_column(
+            ax, x, sessions.loc[sessions['target_NM'] == target_nm, feature],
+            mice[mice['target_NM'] == target_nm],
+            means[means['target_NM'] == target_nm], TARGETNM_COLORS[target_nm])
+    ax.set_xticks(range(len(cohorts)), cohorts, rotation=90)
     ax.set_xlim(-0.5, len(cohorts) - 0.5)
-    ax.set_ylabel(feature)
+    ax.set_ylabel(ylabel)
+    set_plotsize(*AXES_SIZES['medium'], ax=ax)
     return fig
 
 

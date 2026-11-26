@@ -2,6 +2,7 @@
 import json
 from unittest.mock import MagicMock
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -235,6 +236,25 @@ class TestPlot:
                 + task_performance.SUPPLEMENT_FEATURES} <= names
         assert 'feature_fraction_correct.svg' not in names
         assert {'decoding_null.svg', 'decoding_confusion.svg'} <= names
+
+    def test_feature_panels_draw_sessions_under_their_labels(
+            self, group, fitted, tmp_path, monkeypatch):
+        process(group, tmp_path)
+        drawn = {}
+
+        def record(sessions, means, feature, ylabel):
+            drawn[feature] = (ylabel, sessions[feature].notna().sum())
+            return plt.figure()
+
+        monkeypatch.setattr(task_performance, 'plot_feature_comparison', record)
+        plot(group, tmp_path, tmp_path)
+
+        assert {feature: label for feature, (label, _) in drawn.items()} == \
+            task_performance.FEATURE_LABELS
+        # speed comes from the chronometric table, b from the psychometric:
+        # both reach the panel as one row per (session, cohort).
+        assert drawn['speed'][1] == CHRONOMETRIC['speed'].notna().sum()
+        assert drawn['b'][1] == PSYCHOMETRIC['b'].notna().sum()
 
 
 # =========================================================================
