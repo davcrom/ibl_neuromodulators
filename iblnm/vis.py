@@ -1159,7 +1159,7 @@ def plot_feature_comparison(mice: pd.DataFrame, means: pd.DataFrame,
     present = set(mice['target_NM']) | set(means['target_NM'])
     cohorts = [t for t in TARGETNMS_TO_ANALYZE if t in present]
     fig, ax = plt.subplots()
-    set_plotsize(*AXES_SIZES['small'], ax=ax)
+    set_plotsize(*AXES_SIZES['medium'], ax=ax)
     for x, target_nm in enumerate(cohorts):
         color = TARGETNM_COLORS[target_nm]
         values = mice.loc[mice['target_NM'] == target_nm, feature].dropna()
@@ -1410,27 +1410,23 @@ def plot_relative_contrast(agg_df, target_nm, title,
     return fig
 
 
-def plot_confusion_matrix(confusion, fig=None):
-    """Plot a confusion matrix as an annotated heatmap.
+def plot_confusion_matrix(confusion: pd.DataFrame) -> plt.Figure:
+    """Plot a confusion matrix as an annotated heatmap on one medium axes.
 
     Parameters
     ----------
     confusion : pd.DataFrame
         Square confusion matrix (rows = true, columns = predicted).
-    fig : plt.Figure, optional
 
     Returns
     -------
     plt.Figure
+        The heatmap axes is ``AXES_SIZES['medium']``; the colorbar sits
+        outside it, to the right.
     """
-    if fig is None:
-        n = len(confusion)
-        fig, ax = plt.subplots(1, 1, figsize=(max(4, n * 1.2), max(3.5, n * 1.0)))
-    else:
-        ax = fig.axes[0]
-
-    im = ax.imshow(confusion.values, cmap='Blues', aspect='equal')
-    fig.colorbar(im, ax=ax, label='Count')
+    fig, ax = plt.subplots()
+    im = ax.imshow(confusion.values, cmap='Blues', aspect='auto')
+    fig.colorbar(im, cax=ax.inset_axes([1.05, 0, 0.05, 1]), label='Count')
 
     # Annotate cells
     for i in range(len(confusion)):
@@ -1450,8 +1446,7 @@ def plot_confusion_matrix(confusion, fig=None):
     correct = np.trace(confusion.values)
     accuracy = correct / total if total > 0 else 0
     ax.set_title(f'Confusion matrix (accuracy: {accuracy:.0%})')
-
-    fig.tight_layout()
+    set_plotsize(*AXES_SIZES['medium'], ax=ax)
     return fig
 
 
