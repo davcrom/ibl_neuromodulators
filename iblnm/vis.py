@@ -1455,12 +1455,18 @@ def plot_relative_contrast(agg_df, target_nm, title,
 
 
 def plot_confusion_matrix(confusion: pd.DataFrame) -> plt.Figure:
-    """Plot a confusion matrix as an annotated heatmap on one medium axes.
+    """Plot a confusion matrix as row fractions, an annotated heatmap on one
+    medium axes.
+
+    Each row is divided by its total, so a cell is the fraction of that true
+    class predicted as the column's class: classes of different sizes read
+    on one scale, chance is 1 / n_classes in every cell, and the diagonal's
+    mean, given in the title, is the balanced accuracy.
 
     Parameters
     ----------
     confusion : pd.DataFrame
-        Square confusion matrix (rows = true, columns = predicted).
+        Square confusion matrix of counts (rows = true, columns = predicted).
 
     Returns
     -------
@@ -1468,28 +1474,22 @@ def plot_confusion_matrix(confusion: pd.DataFrame) -> plt.Figure:
         The heatmap axes is ``AXES_SIZES['medium']``; the colorbar sits
         outside it, to the right.
     """
+    fractions = confusion.div(confusion.sum(axis=1), axis=0)
     fig, ax = plt.subplots()
-    im = ax.imshow(confusion.values, cmap='Blues', aspect='auto')
-    fig.colorbar(im, cax=ax.inset_axes([1.05, 0, 0.05, 1]), label='Count')
+    im = ax.imshow(fractions.values, cmap='Blues', aspect='auto')
+    fig.colorbar(im, cax=ax.inset_axes([1.05, 0, 0.05, 1]),
+                 label='Fraction of true class')
+    threshold = fractions.values.max() / 2
+    for (i, j), value in np.ndenumerate(fractions.values):
+        ax.text(j, i, f'{value:.2f}', ha='center', va='center',
+                color='white' if value > threshold else 'black')
 
-    # Annotate cells
-    for i in range(len(confusion)):
-        for j in range(len(confusion.columns)):
-            val = confusion.iloc[i, j]
-            ax.text(j, i, str(int(val)), ha='center', va='center',
-                    color='white' if val > confusion.values.max() / 2 else 'black')
-
-    ax.set_xticks(range(len(confusion.columns)), confusion.columns,
+    ax.set_xticks(range(len(fractions.columns)), fractions.columns,
                   rotation=90)
-    ax.set_yticks(range(len(confusion.index)))
-    ax.set_yticklabels(confusion.index)
+    ax.set_yticks(range(len(fractions.index)), fractions.index)
     ax.set_xlabel('Predicted')
     ax.set_ylabel('True')
-
-    total = confusion.values.sum()
-    correct = np.trace(confusion.values)
-    accuracy = correct / total if total > 0 else 0
-    ax.set_title(f'Confusion matrix (accuracy: {accuracy:.0%})')
+    ax.set_title(f'Balanced accuracy: {np.diag(fractions.values).mean():.0%}')
     set_plotsize(*AXES_SIZES['medium'], ax=ax)
     return fig
 

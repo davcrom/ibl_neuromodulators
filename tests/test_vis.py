@@ -316,19 +316,18 @@ class TestPlotConfusionMatrix:
         assert isinstance(fig, plt.Figure)
         plt.close(fig)
 
-    def test_cells_show_counts(self):
-        """Each cell should have a text annotation with the count."""
+    def test_cells_show_fractions_of_each_true_cohort(self):
+        """Row A (5, 0) becomes 1.00, 0.00; row B (2, 3) becomes 0.40, 0.60."""
         from iblnm.vis import plot_confusion_matrix
         cm = pd.DataFrame(
-            [[5, 0], [0, 3]],
+            [[5, 0], [2, 3]],
             index=['A', 'B'], columns=['A', 'B'],
         )
         fig = plot_confusion_matrix(cm)
         ax = fig.axes[0]
-        texts = [t.get_text() for t in ax.texts]
-        assert '5' in texts
-        assert '3' in texts
-        assert '0' in texts
+        assert [t.get_text() for t in ax.texts] == ['1.00', '0.00', '0.40', '0.60']
+        np.testing.assert_allclose(ax.images[0].get_array(),
+                                   [[1.0, 0.0], [0.4, 0.6]])
         plt.close(fig)
 
     def test_long_cohort_names_do_not_overlap(self):
@@ -343,17 +342,16 @@ class TestPlotConfusionMatrix:
         assert not any(a.overlaps(b) for a, b in zip(boxes, boxes[1:]))
         plt.close(fig)
 
-    def test_accuracy_in_title(self):
-        """Title should contain the overall accuracy."""
+    def test_balanced_accuracy_in_title(self):
+        """Rows (8, 2) and (1, 1): balanced accuracy (0.8 + 0.5) / 2 = 65%,
+        where plain accuracy would be 9 / 12 = 75%."""
         from iblnm.vis import plot_confusion_matrix
-        # 8 correct out of 10 → 80%
         cm = pd.DataFrame(
-            [[5, 0], [2, 3]],
+            [[8, 2], [1, 1]],
             index=['A', 'B'], columns=['A', 'B'],
         )
         fig = plot_confusion_matrix(cm)
-        title = fig.axes[0].get_title()
-        assert '80' in title or '0.8' in title, f"Expected accuracy in title, got: {title!r}"
+        assert '65%' in fig.axes[0].get_title()
         plt.close(fig)
 
 
