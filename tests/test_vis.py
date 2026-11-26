@@ -2520,6 +2520,15 @@ class TestPsychometricCurves:
             assert (rows['target_NM'] == 'VTA-DA').all()
 
 
+def _text_above_axes(fig: plt.Figure) -> list[str]:
+    """The texts of the figure's one axes that sit wholly above its top spine."""
+    ax = fig.axes[0]
+    renderer = fig.canvas.get_renderer()
+    top = ax.get_window_extent(renderer).y1
+    return [t.get_text() for t in ax.texts
+            if t.get_window_extent(renderer).y0 >= top]
+
+
 def _legend_clear_of_axes(fig: plt.Figure) -> bool:
     """Whether the figure's one axes has a legend lying wholly outside it."""
     ax = fig.axes[0]
@@ -2614,10 +2623,10 @@ class TestPlotFeatureComparison:
         'feature': 'b', 'target_NM': ['VTA-DA', 'SNc-DA'],
         'mean': [0.35, 0.5], 'ci_low': [0.1, 0.3], 'ci_high': [0.6, 0.7]})
 
-    def _draw(self):
+    def _draw(self, p_value=0.2):
         from iblnm.vis import plot_feature_comparison
         fig = plot_feature_comparison(_feature_sessions(), self.MEANS, 'b',
-                                      'Bias')
+                                      'Bias', p_value)
         ax = fig.axes[0]
         ticks = dict(zip([t.get_text() for t in ax.get_xticklabels()],
                          ax.get_xticks()))
@@ -2636,6 +2645,11 @@ class TestPlotFeatureComparison:
                              else (np.nan, np.nan))
                 bars.append((x, y, low, high))
         return bars
+
+    def test_cohort_p_value_sits_above_the_top_spine(self):
+        fig, _, _ = self._draw(p_value=0.0004)
+        assert _text_above_axes(fig) == ['LMM cohort: p<0.001']
+        plt.close(fig)
 
     def test_violin_spans_every_session_of_its_cohort(self):
         from matplotlib.collections import PolyCollection
@@ -2681,7 +2695,7 @@ class TestPlotDecodingNull:
         from iblnm.vis import plot_decoding_null
         null = np.array([0.4, 0.45, 0.5, 0.5, 0.55])
 
-        fig = plot_decoding_null(null, 0.72, 0.25)
+        fig = plot_decoding_null(null, 0.72, 0.25, 0.04)
 
         ax = fig.axes[0]
         assert len(fig.axes) == 1
@@ -2692,11 +2706,17 @@ class TestPlotDecodingNull:
 
     def test_legend_names_the_lines_outside_the_axes(self):
         from iblnm.vis import plot_decoding_null
-        fig = plot_decoding_null(np.array([0.4, 0.5, 0.6]), 0.72, 0.25)
+        fig = plot_decoding_null(np.array([0.4, 0.5, 0.6]), 0.72, 0.25, 0.04)
 
         legend = fig.axes[0].get_legend()
         assert [t.get_text() for t in legend.get_texts()] == ['Observed', 'Chance']
         assert _legend_clear_of_axes(fig)
+        plt.close(fig)
+
+    def test_shuffle_p_value_sits_above_the_top_spine(self):
+        from iblnm.vis import plot_decoding_null
+        fig = plot_decoding_null(np.array([0.4, 0.5, 0.6]), 0.72, 0.25, 0.22)
+        assert _text_above_axes(fig) == ['Shuffle: p=0.22']
         plt.close(fig)
 
 

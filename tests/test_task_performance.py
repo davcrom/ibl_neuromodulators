@@ -242,15 +242,17 @@ class TestPlot:
         process(group, tmp_path)
         drawn = {}
 
-        def record(sessions, means, feature, ylabel):
-            drawn[feature] = (ylabel, sessions[feature].notna().sum())
+        def record(sessions, means, feature, ylabel, p_value):
+            drawn[feature] = (ylabel, sessions[feature].notna().sum(), p_value)
             return plt.figure()
 
         monkeypatch.setattr(task_performance, 'plot_feature_comparison', record)
         plot(group, tmp_path, tmp_path)
 
-        assert {feature: label for feature, (label, _) in drawn.items()} == \
+        assert {feature: label for feature, (label, _, _) in drawn.items()} == \
             task_performance.FEATURE_LABELS
+        # The fitted fixture's cohort_tests give every feature p_bootstrap 0.5.
+        assert {p for _, _, p in drawn.values()} == {0.5}
         # speed comes from the chronometric table, b from the psychometric:
         # both reach the panel as one row per (session, cohort).
         assert drawn['speed'][1] == CHRONOMETRIC['speed'].notna().sum()

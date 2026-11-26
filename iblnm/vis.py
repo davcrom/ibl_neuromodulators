@@ -1074,6 +1074,13 @@ def cohort_curves(curves: pd.DataFrame, x: str,
     return mouse, cohort
 
 
+def _annotate_above(ax: plt.Axes, text: str) -> None:
+    """``text`` centered just above the top spine, clear of the data."""
+    ax.annotate(text, (0.5, 1), xycoords='axes fraction',
+                xytext=(0, 2), textcoords='offset points',
+                ha='center', va='bottom')
+
+
 def _legend_outside(ax: plt.Axes) -> None:
     """The axes' legend beside it, top-aligned on the right, clear of the data."""
     ax.legend(frameon=False, loc='upper left', bbox_to_anchor=(1.02, 1),
@@ -1166,9 +1173,11 @@ def _draw_feature_column(ax: plt.Axes, x: float, values: pd.Series,
 
 
 def plot_feature_comparison(sessions: pd.DataFrame, means: pd.DataFrame,
-                            feature: str, ylabel: str) -> plt.Figure:
+                            feature: str, ylabel: str,
+                            p_value: float) -> plt.Figure:
     """One feature across cohorts: per cohort, a violin of every session,
-    each mouse's mean ± 95% CI, and the model's cohort mean ± 95% CI.
+    each mouse's mean ± 95% CI, and the model's cohort mean ± 95% CI; the
+    cohort test's p above the top spine.
 
     Parameters
     ----------
@@ -1182,6 +1191,8 @@ def plot_feature_comparison(sessions: pd.DataFrame, means: pd.DataFrame,
         The column drawn.
     ylabel : str
         The y-axis label.
+    p_value : float
+        The mixed-model test of a cohort effect on ``feature``.
 
     Returns
     -------
@@ -1202,15 +1213,16 @@ def plot_feature_comparison(sessions: pd.DataFrame, means: pd.DataFrame,
     ax.set_xticks(range(len(cohorts)), cohorts, rotation=90)
     ax.set_xlim(-0.5, len(cohorts) - 0.5)
     ax.set_ylabel(ylabel)
+    _annotate_above(ax, f'LMM cohort: {_format_pvalue(p_value)}')
     set_plotsize(*AXES_SIZES['medium'], ax=ax)
     return fig
 
 
-def plot_decoding_null(null: np.ndarray, score: float,
-                       chance: float) -> plt.Figure:
+def plot_decoding_null(null: np.ndarray, score: float, chance: float,
+                       p_value: float) -> plt.Figure:
     """The shuffle null of balanced accuracy as a histogram, with the observed
-    score (solid) and chance (dashed) as vertical lines; one axes, its legend
-    beside it."""
+    score (solid) and chance (dashed) as vertical lines and the shuffle
+    test's ``p_value`` above the top spine; one axes, its legend beside it."""
     fig, ax = plt.subplots()
     set_plotsize(*AXES_SIZES['small'], ax=ax)
     ax.hist(null, bins=20, color='gray', alpha=0.6)
@@ -1220,6 +1232,7 @@ def plot_decoding_null(null: np.ndarray, score: float,
     ax.set_xlabel('Balanced accuracy')
     ax.set_ylabel('Shuffles')
     _legend_outside(ax)
+    _annotate_above(ax, f'Shuffle: {_format_pvalue(p_value)}')
     return fig
 
 

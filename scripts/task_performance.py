@@ -240,18 +240,20 @@ def plot_curves(curves: pd.DataFrame, y: str, ylabel: str, stem: str,
 
 def plot_features(group: PhotometrySessionGroup, figures_dir: Path) -> None:
     """Save one cohort-comparison panel per tested feature
-    (``feature_{feature}.svg``): every session, each mouse's mean and the
-    model's cohort mean.
+    (``feature_{feature}.svg``): every session, each mouse's mean, the
+    model's cohort mean and the cohort test's bootstrap p.
 
     The two session tables are joined outer, so a session missing one
     table's features still counts toward the other's.
     """
     sessions = with_cohorts(group, group.psychometric.merge(
         group.chronometric.drop(columns='subject'), on='eid', how='outer'))
+    p_values = group.cohort_tests.set_index('feature')['p_bootstrap']
     for feature in FEATURES + SUPPLEMENT_FEATURES:
         means = group.cohort_means[group.cohort_means['feature'] == feature]
         save_figure(plot_feature_comparison(sessions, means, feature,
-                                            FEATURE_LABELS[feature]),
+                                            FEATURE_LABELS[feature],
+                                            p_values[feature]),
                     figures_dir / f'feature_{feature}.svg')
 
 
@@ -262,7 +264,7 @@ def plot_decoding(group: PhotometrySessionGroup, figures_dir: Path) -> None:
     decoding = group.decoding.iloc[0]
     save_figure(plot_decoding_null(group.decoding_null['balanced_accuracy'],
                                    decoding['balanced_accuracy'],
-                                   decoding['chance']),
+                                   decoding['chance'], decoding['p_value']),
                 figures_dir / 'decoding_null.svg')
     save_figure(plot_confusion_matrix(group.decoding_confusion),
                 figures_dir / 'decoding_confusion.svg')
